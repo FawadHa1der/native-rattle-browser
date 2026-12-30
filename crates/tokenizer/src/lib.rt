@@ -1,0 +1,609 @@
+//! The HTML tokenizer of the HTML Standard, section 13.2.5: data, tags, attributes and comments.
+//!
+//! `tokenize` is proved equal to `specs.tokenize`, which says what is covered and what isn't yet.
+
+#![targets("x86_64-linux")]
+#![total]
+
+const REPLACEMENT: u32 = 0xFFFD;
+
+/// The tokenizer's states, named as in the standard but for "attribute name", which is `Key`.
+#[derive(Drop, Clone, Copy)]
+pub enum State {
+    Data,
+    TagOpen,
+    EndTagOpen,
+    TagName,
+    BeforeKey,
+    Key,
+    AfterKey,
+    BeforeValue,
+    DoubleQuoted,
+    SingleQuoted,
+    Unquoted,
+    AfterQuoted,
+    SelfClosing,
+    Bogus,
+    MarkupOpen,
+    MarkupDash,
+    CommentStart,
+    CommentStartDash,
+    CommentText,
+    CommentLess,
+    CommentLessBang,
+    CommentLessBangDash,
+    CommentLessBangDashes,
+    CommentEndDash,
+    CommentEnd,
+    CommentEndBang,
+}
+
+/// A piece of a token.
+#[derive(Drop, Clone, Copy)]
+pub enum Event {
+    Text(u32),
+    StartTag,
+    EndTag,
+    Name(u32),
+    Attribute,
+    Letter(u32),
+    Value(u32),
+    SelfClose,
+    TagDone,
+    Comment,
+    Remark(u32),
+    CommentDone,
+}
+
+fn is_whitespace(c: u32) -> bool
+    ensures { result ≡ specs.is_whitespace c }
+{
+    c == 9 || c == 10 || c == 12 || c == 13 || c == 32
+}
+
+fn is_alpha(c: u32) -> bool
+    ensures { result ≡ specs.is_alpha c }
+{
+    c >= 65 && c <= 90 || c >= 97 && c <= 122
+}
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn text(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.text c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.text c).1 }
+{
+    if c == 60 {
+        return State::TagOpen;
+    }
+    events.push(Event::Text(c));
+    State::Data
+}
+
+fn bogus(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.bogus c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.bogus c).1 }
+{
+    if c == 62 {
+        events.push(Event::CommentDone);
+        return State::Data;
+    }
+    if c == 0 {
+        events.push(Event::Remark(REPLACEMENT));
+        return State::Bogus;
+    }
+    events.push(Event::Remark(c));
+    State::Bogus
+}
+
+fn tag_name(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.tag_name c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.tag_name c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeKey;
+    }
+    if c == 47 {
+        return State::SelfClosing;
+    }
+    if c == 62 {
+        events.push(Event::TagDone);
+        return State::Data;
+    }
+    if c == 0 {
+        events.push(Event::Name(REPLACEMENT));
+        return State::TagName;
+    }
+    events.push(Event::Name(lower(c)));
+    State::TagName
+}
+
+fn key_text(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.key_text c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.key_text c).1 }
+{
+    if c == 0 {
+        events.push(Event::Letter(REPLACEMENT));
+        return State::Key;
+    }
+    events.push(Event::Letter(lower(c)));
+    State::Key
+}
+
+fn after_key(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.after_key c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.after_key c).1 }
+{
+    if is_whitespace(c) {
+        return State::AfterKey;
+    }
+    if c == 47 {
+        return State::SelfClosing;
+    }
+    if c == 61 {
+        return State::BeforeValue;
+    }
+    if c == 62 {
+        events.push(Event::TagDone);
+        return State::Data;
+    }
+    events.push(Event::Attribute);
+    key_text(c, events)
+}
+
+fn key(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.key c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.key c).1 }
+{
+    if is_whitespace(c) {
+        return State::AfterKey;
+    }
+    if c == 47 {
+        return State::SelfClosing;
+    }
+    if c == 61 {
+        return State::BeforeValue;
+    }
+    if c == 62 {
+        events.push(Event::TagDone);
+        return State::Data;
+    }
+    key_text(c, events)
+}
+
+fn before_key(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.before_key c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.before_key c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeKey;
+    }
+    if c == 61 {
+        events.push(Event::Attribute);
+        events.push(Event::Letter('=' as u32));
+        return State::Key;
+    }
+    after_key(c, events)
+}
+
+fn unquoted(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.unquoted c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.unquoted c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeKey;
+    }
+    if c == 62 {
+        events.push(Event::TagDone);
+        return State::Data;
+    }
+    if c == 0 {
+        events.push(Event::Value(REPLACEMENT));
+        return State::Unquoted;
+    }
+    events.push(Event::Value(c));
+    State::Unquoted
+}
+
+fn before_value(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.before_value c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.before_value c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeValue;
+    }
+    if c == 34 {
+        return State::DoubleQuoted;
+    }
+    if c == 39 {
+        return State::SingleQuoted;
+    }
+    unquoted(c, events)
+}
+
+fn double_quoted(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.double_quoted c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.double_quoted c).1 }
+{
+    if c == 34 {
+        return State::AfterQuoted;
+    }
+    if c == 0 {
+        events.push(Event::Value(REPLACEMENT));
+        return State::DoubleQuoted;
+    }
+    events.push(Event::Value(c));
+    State::DoubleQuoted
+}
+
+fn single_quoted(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.single_quoted c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.single_quoted c).1 }
+{
+    if c == 39 {
+        return State::AfterQuoted;
+    }
+    if c == 0 {
+        events.push(Event::Value(REPLACEMENT));
+        return State::SingleQuoted;
+    }
+    events.push(Event::Value(c));
+    State::SingleQuoted
+}
+
+fn after_quoted(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.after_quoted c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.after_quoted c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeKey;
+    }
+    if c == 47 {
+        return State::SelfClosing;
+    }
+    if c == 62 {
+        events.push(Event::TagDone);
+        return State::Data;
+    }
+    before_key(c, events)
+}
+
+fn self_closing(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.self_closing c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.self_closing c).1 }
+{
+    if c == 62 {
+        events.push(Event::SelfClose);
+        events.push(Event::TagDone);
+        return State::Data;
+    }
+    before_key(c, events)
+}
+
+fn tag_open(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.tag_open c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.tag_open c).1 }
+{
+    if c == 33 {
+        return State::MarkupOpen;
+    }
+    if c == 47 {
+        return State::EndTagOpen;
+    }
+    if c == 63 {
+        events.push(Event::Comment);
+        return bogus(c, events);
+    }
+    if is_alpha(c) {
+        events.push(Event::StartTag);
+        return tag_name(c, events);
+    }
+    events.push(Event::Text('<' as u32));
+    text(c, events)
+}
+
+fn end_tag_open(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.end_tag_open c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.end_tag_open c).1 }
+{
+    if c == 62 {
+        return State::Data;
+    }
+    if is_alpha(c) {
+        events.push(Event::EndTag);
+        return tag_name(c, events);
+    }
+    events.push(Event::Comment);
+    bogus(c, events)
+}
+
+fn markup_open(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.markup_open c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.markup_open c).1 }
+{
+    if c == 45 {
+        return State::MarkupDash;
+    }
+    events.push(Event::Comment);
+    bogus(c, events)
+}
+
+fn markup_dash(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.markup_dash c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.markup_dash c).1 }
+{
+    if c == 45 {
+        events.push(Event::Comment);
+        return State::CommentStart;
+    }
+    events.push(Event::Comment);
+    events.push(Event::Remark('-' as u32));
+    bogus(c, events)
+}
+
+fn comment(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment c).1 }
+{
+    if c == 60 {
+        events.push(Event::Remark('<' as u32));
+        return State::CommentLess;
+    }
+    if c == 45 {
+        return State::CommentEndDash;
+    }
+    if c == 0 {
+        events.push(Event::Remark(REPLACEMENT));
+        return State::CommentText;
+    }
+    events.push(Event::Remark(c));
+    State::CommentText
+}
+
+fn comment_start_dash(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment_start_dash c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment_start_dash c).1 }
+{
+    if c == 45 {
+        return State::CommentEnd;
+    }
+    if c == 62 {
+        events.push(Event::CommentDone);
+        return State::Data;
+    }
+    events.push(Event::Remark('-' as u32));
+    comment(c, events)
+}
+
+fn comment_start(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment_start c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment_start c).1 }
+{
+    if c == 45 {
+        return State::CommentStartDash;
+    }
+    if c == 62 {
+        events.push(Event::CommentDone);
+        return State::Data;
+    }
+    comment(c, events)
+}
+
+fn comment_less(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment_less c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment_less c).1 }
+{
+    if c == 33 {
+        events.push(Event::Remark('!' as u32));
+        return State::CommentLessBang;
+    }
+    if c == 60 {
+        events.push(Event::Remark('<' as u32));
+        return State::CommentLess;
+    }
+    comment(c, events)
+}
+
+fn comment_end_dash(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment_end_dash c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment_end_dash c).1 }
+{
+    if c == 45 {
+        return State::CommentEnd;
+    }
+    events.push(Event::Remark('-' as u32));
+    comment(c, events)
+}
+
+fn comment_end(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment_end c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment_end c).1 }
+{
+    if c == 62 {
+        events.push(Event::CommentDone);
+        return State::Data;
+    }
+    if c == 33 {
+        return State::CommentEndBang;
+    }
+    if c == 45 {
+        events.push(Event::Remark('-' as u32));
+        return State::CommentEnd;
+    }
+    events.push(Event::Remark('-' as u32));
+    events.push(Event::Remark('-' as u32));
+    comment(c, events)
+}
+
+fn comment_end_bang(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment_end_bang c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment_end_bang c).1 }
+{
+    if c == 45 {
+        events.push(Event::Remark('-' as u32));
+        events.push(Event::Remark('-' as u32));
+        events.push(Event::Remark('!' as u32));
+        return State::CommentEndDash;
+    }
+    if c == 62 {
+        events.push(Event::CommentDone);
+        return State::Data;
+    }
+    events.push(Event::Remark('-' as u32));
+    events.push(Event::Remark('-' as u32));
+    events.push(Event::Remark('!' as u32));
+    comment(c, events)
+}
+
+fn comment_less_bang(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment_less_bang c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment_less_bang c).1 }
+{
+    if c == 45 {
+        return State::CommentLessBangDash;
+    }
+    comment(c, events)
+}
+
+fn comment_less_bang_dash(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.comment_less_bang_dash c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.comment_less_bang_dash c).1 }
+{
+    if c == 45 {
+        return State::CommentLessBangDashes;
+    }
+    comment_end_dash(c, events)
+}
+
+fn step(state: State, c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.step state c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.step state c).1 }
+{
+    match state {
+        State::Data => return text(c, events),
+        State::TagOpen => return tag_open(c, events),
+        State::EndTagOpen => return end_tag_open(c, events),
+        State::TagName => return tag_name(c, events),
+        State::BeforeKey => return before_key(c, events),
+        State::Key => return key(c, events),
+        State::AfterKey => return after_key(c, events),
+        State::BeforeValue => return before_value(c, events),
+        State::DoubleQuoted => return double_quoted(c, events),
+        State::SingleQuoted => return single_quoted(c, events),
+        State::Unquoted => return unquoted(c, events),
+        State::AfterQuoted => return after_quoted(c, events),
+        State::SelfClosing => return self_closing(c, events),
+        State::Bogus => return bogus(c, events),
+        State::MarkupOpen => return markup_open(c, events),
+        State::MarkupDash => return markup_dash(c, events),
+        State::CommentStart => return comment_start(c, events),
+        State::CommentStartDash => return comment_start_dash(c, events),
+        State::CommentText => return comment(c, events),
+        State::CommentLess => return comment_less(c, events),
+        State::CommentLessBang => return comment_less_bang(c, events),
+        State::CommentLessBangDash => return comment_less_bang_dash(c, events),
+        State::CommentLessBangDashes => return comment_end(c, events),
+        State::CommentEndDash => return comment_end_dash(c, events),
+        State::CommentEnd => return comment_end(c, events),
+        State::CommentEndBang => return comment_end_bang(c, events),
+    }
+}
+
+fn finish(state: State, events: &mut Vec<Event>)
+    ensures { events.new ≡ events.old ++ specs.finish state }
+{
+    match state {
+        State::TagOpen => {
+            events.push(Event::Text('<' as u32));
+            return;
+        }
+        State::EndTagOpen => {
+            events.push(Event::Text('<' as u32));
+            events.push(Event::Text('/' as u32));
+            return;
+        }
+        State::Bogus => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentStart => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentStartDash => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentText => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentLess => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentLessBang => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentLessBangDash => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentLessBangDashes => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentEndDash => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentEnd => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::CommentEndBang => {
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::MarkupOpen => {
+            events.push(Event::Comment);
+            events.push(Event::CommentDone);
+            return;
+        }
+        State::MarkupDash => {
+            events.push(Event::Comment);
+            events.push(Event::Remark('-' as u32));
+            events.push(Event::CommentDone);
+            return;
+        }
+        _ => {}
+    }
+}
+
+/// Tokenizes a document's text, which `input::normalize` has been given first.
+pub fn tokenize(text: &[u32]) -> Vec<Event>
+    ensures { result ≡ specs.tokenize text.now }
+{
+    let mut events = Vec::new();
+    let mut state = State::Data;
+    for &c in text {
+        state = step(state, c, &mut events);
+    }
+    finish(state, &mut events);
+    events
+}
+
+#[test]
+#[partial]
+fn reads_a_tag() {
+    let events = tokenize(&[60, 66, 32, 120, 61, 49, 62, 60]);
+    assert!(events.len() == 8);
+    assert!(matches!(events[0], Event::StartTag));
+    assert!(matches!(events[1], Event::Name(98)));
+    assert!(matches!(events[7], Event::Text(60)));
+}

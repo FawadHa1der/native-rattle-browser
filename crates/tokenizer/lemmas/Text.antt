@@ -1,0 +1,33 @@
+-- Text with no `<` can't become markup, and so neither can any text that `markup::escape` wrote.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Rattle.markup.lemmas.Safe use Inert, escape-is-inert
+from Rattle.markup.specs use escape
+from Rattle.tokenizer.specs use Step, from_state, text, tokenize
+from Rattle.tokenizer.types use Data, Event, TagOpen, Text
+
+abbrev pub texts : List ℕ → List Event
+texts [] = []
+texts (c ∷ rest) = Text c ∷ texts rest
+
+pub text-step : (c : ℕ) → c ≢ 60 → text c ≡ (Data, (Text c ∷ []))
+text-step c other = go (eqb c 60) refl
+  where
+    go : (tag : Bool) → eqb c 60 ≡ tag
+      → ◌≡◌ {A = Step} (cond tag (TagOpen, []) (Data, (Text c ∷ []))) (Data, (Text c ∷ []))
+    go true is = absurd (other (grind only (is)))
+    go false _ = refl
+
+pub inert-is-text : (input : List ℕ) → Inert input → tokenize input ≡ texts input
+inert-is-text [] _ = refl
+inert-is-text (c ∷ rest) (other, _, _, others) =
+  ap (λ s. s.1 ++ from_state s.0 rest) (text-step c other) ∙ ap (λ events. Text c ∷ events) (inert-is-text rest others)
+
+-- No injection: whatever a page puts through `escape` comes out of the tokenizer as text alone.
+pub escaped-is-text : (input : List ℕ) → tokenize (escape input) ≡ texts (escape input)
+escaped-is-text input = inert-is-text (escape input) (escape-is-inert input)

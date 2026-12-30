@@ -1,0 +1,252 @@
+-- The HTML tokenizer of the HTML Standard, section 13.2.5, as a function on code points.
+--
+-- It covers the data, tag, attribute, comment and bogus comment states. A token comes as a run of
+-- events, so that no state needs a buffer: `StartTag, Name 98, TagDone` is `<b>`. What isn't here
+-- yet: character references, whose `&` stays as text, DOCTYPE and CDATA, which are read as bogus
+-- comments, and the states for script, style, title and textarea. A tag that the input ends in has
+-- no `TagDone`, and the standard drops it.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.ascii.specs use is_alpha, is_whitespace, lower
+from Rattle.tokenizer.types use
+    Text, StartTag, EndTag, Name, Attribute, Letter, Value, SelfClose, TagDone, Comment, Remark, CommentDone,
+    Event, State, Data, TagOpen, EndTagOpen, TagName, BeforeKey, Key, AfterKey, BeforeValue, DoubleQuoted,
+    SingleQuoted, Unquoted, AfterQuoted, SelfClosing, Bogus, MarkupOpen, MarkupDash, CommentStart,
+    CommentStartDash, CommentText, CommentLess, CommentLessBang, CommentLessBangDash, CommentLessBangDashes,
+    CommentEndDash, CommentEnd, CommentEndBang
+
+-- The state after a character, and what the character emits.
+abbrev pub Step : Type 0
+Step = State × List Event
+
+-- Emits first, and then does another state's step. The standard calls this "reconsume".
+abbrev pub after : List Event → Step → Step
+after first step = (step.0, first ++ step.1)
+
+abbrev pub text : ℕ → Step
+text c =
+  cond (eqb c 60) (TagOpen, [])
+    (Data, (Text c ∷ []))
+
+abbrev pub bogus : ℕ → Step
+bogus c =
+  cond (eqb c 62) (Data, (CommentDone ∷ []))
+    (cond (eqb c 0) (Bogus, (Remark 65533 ∷ []))
+      (Bogus, (Remark c ∷ [])))
+
+abbrev pub tag_name : ℕ → Step
+tag_name c =
+  cond (is_whitespace c) (BeforeKey, [])
+    (cond (eqb c 47) (SelfClosing, [])
+      (cond (eqb c 62) (Data, (TagDone ∷ []))
+        (cond (eqb c 0) (TagName, (Name 65533 ∷ []))
+          (TagName, (Name (lower c) ∷ [])))))
+
+abbrev pub key_text : ℕ → Step
+key_text c =
+  cond (eqb c 0) (Key, (Letter 65533 ∷ []))
+    (Key, (Letter (lower c) ∷ []))
+
+abbrev pub after_key : ℕ → Step
+after_key c =
+  cond (is_whitespace c) (AfterKey, [])
+    (cond (eqb c 47) (SelfClosing, [])
+      (cond (eqb c 61) (BeforeValue, [])
+        (cond (eqb c 62) (Data, (TagDone ∷ []))
+          (after (Attribute ∷ []) (key_text c)))))
+
+abbrev pub key : ℕ → Step
+key c =
+  cond (is_whitespace c) (AfterKey, [])
+    (cond (eqb c 47) (SelfClosing, [])
+      (cond (eqb c 61) (BeforeValue, [])
+        (cond (eqb c 62) (Data, (TagDone ∷ []))
+          (key_text c))))
+
+abbrev pub before_key : ℕ → Step
+before_key c =
+  cond (is_whitespace c) (BeforeKey, [])
+    (cond (eqb c 61) (Key, (Attribute ∷ Letter 61 ∷ []))
+      (after_key c))
+
+abbrev pub unquoted : ℕ → Step
+unquoted c =
+  cond (is_whitespace c) (BeforeKey, [])
+    (cond (eqb c 62) (Data, (TagDone ∷ []))
+      (cond (eqb c 0) (Unquoted, (Value 65533 ∷ []))
+        (Unquoted, (Value c ∷ []))))
+
+abbrev pub before_value : ℕ → Step
+before_value c =
+  cond (is_whitespace c) (BeforeValue, [])
+    (cond (eqb c 34) (DoubleQuoted, [])
+      (cond (eqb c 39) (SingleQuoted, [])
+        (unquoted c)))
+
+abbrev pub double_quoted : ℕ → Step
+double_quoted c =
+  cond (eqb c 34) (AfterQuoted, [])
+    (cond (eqb c 0) (DoubleQuoted, (Value 65533 ∷ []))
+      (DoubleQuoted, (Value c ∷ [])))
+
+abbrev pub single_quoted : ℕ → Step
+single_quoted c =
+  cond (eqb c 39) (AfterQuoted, [])
+    (cond (eqb c 0) (SingleQuoted, (Value 65533 ∷ []))
+      (SingleQuoted, (Value c ∷ [])))
+
+abbrev pub after_quoted : ℕ → Step
+after_quoted c =
+  cond (is_whitespace c) (BeforeKey, [])
+    (cond (eqb c 47) (SelfClosing, [])
+      (cond (eqb c 62) (Data, (TagDone ∷ []))
+        (before_key c)))
+
+abbrev pub self_closing : ℕ → Step
+self_closing c =
+  cond (eqb c 62) (Data, (SelfClose ∷ TagDone ∷ []))
+    (before_key c)
+
+abbrev pub tag_open : ℕ → Step
+tag_open c =
+  cond (eqb c 33) (MarkupOpen, [])
+    (cond (eqb c 47) (EndTagOpen, [])
+      (cond (eqb c 63) (after (Comment ∷ []) (bogus c))
+        (cond (is_alpha c) (after (StartTag ∷ []) (tag_name c))
+          (after (Text 60 ∷ []) (text c)))))
+
+abbrev pub end_tag_open : ℕ → Step
+end_tag_open c =
+  cond (eqb c 62) (Data, [])
+    (cond (is_alpha c) (after (EndTag ∷ []) (tag_name c))
+      (after (Comment ∷ []) (bogus c)))
+
+abbrev pub markup_open : ℕ → Step
+markup_open c =
+  cond (eqb c 45) (MarkupDash, [])
+    (after (Comment ∷ []) (bogus c))
+
+abbrev pub markup_dash : ℕ → Step
+markup_dash c =
+  cond (eqb c 45) (CommentStart, (Comment ∷ []))
+    (after (Comment ∷ Remark 45 ∷ []) (bogus c))
+
+abbrev pub comment : ℕ → Step
+comment c =
+  cond (eqb c 60) (CommentLess, (Remark 60 ∷ []))
+    (cond (eqb c 45) (CommentEndDash, [])
+      (cond (eqb c 0) (CommentText, (Remark 65533 ∷ []))
+        (CommentText, (Remark c ∷ []))))
+
+abbrev pub comment_start_dash : ℕ → Step
+comment_start_dash c =
+  cond (eqb c 45) (CommentEnd, [])
+    (cond (eqb c 62) (Data, (CommentDone ∷ []))
+      (after (Remark 45 ∷ []) (comment c)))
+
+abbrev pub comment_start : ℕ → Step
+comment_start c =
+  cond (eqb c 45) (CommentStartDash, [])
+    (cond (eqb c 62) (Data, (CommentDone ∷ []))
+      (comment c))
+
+abbrev pub comment_less : ℕ → Step
+comment_less c =
+  cond (eqb c 33) (CommentLessBang, (Remark 33 ∷ []))
+    (cond (eqb c 60) (CommentLess, (Remark 60 ∷ []))
+      (comment c))
+
+abbrev pub comment_end_dash : ℕ → Step
+comment_end_dash c =
+  cond (eqb c 45) (CommentEnd, [])
+    (after (Remark 45 ∷ []) (comment c))
+
+abbrev pub comment_end : ℕ → Step
+comment_end c =
+  cond (eqb c 62) (Data, (CommentDone ∷ []))
+    (cond (eqb c 33) (CommentEndBang, [])
+      (cond (eqb c 45) (CommentEnd, (Remark 45 ∷ []))
+        (after (Remark 45 ∷ Remark 45 ∷ []) (comment c))))
+
+abbrev pub comment_end_bang : ℕ → Step
+comment_end_bang c =
+  cond (eqb c 45) (CommentEndDash, (Remark 45 ∷ Remark 45 ∷ Remark 33 ∷ []))
+    (cond (eqb c 62) (Data, (CommentDone ∷ []))
+      (after (Remark 45 ∷ Remark 45 ∷ Remark 33 ∷ []) (comment c)))
+
+abbrev pub comment_less_bang : ℕ → Step
+comment_less_bang c =
+  cond (eqb c 45) (CommentLessBangDash, [])
+    (comment c)
+
+abbrev pub comment_less_bang_dash : ℕ → Step
+comment_less_bang_dash c =
+  cond (eqb c 45) (CommentLessBangDashes, [])
+    (comment_end_dash c)
+
+abbrev pub step : State → ℕ → Step
+step Data = text
+step TagOpen = tag_open
+step EndTagOpen = end_tag_open
+step TagName = tag_name
+step BeforeKey = before_key
+step Key = key
+step AfterKey = after_key
+step BeforeValue = before_value
+step DoubleQuoted = double_quoted
+step SingleQuoted = single_quoted
+step Unquoted = unquoted
+step AfterQuoted = after_quoted
+step SelfClosing = self_closing
+step Bogus = bogus
+step MarkupOpen = markup_open
+step MarkupDash = markup_dash
+step CommentStart = comment_start
+step CommentStartDash = comment_start_dash
+step CommentText = comment
+step CommentLess = comment_less
+step CommentLessBang = comment_less_bang
+step CommentLessBangDash = comment_less_bang_dash
+step CommentLessBangDashes = comment_end
+step CommentEndDash = comment_end_dash
+step CommentEnd = comment_end
+step CommentEndBang = comment_end_bang
+
+-- What the end of the input emits.
+abbrev pub finish : State → List Event
+finish Data = []
+finish TagOpen = (Text 60 ∷ [])
+finish EndTagOpen = (Text 60 ∷ Text 47 ∷ [])
+finish TagName = []
+finish BeforeKey = []
+finish Key = []
+finish AfterKey = []
+finish BeforeValue = []
+finish DoubleQuoted = []
+finish SingleQuoted = []
+finish Unquoted = []
+finish AfterQuoted = []
+finish SelfClosing = []
+finish Bogus = (CommentDone ∷ [])
+finish MarkupOpen = (Comment ∷ CommentDone ∷ [])
+finish MarkupDash = (Comment ∷ Remark 45 ∷ CommentDone ∷ [])
+finish CommentStart = (CommentDone ∷ [])
+finish CommentStartDash = (CommentDone ∷ [])
+finish CommentText = (CommentDone ∷ [])
+finish CommentLess = (CommentDone ∷ [])
+finish CommentLessBang = (CommentDone ∷ [])
+finish CommentLessBangDash = (CommentDone ∷ [])
+finish CommentLessBangDashes = (CommentDone ∷ [])
+finish CommentEndDash = (CommentDone ∷ [])
+finish CommentEnd = (CommentDone ∷ [])
+finish CommentEndBang = (CommentDone ∷ [])
+
+abbrev pub from_state : State → List ℕ → List Event
+from_state state [] = finish state
+from_state state (c ∷ rest) = (step state c).1 ++ from_state (step state c).0 rest
+
+abbrev pub tokenize : List ℕ → List Event
+tokenize = from_state Data

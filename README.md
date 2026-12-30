@@ -8,6 +8,7 @@ standards, with proofs that the code does what a written spec says. It is not a 
 | `crates/ascii` | WTF `ASCIICType` | ASCII classes, lowercasing, case-insensitive comparison |
 | `crates/input` | WebCore input stream preprocessor | Newline normalization before HTML tokenizing |
 | `crates/utf8` | PAL text codecs | The WHATWG UTF-8 decoder, with U+FFFD for errors |
+| `crates/tokenizer` | WebCore `HTMLTokenizer` | HTML tags, attributes and comments. No character references, DOCTYPE, CDATA or script text yet |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
 | `crates/origin` | WebCore `SecurityOrigin` | The same-origin check |
 
@@ -17,6 +18,7 @@ in `lemmas/`, and hold for every input:
 - `utf8`: decoding emits only Unicode scalar values, and decoding encoded text gives the same text back.
 - `input`: no CR is left, and text without one is unchanged.
 - `markup`: escaped text holds no `<`, `>` or `"`.
+- `tokenizer`: escaped text comes out of the tokenizer as text alone, so it can't inject a tag.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 
 ## Building
@@ -28,6 +30,13 @@ hours. Then, with Bazel 9.3.1:
 ```sh
 bazel build //...   # proves every crate
 bazel test //...
+```
+
+Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
+
+```sh
+python3 tests/spec_against_python.py ../rattle ../rattle/rattle/build/cargo/release/antt
+python3 tests/tokenizer_against_html5lib.py ../rattle ../rattle/rattle/build/cargo/release/antt   # needs html5lib
 ```
 
 What a proof here rests on is in Rattle's

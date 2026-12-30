@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "tokenizer",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/ascii",
+        "//crates/markup",
+        "@rattle//library/std",
+    ],
+)
