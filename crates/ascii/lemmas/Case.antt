@@ -1,0 +1,19 @@
+-- Lowercasing twice is lowercasing once, and what comes out has no capital.
+
+from Prim.Native.Nat use ℕ
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Rattle.ascii.specs use is_upper, lower, lowercase
+
+pub lower-no-upper : (c : ℕ) → is_upper (lower c) ≡ false
+lower-no-upper c = grind
+
+pub lower-idempotent : (c : ℕ) → lower (lower c) ≡ lower c
+lower-idempotent c = grind
+
+pub lowercase-idempotent : (text : List ℕ) → lowercase (lowercase text) ≡ lowercase text
+lowercase-idempotent [] = refl
+lowercase-idempotent (c ∷ rest) =
+  ap (λ x. x ∷ lowercase (lowercase rest)) (lower-idempotent c)
+    ∙ ap (λ xs. lower c ∷ xs) (lowercase-idempotent rest)

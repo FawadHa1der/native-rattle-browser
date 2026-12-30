@@ -82,3 +82,14 @@ pub fn decode(bytes: &[u8]) -> Vec<u32>
     }
     text
 }
+
+#[test]
+#[partial]
+fn follows_the_standard() {
+    // The examples are Unicode's table of ill-formed sequences, and the edges of each length.
+    assert!(decode(b"a\xC2\xA2\xE2\x82\xAC\xF0\x9F\x98\x80").as_slice() == [0x61, 0xA2, 0x20AC, 0x1F600].as_slice());
+    assert!(decode(b"\xC0\xAF").as_slice() == [0xFFFD, 0xFFFD].as_slice());
+    assert!(decode(b"\xED\xA0\x80").as_slice() == [0xFFFD, 0xFFFD, 0xFFFD].as_slice());
+    assert!(decode(b"\xE1\x80\xE2\xF0\x91\x92a").as_slice() == [0xFFFD, 0xFFFD, 0xFFFD, 0x61].as_slice());
+    assert!(decode(b"\xF4\x8F\xBF\xBF").as_slice() == [0x10FFFF].as_slice());
+}

@@ -45,3 +45,9 @@ pub fn escape(text: &[u8]) -> Vec<u8>
     }
     html
 }
+
+#[test]
+#[partial]
+fn escapes_a_script() {
+    assert!(escape(b"<a b=\"&\">").as_slice() == b"&lt;a b=&quot;&amp;&quot;&gt;".as_slice());
+}
