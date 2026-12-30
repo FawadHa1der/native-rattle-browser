@@ -32,6 +32,9 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 13 bugs, such as accepting surrogates or
+ignoring ports, and fails unless Rattle refuses each.
+
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
 
 ```sh
