@@ -1,0 +1,32 @@
+-- ASCII classes and case, as the WHATWG Infra Standard defines them in section 4.6.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+
+abbrev pub between : ℕ → ℕ → ℕ → Bool
+between low high c = cond (leb low c) (leb c high) false
+
+abbrev pub is_upper : ℕ → Bool
+is_upper = between 65 90
+
+abbrev pub is_lower : ℕ → Bool
+is_lower = between 97 122
+
+abbrev pub is_alpha : ℕ → Bool
+is_alpha c = cond (is_upper c) true (is_lower c)
+
+abbrev pub is_digit : ℕ → Bool
+is_digit = between 48 57
+
+-- TAB, LF, FF, CR and SPACE. Unlike C's isspace, no vertical tab.
+abbrev pub is_whitespace : ℕ → Bool
+is_whitespace c = cond (eqb c 9) true (cond (eqb c 10) true (cond (eqb c 12) true (cond (eqb c 13) true (eqb c 32))))
+
+abbrev pub lower : ℕ → ℕ
+lower c = cond (is_upper c) (c + 32) c
+
+abbrev pub lowercase : List ℕ → List ℕ
+lowercase [] = []
+lowercase (c ∷ rest) = lower c ∷ lowercase rest

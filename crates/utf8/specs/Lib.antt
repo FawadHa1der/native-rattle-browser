@@ -1,0 +1,111 @@
+-- The UTF-8 decoder of the WHATWG Encoding Standard, section 8.1.1, as a function on lists.
+--
+-- A state is `(point, left, lower, upper)`: the bits read so far, how many continuation bytes are
+-- still due, and the range that the next one has to lie in. The standard counts `bytes needed` and
+-- `bytes seen`; `left` is their difference.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌
+
+abbrev pub Pending : Type 0
+Pending = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub idle : Pending
+idle = (0, 0, 128, 191)
+
+-- U+FFFD REPLACEMENT CHARACTER.
+abbrev pub replacement : ℕ
+replacement = 65533
+
+-- What a byte that starts a character emits at once.
+abbrev pub lead_out : ℕ → List ℕ
+lead_out b =
+  cond (leb b 127) (b ∷ [])
+    (cond (leb b 193) (replacement ∷ [])
+      (cond (leb b 244) [] (replacement ∷ [])))
+
+-- The state that it leaves.
+abbrev pub lead_next : ℕ → Pending
+lead_next b =
+  cond (leb b 193) idle
+    (cond (leb b 223) (b - 192, 1, 128, 191)
+      (cond (eqb b 224) (0, 2, 160, 191)
+        (cond (eqb b 237) (13, 2, 128, 159)
+          (cond (leb b 239) (b - 224, 2, 128, 191)
+            (cond (eqb b 240) (0, 3, 144, 191)
+              (cond (leb b 243) (b - 240, 3, 128, 191)
+                (cond (eqb b 244) (4, 3, 128, 143) idle)))))))
+
+abbrev pub in_range : Pending → ℕ → Bool
+in_range s b = cond (leb s.2 b) (leb b s.3) false
+
+-- The value once a continuation byte is added.
+abbrev pub joined : Pending → ℕ → ℕ
+joined s b = s.0 * 64 + (b - 128)
+
+-- What the byte emits in a state, and the state after it. A byte out of range ends the character
+-- with a replacement, and is then read again as the start of another.
+abbrev pub out : Pending → ℕ → List ℕ
+out s b =
+  cond (eqb s.1 0) (lead_out b)
+    (cond (in_range s b)
+      (cond (eqb s.1 1) (joined s b ∷ []) [])
+      (replacement ∷ lead_out b))
+
+abbrev pub next : Pending → ℕ → Pending
+next s b =
+  cond (eqb s.1 0) (lead_next b)
+    (cond (in_range s b)
+      (cond (eqb s.1 1) idle (joined s b, s.1 - 1, 128, 191))
+      (lead_next b))
+
+-- What the end of the input emits.
+abbrev pub finish : Pending → List ℕ
+finish s = cond (eqb s.1 0) [] (replacement ∷ [])
+
+abbrev pub decode_from : Pending → List ℕ → List ℕ
+decode_from s [] = finish s
+decode_from s (b ∷ rest) = out s b ++ decode_from (next s b) rest
+
+abbrev pub decode : List ℕ → List ℕ
+decode = decode_from idle
+
+-- A state that decoding can reach, with what its bits and its range must be. The bounds rule out
+-- surrogates and anything over U+10FFFF.
+abbrev pub Valid : Pending → Type 0
+Valid s =
+  ((s.1 ≡ 0) × (s.0 ≡ 0))
+  ⊎ ((s.1 ≡ 1) × (s.2 ≡ 128) × (s.3 ≡ 191) × (2 ≤ s.0) × ((s.0 < 864) ⊎ ((896 ≤ s.0) × (s.0 < 17408))))
+  ⊎ ((s.1 ≡ 2) × (s.2 ≡ 160) × (s.3 ≡ 191) × (s.0 ≡ 0))
+  ⊎ ((s.1 ≡ 2) × (s.2 ≡ 128) × (s.3 ≡ 159) × (s.0 ≡ 13))
+  ⊎ ((s.1 ≡ 2) × (s.2 ≡ 128) × (s.3 ≡ 191) × (1 ≤ s.0) × (s.0 < 272) × (s.0 ≢ 13))
+  ⊎ ((s.1 ≡ 3) × (s.2 ≡ 144) × (s.3 ≡ 191) × (s.0 ≡ 0))
+  ⊎ ((s.1 ≡ 3) × (s.2 ≡ 128) × (s.3 ≡ 191) × (1 ≤ s.0) × (s.0 ≤ 3))
+  ⊎ ((s.1 ≡ 3) × (s.2 ≡ 128) × (s.3 ≡ 143) × (s.0 ≡ 4))
+
+-- A Unicode scalar value: a code point that is no surrogate.
+abbrev pub Scalar : ℕ → Type 0
+Scalar c = (c < 55296) ⊎ ((57344 ≤ c) × (c ≤ 1114111))
+
+abbrev pub All : (ℕ → Type 0) → List ℕ → Type 0
+All P [] = Unit {0}
+All P (x ∷ rest) = P x × All P rest
+
+abbrev pub Bytes : List ℕ → Type 0
+Bytes = All (λ b. b < 256)
+
+-- "UTF-8 encode", section 8.1.2, for one scalar value.
+abbrev pub encode_one : ℕ → List ℕ
+encode_one c =
+  cond (ltb c 128) (c ∷ [])
+    (cond (ltb c 2048) ((192 + c / 64) ∷ (128 + c % 64) ∷ [])
+      (cond (ltb c 65536) ((224 + c / 4096) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [])
+        ((240 + c / 262144) ∷ (128 + c / 4096 % 64) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [])))
+
+abbrev pub encode : List ℕ → List ℕ
+encode [] = []
+encode (c ∷ rest) = encode_one c ++ encode rest

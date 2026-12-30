@@ -1,0 +1,39 @@
+-- What escaping guarantees of any text, with no bound on its length.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+from Rattle.markup.specs use escape, escape_byte
+
+-- No `<`, no `>` and no `"`.
+abbrev pub Inert : List ℕ → Type 0
+Inert [] = Unit {0}
+Inert (c ∷ rest) = (c ≢ 60) × (c ≢ 62) × (c ≢ 34) × Inert rest
+
+pub inert-append : (xs ys : List ℕ) → Inert xs → Inert ys → Inert (xs ++ ys)
+inert-append [] ys _ q = q
+inert-append (x ∷ xs) ys (a, b, c, p) q = (a, b, c, inert-append xs ys p q)
+
+pub byte-is-inert : (c : ℕ) → Inert (escape_byte c)
+byte-is-inert c = go (eqb c 38) (eqb c 60) (eqb c 62) (eqb c 34) refl refl refl
+  where
+    go : (amp lt gt quot : Bool) → eqb c 60 ≡ lt → eqb c 62 ≡ gt → eqb c 34 ≡ quot
+      → Inert
+          (cond amp (38 ∷ 97 ∷ 109 ∷ 112 ∷ 59 ∷ [])
+            (cond lt (38 ∷ 108 ∷ 116 ∷ 59 ∷ [])
+              (cond gt (38 ∷ 103 ∷ 116 ∷ 59 ∷ [])
+                (cond quot (38 ∷ 113 ∷ 117 ∷ 111 ∷ 116 ∷ 59 ∷ []) (c ∷ [])))))
+    go true _ _ _ _ _ _ = (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, tt)))))
+    go false true _ _ _ _ _ = (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, tt))))
+    go false false true _ _ _ _ = (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, tt))))
+    go false false false true _ _ _ = (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, (omega, omega, omega, tt))))))
+    go false false false false lt gt quot = (grind, grind, grind, tt)
+
+-- Text can't open a tag, and can't leave a double-quoted attribute.
+pub escape-is-inert : (text : List ℕ) → Inert (escape text)
+escape-is-inert [] = tt
+escape-is-inert (c ∷ rest) =
+  inert-append (escape_byte c) (escape rest) (byte-is-inert c) (escape-is-inert rest)

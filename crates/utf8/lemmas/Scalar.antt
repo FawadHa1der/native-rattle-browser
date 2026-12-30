@@ -1,0 +1,63 @@
+-- The decoder emits nothing but Unicode scalar values, whatever the bytes.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, ◌≡◌
+from Rattle.utf8.specs use
+    All, Pending, Scalar, Valid, decode, decode_from, finish, idle, in_range, joined, lead_out, next, out,
+    replacement
+
+pub all-append : (P : ℕ → Type 0) (xs ys : List ℕ) → All P xs → All P ys → All P (xs ++ ys)
+all-append P [] ys _ q = q
+all-append P (x ∷ xs) ys (p, ps) q = (p, all-append P xs ys ps q)
+
+-- The two facts about one byte that the induction needs.
+pub next-is-valid : (s : Pending) (b : ℕ) → Valid s → Valid (next s b)
+next-is-valid (p, l, lo, hi) b v = grind
+
+pub lead-is-scalar : (b : ℕ) → All Scalar (lead_out b)
+lead-is-scalar b = go (leb b 127) (leb b 193) (leb b 244) refl
+  where
+    go : (ascii low high : Bool) → leb b 127 ≡ ascii
+      → All Scalar
+          (cond ascii (b ∷ []) (cond low (replacement ∷ []) (cond high [] (replacement ∷ []))))
+    go true _ _ small = (inl (grind only (small)), tt)
+    go false true _ _ = (inr (omega, omega), tt)
+    go false false true _ = tt
+    go false false false _ = (inr (omega, omega), tt)
+
+-- The last byte of a character that is in range completes a scalar value.
+pub joined-is-scalar : (s : Pending) (b : ℕ) → Valid s → s.1 ≡ 1 → in_range s b ≡ true → Scalar (joined s b)
+joined-is-scalar (p, l, lo, hi) b v last within = grind
+
+pub out-is-scalar : (s : Pending) (b : ℕ) → Valid s → All Scalar (out s b)
+out-is-scalar s b v = go (eqb s.1 0) (in_range s b) (eqb s.1 1) refl refl
+  where
+    go : (start within last : Bool) → in_range s b ≡ within → eqb s.1 1 ≡ last
+      → All Scalar
+          (cond start (lead_out b)
+            (cond within (cond last (joined s b ∷ []) []) (replacement ∷ lead_out b)))
+    go true _ _ _ _ = lead-is-scalar b
+    go false false _ _ _ = (inr (omega, omega), lead-is-scalar b)
+    go false true false _ _ = tt
+    go false true true w l = (joined-is-scalar s b v (grind only (l)) w, tt)
+
+pub finish-is-scalar : (s : Pending) → All Scalar (finish s)
+finish-is-scalar s = go (eqb s.1 0)
+  where
+    go : (done : Bool) → All Scalar (cond done [] (replacement ∷ []))
+    go true = tt
+    go false = (inr (omega, omega), tt)
+
+pub from-is-scalar : (s : Pending) (bytes : List ℕ) → Valid s → All Scalar (decode_from s bytes)
+from-is-scalar s [] _ = finish-is-scalar s
+from-is-scalar s (b ∷ rest) v =
+  all-append Scalar (out s b) (decode_from (next s b) rest) (out-is-scalar s b v)
+    (from-is-scalar (next s b) rest (next-is-valid s b v))
+
+-- For every input, valid UTF-8 or not: no surrogate and nothing over U+10FFFF comes out.
+pub decode-is-scalar : (bytes : List ℕ) → All Scalar (decode bytes)
+decode-is-scalar bytes = from-is-scalar idle bytes (inl (refl, refl))

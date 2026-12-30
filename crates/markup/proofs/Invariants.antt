@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.markup.crate.given use escape-given
+from Rattle.markup.specs use escape as escaped
+from RattleGenerated.Prelude use ◌++◌, ◌≡◌
+
+abbrev pub escape {𝓁} : escape-given {𝓁, _}
+escape = record {
+  loop-c = λ now. now.html ++ escaped now.c-iterator ≡ escaped now.text.now;
+}

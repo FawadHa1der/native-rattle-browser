@@ -1,0 +1,59 @@
+//! ASCII classes and case. The counterpart of WTF's ASCIICType, from the WHATWG Infra Standard.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub fn is_upper(c: u8) -> bool
+    ensures { result ≡ specs.is_upper c }
+{
+    c >= b'A' && c <= b'Z'
+}
+
+pub fn is_lower(c: u8) -> bool
+    ensures { result ≡ specs.is_lower c }
+{
+    c >= b'a' && c <= b'z'
+}
+
+pub fn is_alpha(c: u8) -> bool
+    ensures { result ≡ specs.is_alpha c }
+{
+    is_upper(c) || is_lower(c)
+}
+
+pub fn is_digit(c: u8) -> bool
+    ensures { result ≡ specs.is_digit c }
+{
+    c >= b'0' && c <= b'9'
+}
+
+pub fn is_whitespace(c: u8) -> bool
+    ensures { result ≡ specs.is_whitespace c }
+{
+    c == 9 || c == 10 || c == 12 || c == 13 || c == 32
+}
+
+pub fn lower(c: u8) -> u8
+    ensures { result ≡ specs.lower c }
+{
+    if is_upper(c) { c + 32 } else { c }
+}
+
+/// Lowercases ASCII letters, and leaves other bytes, so UTF-8 stays valid.
+pub fn lowercase(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.lowercase text.now }
+{
+    let mut lowered = Vec::new();
+    for &c in text {
+        lowered.push(lower(c));
+    }
+    lowered
+}
+
+/// Whether two strings are an ASCII case-insensitive match.
+pub fn equals_ignoring_case(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true ↔ specs.lowercase a.now ≡ specs.lowercase b.now }
+{
+    let (a, b) = (lowercase(a), lowercase(b));
+    a.as_slice() == b.as_slice()
+}

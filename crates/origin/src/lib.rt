@@ -1,0 +1,26 @@
+//! Origins and the same-origin check. The counterpart of WebCore's SecurityOrigin.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// `Tuple` holds a scheme, a host and a port. Schemes and hosts are as the URL parser leaves them,
+/// in lowercase, and a default port is written out, so that equal bytes mean equal origins.
+#[derive(Drop)]
+pub enum Origin {
+    Opaque(u64),
+    Tuple(Vec<u8>, Vec<u8>, u16),
+}
+
+/// Whether two origins are the same origin. Both directions are proved: it never lets two different
+/// origins through, and never keeps an origin from itself.
+pub fn is_same(a: &Origin, b: &Origin) -> bool
+    ensures { result ≡ true ↔ specs.Same a.now b.now }
+{
+    match (a, b) {
+        (Origin::Opaque(x), Origin::Opaque(y)) => *x == *y,
+        (Origin::Tuple(s, h, p), Origin::Tuple(t, i, q)) => {
+            s.as_slice() == t.as_slice() && h.as_slice() == i.as_slice() && *p == *q
+        }
+        _ => false,
+    }
+}

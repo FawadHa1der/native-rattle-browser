@@ -1,0 +1,84 @@
+//! The UTF-8 decoder of the WHATWG Encoding Standard, section 8.1.1, with replacement of errors.
+//!
+//! `decode` is proved equal to `specs.decode`, which follows the standard's steps one by one, and
+//! `lemmas/Scalar.antt` proves of that function that all it emits is a Unicode scalar value.
+
+#![targets("x86_64-linux")]
+#![total]
+
+const REPLACEMENT: u32 = 0xFFFD;
+
+/// The bits read so far, the continuation bytes still due, and the range of the next one.
+type Pending = (u32, u8, u8, u8);
+
+/// Reads a byte that starts a character.
+fn lead(b: u8, text: &mut Vec<u32>) -> Pending
+    ensures state { result ≡ specs.lead_next b }
+    ensures text { text.new ≡ text.old ++ specs.lead_out b }
+{
+    if b <= 0x7F {
+        text.push(b as u32);
+        return (0, 0, 0x80, 0xBF);
+    }
+    if b <= 0xC1 || b >= 0xF5 {
+        text.push(REPLACEMENT);
+        return (0, 0, 0x80, 0xBF);
+    }
+    if b <= 0xDF {
+        return (b as u32 - 0xC0, 1, 0x80, 0xBF);
+    }
+    if b == 0xE0 {
+        return (0, 2, 0xA0, 0xBF);
+    }
+    if b == 0xED {
+        return (13, 2, 0x80, 0x9F);
+    }
+    if b <= 0xEF {
+        return (b as u32 - 0xE0, 2, 0x80, 0xBF);
+    }
+    if b == 0xF0 {
+        return (0, 3, 0x90, 0xBF);
+    }
+    if b <= 0xF3 {
+        return (b as u32 - 0xF0, 3, 0x80, 0xBF);
+    }
+    (4, 3, 0x80, 0x8F)
+}
+
+/// Reads one byte in any state.
+fn step(state: Pending, b: u8, text: &mut Vec<u32>) -> Pending
+    requires { specs.Valid state }
+    ensures state { result ≡ specs.next state b }
+    ensures valid { specs.Valid result }
+    ensures text { text.new ≡ text.old ++ specs.out state b }
+{
+    let (point, left, lower, upper) = state;
+    if left == 0 {
+        return lead(b, text);
+    }
+    if b < lower || b > upper {
+        text.push(REPLACEMENT);
+        return lead(b, text);
+    }
+    let joined = point * 64 + (b as u32 - 0x80);
+    if left == 1 {
+        text.push(joined);
+        return (0, 0, 0x80, 0xBF);
+    }
+    (joined, left - 1, 0x80, 0xBF)
+}
+
+/// Decodes UTF-8 to code points. An invalid sequence becomes U+FFFD, as browsers must do it.
+pub fn decode(bytes: &[u8]) -> Vec<u32>
+    ensures { result ≡ specs.decode bytes.now }
+{
+    let mut text = Vec::new();
+    let mut state: Pending = (0, 0, 0x80, 0xBF);
+    for &b in bytes {
+        state = step(state, b, &mut text);
+    }
+    if state.1 != 0 {
+        text.push(REPLACEMENT);
+    }
+    text
+}
