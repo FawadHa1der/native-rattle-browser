@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as folder:
         types.append(f"pub data {name} : Type 0 where")
         types += [f"  {it} : {'ℕ → ' if args else ''}{name}" for it, args in re.findall(r"(\w+)(\(u32\))?,", body)]
     (source / "Types.antt").write_text("\n".join(types) + "\n")
-    (source / "Ascii.antt").write_text((crates / "ascii/specs/Lib.antt").read_text())
+    (source / "Ascii.antt").write_text((crates / "ascii/specs/Lib.antt").read_text().replace("pub mod Lemmas\n", ""))
     spec = (crates / "tokenizer/specs/Lib.antt").read_text().replace("pub mod Lemmas\n", "")
     (source / "Tokenizer.antt").write_text(
         spec.replace("Rattle.ascii.specs", "Spec.Ascii").replace("Rattle.tokenizer.types", "Spec.Types"))
