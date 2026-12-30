@@ -1,6 +1,8 @@
 -- "Escaping a string" of the HTML Standard, section 13.3, on UTF-8 bytes, but for U+00A0:
 -- a no-break space is left as it is, which parses back to the same text.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use ℕ
 from native.Bool use eqb
 from std.Bool use cond

@@ -6,7 +6,7 @@ from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
-from Rattle.markup.lemmas.Safe use Inert, escape-is-inert
+from Rattle.markup.specs.Lemmas.Safe use Inert, escape-is-inert
 from Rattle.markup.specs use escape
 from Rattle.tokenizer.specs use Step, from_state, text, tokenize
 from Rattle.tokenizer.types use Data, Event, TagOpen, Text

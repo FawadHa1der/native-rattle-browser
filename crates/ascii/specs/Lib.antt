@@ -1,5 +1,7 @@
 -- ASCII classes and case, as the WHATWG Infra Standard defines them in section 4.6.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use ℕ, ◌+◌
 from native.Bool use eqb, leb
 from std.Bool use Bool, cond, false, true

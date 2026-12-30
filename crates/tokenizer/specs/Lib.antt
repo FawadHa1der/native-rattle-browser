@@ -6,11 +6,13 @@
 -- comments, and the states for script, style, title and textarea. A tag that the input ends in has
 -- no `TagDone`, and the standard drops it.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use ℕ
 from native.Bool use eqb
 from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
-from Rattle.ascii.specs use is_alpha, is_whitespace, lower
+pub from Rattle.ascii.specs use is_alpha, is_whitespace, lower
 from Rattle.tokenizer.types use
     Text, StartTag, EndTag, Name, Attribute, Letter, Value, SelfClose, TagDone, Comment, Remark, CommentDone,
     Event, State, Data, TagOpen, EndTagOpen, TagName, BeforeKey, Key, AfterKey, BeforeValue, DoubleQuoted,

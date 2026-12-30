@@ -3,6 +3,8 @@
 --
 -- `after` says that the last character was a CR, whose line break has been written already.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use ℕ
 from native.Bool use eqb
 from std.Bool use Bool, cond, false

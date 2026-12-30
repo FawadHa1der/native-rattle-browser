@@ -4,6 +4,8 @@
 -- still due, and the range that the next one has to lie in. The standard counts `bytes needed` and
 -- `bytes seen`; `left` is their difference.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false

@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as folder:
     pathlib.Path(folder, "antt-project.json").write_text(
         json.dumps({"name": "Spec", "mounts": mounts, "native-extensions": ["nat"]}))
     for crate, module in (("utf8", "Utf8"), ("markup", "Markup")):
-        (source / f"{module}.antt").write_text((crates / crate / "specs/Lib.antt").read_text())
+        (source / f"{module}.antt").write_text((crates / crate / "specs/Lib.antt").read_text().replace("pub mod Lemmas\n", ""))
     (source / "Cases.antt").write_text("\n".join(lines) + "\n")
     (source / "Lib.antt").write_text("pub mod Utf8\npub mod Markup\npub mod Cases\n")
     done = subprocess.run([antt, "check", source], capture_output=True, text=True)

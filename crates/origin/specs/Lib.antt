@@ -1,5 +1,7 @@
 -- Origins, and when two are the same, from the HTML Standard, section 7.1.1.
 
+pub mod Lemmas
+
 from std.Path use ◌≡◌
 from Rattle.origin.types use Opaque, Origin, Tuple
 
