@@ -6,6 +6,7 @@ standards, with proofs that the code does what a written spec says. It is not a 
 | Crate | WebKit counterpart | What it does |
 |---|---|---|
 | `crates/ascii` | WTF `ASCIICType` | ASCII classes, lowercasing, case-insensitive comparison |
+| `crates/input` | WebCore input stream preprocessor | Newline normalization before HTML tokenizing |
 | `crates/utf8` | PAL text codecs | The WHATWG UTF-8 decoder, with U+FFFD for errors |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
 | `crates/origin` | WebCore `SecurityOrigin` | The same-origin check |
@@ -14,6 +15,7 @@ Each function's `ensures` says that it equals a definition in the crate's `specs
 in `lemmas/`, and hold for every input:
 
 - `utf8`: decoding emits only Unicode scalar values, and decoding encoded text gives the same text back.
+- `input`: no CR is left, and text without one is unchanged.
 - `markup`: escaped text holds no `<`, `>` or `"`.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 

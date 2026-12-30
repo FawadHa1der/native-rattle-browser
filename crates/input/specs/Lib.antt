@@ -1,0 +1,19 @@
+-- "Normalize newlines" of the WHATWG Infra Standard, section 4.7, which the HTML Standard asks of
+-- its input before tokenizing: a CR LF pair is one LF, and so is a CR alone.
+--
+-- `after` says that the last character was a CR, whose line break has been written already.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub written : Bool → ℕ → List ℕ
+written after c = cond (eqb c 13) (10 ∷ []) (cond (eqb c 10) (cond after [] (10 ∷ [])) (c ∷ []))
+
+abbrev pub normalize_from : Bool → List ℕ → List ℕ
+normalize_from _ [] = []
+normalize_from after (c ∷ rest) = written after c ++ normalize_from (eqb c 13) rest
+
+abbrev pub normalize : List ℕ → List ℕ
+normalize = normalize_from false
