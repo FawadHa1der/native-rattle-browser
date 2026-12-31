@@ -1,33 +1,75 @@
--- Text with no `<` can't become markup, and so neither can any text that `markup::escape` wrote.
+-- Escaped text comes back from the tokenizer as the same text, and as nothing else.
 
 from Prim.Native.Nat use ℕ
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌≢◌
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
-from Rattle.markup.specs.Lemmas.Safe use Inert, escape-is-inert
 from Rattle.markup.specs use escape
-from Rattle.tokenizer.specs use Step, from_state, text, tokenize
+from Rattle.tokenizer.specs use Machine, Out, classify, content, landed, refer, run, tokenize
 from Rattle.tokenizer.types use Data, Event, TagOpen, Text
 
 abbrev pub texts : List ℕ → List Event
 texts [] = []
 texts (c ∷ rest) = Text c ∷ texts rest
 
-pub text-step : (c : ℕ) → c ≢ 60 → text c ≡ (Data, (Text c ∷ []))
-text-step c other = go (eqb c 60) refl
+abbrev pub start : Machine
+start = (Data, 0, 0, 0, 0, 0)
+
+-- The four references that `escape` writes, with any text after them.
+pub amp-step : (more : List ℕ) → run start (38 ∷ 97 ∷ 109 ∷ 112 ∷ 59 ∷ more) ≡ Text 38 ∷ run start more
+unfolding Rattle.tokenizer.specs.find
+amp-step more = refl
+
+pub lt-step : (more : List ℕ) → run start (38 ∷ 108 ∷ 116 ∷ 59 ∷ more) ≡ Text 60 ∷ run start more
+unfolding Rattle.tokenizer.specs.find
+lt-step more = refl
+
+pub gt-step : (more : List ℕ) → run start (38 ∷ 103 ∷ 116 ∷ 59 ∷ more) ≡ Text 62 ∷ run start more
+unfolding Rattle.tokenizer.specs.find
+gt-step more = refl
+
+pub quot-step : (more : List ℕ) → run start (38 ∷ 113 ∷ 117 ∷ 111 ∷ 116 ∷ 59 ∷ more) ≡ Text 34 ∷ run start more
+unfolding Rattle.tokenizer.specs.find
+quot-step more = refl
+
+-- A character that is neither `&` nor `<` is text.
+pub content-other : (c : ℕ) (more : List ℕ) → eqb c 38 ≡ false → eqb c 60 ≡ false
+  → content c more ≡ ((Data, 0, 0, 0, 0), (Text c ∷ []))
+content-other c more = go (eqb c 38) (eqb c 60)
   where
-    go : (tag : Bool) → eqb c 60 ≡ tag
-      → ◌≡◌ {A = Step} (cond tag (TagOpen, []) (Data, (Text c ∷ []))) (Data, (Text c ∷ []))
-    go true is = absurd (other (grind only (is)))
-    go false _ = refl
+    go : (amp lt : Bool) → amp ≡ false → lt ≡ false
+      → ◌≡◌ {A = Out}
+          (cond amp (refer Data 0 0 more) (cond lt ((TagOpen, classify more, 0, 0, 0), []) ((Data, 0, 0, 0, 0), (Text c ∷ []))))
+          ((Data, 0, 0, 0, 0), (Text c ∷ []))
+    go false false _ _ = refl
+    go true _ is _ = absurd (grind only (is))
+    go false true _ is = absurd (grind only (is))
 
-pub inert-is-text : (input : List ℕ) → Inert input → tokenize input ≡ texts input
-inert-is-text [] _ = refl
-inert-is-text (c ∷ rest) (other, _, _, others) =
-  ap (λ s. s.1 ++ from_state s.0 rest) (text-step c other) ∙ ap (λ events. Text c ∷ events) (inert-is-text rest others)
+pub other-step : (c : ℕ) (more : List ℕ) → eqb c 38 ≡ false → eqb c 60 ≡ false
+  → run start (c ∷ more) ≡ Text c ∷ run start more
+other-step c more amp lt =
+  ap (λ out. (landed [] out).1 ++ run (landed [] out).0 more) (content-other c more amp lt)
 
--- No injection: whatever a page puts through `escape` comes out of the tokenizer as text alone.
-pub escaped-is-text : (input : List ℕ) → tokenize (escape input) ≡ texts (escape input)
-escaped-is-text input = inert-is-text (escape input) (escape-is-inert input)
+join : (c d : ℕ) (xs ys : List Event) → d ≡ c → xs ≡ ys → ◌≡◌ {A = List Event} (Text d ∷ xs) (Text c ∷ ys)
+join c d xs ys same rest = grind
+
+-- No injection, and no loss: whatever a page puts through `escape` comes out of the tokenizer as
+-- that text, character for character, with no tag, comment or DOCTYPE.
+pub escaped-is-text : (input : List ℕ) → tokenize (escape input) ≡ texts input
+escaped-is-text [] = refl
+escaped-is-text (c ∷ rest) = go (eqb c 38) (eqb c 60) (eqb c 62) (eqb c 34) refl refl refl refl (escaped-is-text rest)
+  where
+    go : (amp lt gt quot : Bool) → eqb c 38 ≡ amp → eqb c 60 ≡ lt → eqb c 62 ≡ gt → eqb c 34 ≡ quot
+      → run start (escape rest) ≡ texts rest
+      → run start
+          ((cond amp (38 ∷ 97 ∷ 109 ∷ 112 ∷ 59 ∷ [])
+            (cond lt (38 ∷ 108 ∷ 116 ∷ 59 ∷ [])
+              (cond gt (38 ∷ 103 ∷ 116 ∷ 59 ∷ [])
+                (cond quot (38 ∷ 113 ∷ 117 ∷ 111 ∷ 116 ∷ 59 ∷ []) (c ∷ []))))) ++ escape rest)
+          ≡ Text c ∷ texts rest
+    go true _ _ _ is _ _ _ tail = amp-step (escape rest) ∙ join c 38 _ _ (grind only (is)) tail
+    go false true _ _ _ is _ _ tail = lt-step (escape rest) ∙ join c 60 _ _ (grind only (is)) tail
+    go false false true _ _ _ is _ tail = gt-step (escape rest) ∙ join c 62 _ _ (grind only (is)) tail
+    go false false false true _ _ _ is tail = quot-step (escape rest) ∙ join c 34 _ _ (grind only (is)) tail
+    go false false false false amp lt _ _ tail = other-step c (escape rest) amp lt ∙ join c c _ _ refl tail

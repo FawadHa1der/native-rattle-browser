@@ -1,11 +1,27 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.tokenizer.crate.given use tokenize-given
-from Rattle.tokenizer.specs use from_state, tokenize as tokenized
-from RattleGenerated.Prelude use ◌++◌, ◌≡◌
+from Rattle.tokenizer.crate.given use part-given, starts-given, tokenize-given
+from Rattle.tokenizer.specs use run, scan, start, starts as started, tokenize as tokenized
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
 
+abbrev pub starts {𝓁} : starts-given {𝓁, _}
+starts = record {
+  scan = λ now.
+    started now.args.strict now.word.now now.text.now ≡ started now.args.strict now.args.word.now now.args.text.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub part {𝓁} : part-given {𝓁, _}
+part = record {
+  loop-x = λ now.
+    (scan now.text.now (now.phase, now.n, now.ok, now.rest.now, now.first, now.last, now.found) now.x-iterator).6
+      ≡ (scan now.args.text.now (start now.args.found) now.args.table.now).6;
+}
+
+-- What is left to read, from the machine so far, gives what is left of the result.
 abbrev pub tokenize {𝓁} : tokenize-given {𝓁, _}
 tokenize = record {
-  loop-c = λ now. now.events ++ from_state now.state now.c-iterator ≡ tokenized now.text.now;
+  loop-left = λ now. now.events ++ run now.machine now.left.now ≡ tokenized now.args.text.now;
+  loop-left-measure = λ now. length now.left;
 }

@@ -25,6 +25,17 @@ BUGS = [
      "`>` ends a quoted value"),
     ("tokenizer", "State::CommentLessBangDashes => return comment_end(c, events)",
      "State::CommentLessBangDashes => return comment(c, events)", "`<!-- <!-->` stays open"),
+    ("tokenizer", "if c == 60 && (tag != 9 && closes(tag, rest)) {", "if c == 60 && closes(tag, rest) {", "plaintext can end"),
+    ("tokenizer", "if c == 38 && tag <= 2 {", "if c == 38 {", "a reference is read inside style and script"),
+    ("tokenizer", "if code >= 0xD800 && code <= 0xDFFF {", "if code >= 0xD800 && code < 0xDFFF {",
+     "a numeric reference can give a surrogate"),
+    ("tokenizer", "return (State::DoctypeOpen, tag, 0, 0, 7);", "return (State::DoctypeOpen, tag, 0, 0, 6);",
+     "the `e` of doctype is read as the name"),
+    ("tokenizer", "    if last == 59 {\n        return false;\n    }\n", "", "`&amp;=` in an attribute is no reference"),
+    ("tokenizer", "found = (n, first, x, last, head(rest));", "found = (n, first, first, last, head(rest));",
+     "a reference to two characters repeats its first"),
+    ("tokenizer", "5, 65, 69, 108, 105, 103, 0, 198, 0, 6,", "5, 65, 69, 108, 105, 103, 0, 199, 0, 6,",
+     "`&AElig` is the wrong letter", "src/entities.rt"),
 ]
 
 
@@ -33,7 +44,7 @@ def passes(crate):
     text = done.stdout + done.stderr
     if "passes its trial" in text:
         return True
-    if "goal" not in text:
+    if "goal" not in text and "the two types first differ" not in text:
         sys.exit(f"{crate}: refused, but not for an open goal\n{text[-2000:]}")
     return False
 
@@ -42,8 +53,8 @@ for crate in sorted({bug[0] for bug in BUGS}):
     if not passes(crate):
         sys.exit(f"{crate} is refused without a bug")
 missed = 0
-for crate, right, wrong, what in BUGS:
-    path = root / "crates" / crate / "src/lib.rt"
+for crate, right, wrong, what, *where in BUGS:
+    path = root / "crates" / crate / (where[0] if where else "src/lib.rt")
     source = path.read_text()
     if source.count(right) != 1:
         sys.exit(f"{crate}: {right!r} is there {source.count(right)} times")

@@ -1,9 +1,13 @@
-//! The HTML tokenizer of the HTML Standard, section 13.2.5: data, tags, attributes and comments.
+//! The HTML tokenizer of the HTML Standard, section 13.2.5.
 //!
 //! `tokenize` is proved equal to `specs.tokenize`, which says what is covered and what isn't yet.
 
 #![targets("x86_64-linux")]
 #![total]
+
+mod entities;
+
+use entities::{PART0, PART1, PART2};
 
 const REPLACEMENT: u32 = 0xFFFD;
 
@@ -36,6 +40,22 @@ pub enum State {
     CommentEndDash,
     CommentEnd,
     CommentEndBang,
+    BeforeDoctypeName,
+    DoctypeOpen,
+    DoctypeName,
+    AfterDoctypeName,
+    AfterPublicKeyword,
+    BeforePublicId,
+    PublicDouble,
+    PublicSingle,
+    AfterPublicId,
+    BetweenIds,
+    AfterSystemKeyword,
+    BeforeSystemId,
+    SystemDouble,
+    SystemSingle,
+    AfterSystemId,
+    BogusDoctype,
 }
 
 /// A piece of a token.
@@ -53,6 +73,14 @@ pub enum Event {
     Comment,
     Remark(u32),
     CommentDone,
+    Doctype,
+    DocName(u32),
+    PublicId,
+    PublicLetter(u32),
+    SystemId,
+    SystemLetter(u32),
+    Quirks,
+    DoctypeDone,
 }
 
 fn is_whitespace(c: u32) -> bool
@@ -479,6 +507,319 @@ fn comment_less_bang_dash(c: u32, events: &mut Vec<Event>) -> State
     comment_end_dash(c, events)
 }
 
+// The DOCTYPE states, written by tools/doctype.py.
+
+fn before_doctype_name(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.before_doctype_name c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.before_doctype_name c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeDoctypeName;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    if c == 0 {
+        events.push(Event::DocName(REPLACEMENT));
+        return State::DoctypeName;
+    }
+    events.push(Event::DocName(lower(c)));
+    State::DoctypeName
+}
+
+fn doctype_open(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.doctype_open c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.doctype_open c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeDoctypeName;
+    }
+    before_doctype_name(c, events)
+}
+
+fn doctype_name(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.doctype_name c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.doctype_name c).1 }
+{
+    if is_whitespace(c) {
+        return State::AfterDoctypeName;
+    }
+    if c == 62 {
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    if c == 0 {
+        events.push(Event::DocName(REPLACEMENT));
+        return State::DoctypeName;
+    }
+    events.push(Event::DocName(lower(c)));
+    State::DoctypeName
+}
+
+fn after_doctype_name(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.after_doctype_name c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.after_doctype_name c).1 }
+{
+    if is_whitespace(c) {
+        return State::AfterDoctypeName;
+    }
+    if c == 62 {
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::Quirks);
+    State::BogusDoctype
+}
+
+fn after_public_keyword(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.after_public_keyword c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.after_public_keyword c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforePublicId;
+    }
+    if c == 34 {
+        events.push(Event::PublicId);
+        return State::PublicDouble;
+    }
+    if c == 39 {
+        events.push(Event::PublicId);
+        return State::PublicSingle;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::Quirks);
+    State::BogusDoctype
+}
+
+fn before_public_id(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.before_public_id c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.before_public_id c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforePublicId;
+    }
+    if c == 34 {
+        events.push(Event::PublicId);
+        return State::PublicDouble;
+    }
+    if c == 39 {
+        events.push(Event::PublicId);
+        return State::PublicSingle;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::Quirks);
+    State::BogusDoctype
+}
+
+fn public_double(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.public_double c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.public_double c).1 }
+{
+    if c == 34 {
+        return State::AfterPublicId;
+    }
+    if c == 0 {
+        events.push(Event::PublicLetter(REPLACEMENT));
+        return State::PublicDouble;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::PublicLetter(c));
+    State::PublicDouble
+}
+
+fn public_single(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.public_single c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.public_single c).1 }
+{
+    if c == 39 {
+        return State::AfterPublicId;
+    }
+    if c == 0 {
+        events.push(Event::PublicLetter(REPLACEMENT));
+        return State::PublicSingle;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::PublicLetter(c));
+    State::PublicSingle
+}
+
+fn after_public_id(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.after_public_id c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.after_public_id c).1 }
+{
+    if is_whitespace(c) {
+        return State::BetweenIds;
+    }
+    if c == 62 {
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    if c == 34 {
+        events.push(Event::SystemId);
+        return State::SystemDouble;
+    }
+    if c == 39 {
+        events.push(Event::SystemId);
+        return State::SystemSingle;
+    }
+    events.push(Event::Quirks);
+    State::BogusDoctype
+}
+
+fn between_ids(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.between_ids c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.between_ids c).1 }
+{
+    if is_whitespace(c) {
+        return State::BetweenIds;
+    }
+    if c == 62 {
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    if c == 34 {
+        events.push(Event::SystemId);
+        return State::SystemDouble;
+    }
+    if c == 39 {
+        events.push(Event::SystemId);
+        return State::SystemSingle;
+    }
+    events.push(Event::Quirks);
+    State::BogusDoctype
+}
+
+fn after_system_keyword(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.after_system_keyword c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.after_system_keyword c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeSystemId;
+    }
+    if c == 34 {
+        events.push(Event::SystemId);
+        return State::SystemDouble;
+    }
+    if c == 39 {
+        events.push(Event::SystemId);
+        return State::SystemSingle;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::Quirks);
+    State::BogusDoctype
+}
+
+fn before_system_id(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.before_system_id c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.before_system_id c).1 }
+{
+    if is_whitespace(c) {
+        return State::BeforeSystemId;
+    }
+    if c == 34 {
+        events.push(Event::SystemId);
+        return State::SystemDouble;
+    }
+    if c == 39 {
+        events.push(Event::SystemId);
+        return State::SystemSingle;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::Quirks);
+    State::BogusDoctype
+}
+
+fn system_double(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.system_double c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.system_double c).1 }
+{
+    if c == 34 {
+        return State::AfterSystemId;
+    }
+    if c == 0 {
+        events.push(Event::SystemLetter(REPLACEMENT));
+        return State::SystemDouble;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::SystemLetter(c));
+    State::SystemDouble
+}
+
+fn system_single(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.system_single c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.system_single c).1 }
+{
+    if c == 39 {
+        return State::AfterSystemId;
+    }
+    if c == 0 {
+        events.push(Event::SystemLetter(REPLACEMENT));
+        return State::SystemSingle;
+    }
+    if c == 62 {
+        events.push(Event::Quirks);
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    events.push(Event::SystemLetter(c));
+    State::SystemSingle
+}
+
+fn after_system_id(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.after_system_id c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.after_system_id c).1 }
+{
+    if is_whitespace(c) {
+        return State::AfterSystemId;
+    }
+    if c == 62 {
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    State::BogusDoctype
+}
+
+fn bogus_doctype(c: u32, events: &mut Vec<Event>) -> State
+    ensures state { result ≡ (specs.bogus_doctype c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.bogus_doctype c).1 }
+{
+    if c == 62 {
+        events.push(Event::DoctypeDone);
+        return State::Data;
+    }
+    State::BogusDoctype
+}
+
 fn step(state: State, c: u32, events: &mut Vec<Event>) -> State
     ensures state { result ≡ (specs.step state c).0 }
     ensures events { events.new ≡ events.old ++ (specs.step state c).1 }
@@ -509,7 +850,23 @@ fn step(state: State, c: u32, events: &mut Vec<Event>) -> State
         State::CommentLessBangDashes => return comment_end(c, events),
         State::CommentEndDash => return comment_end_dash(c, events),
         State::CommentEnd => return comment_end(c, events),
-        State::CommentEndBang => return comment_end_bang(c, events),
+        State::CommentEndBang => comment_end_bang(c, events),
+        State::BeforeDoctypeName => return before_doctype_name(c, events),
+        State::DoctypeOpen => return doctype_open(c, events),
+        State::DoctypeName => return doctype_name(c, events),
+        State::AfterDoctypeName => return after_doctype_name(c, events),
+        State::AfterPublicKeyword => return after_public_keyword(c, events),
+        State::BeforePublicId => return before_public_id(c, events),
+        State::PublicDouble => return public_double(c, events),
+        State::PublicSingle => return public_single(c, events),
+        State::AfterPublicId => return after_public_id(c, events),
+        State::BetweenIds => return between_ids(c, events),
+        State::AfterSystemKeyword => return after_system_keyword(c, events),
+        State::BeforeSystemId => return before_system_id(c, events),
+        State::SystemDouble => return system_double(c, events),
+        State::SystemSingle => return system_single(c, events),
+        State::AfterSystemId => return after_system_id(c, events),
+        State::BogusDoctype => return bogus_doctype(c, events),
     }
 }
 
@@ -581,8 +938,683 @@ fn finish(state: State, events: &mut Vec<Event>)
             events.push(Event::CommentDone);
             return;
         }
+        State::BeforeDoctypeName => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::DoctypeOpen => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::DoctypeName => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::AfterDoctypeName => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::AfterPublicKeyword => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::BeforePublicId => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::PublicDouble => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::PublicSingle => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::AfterPublicId => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::BetweenIds => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::AfterSystemKeyword => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::BeforeSystemId => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::SystemDouble => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::SystemSingle => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::AfterSystemId => {
+            events.push(Event::Quirks);
+            events.push(Event::DoctypeDone);
+            return;
+        }
+        State::BogusDoctype => {
+            events.push(Event::DoctypeDone);
+            return;
+        }
         _ => {}
     }
+}
+
+fn is_digit(c: u32) -> bool
+    ensures { result ≡ specs.is_digit c }
+{
+    c >= 48 && c <= 57
+}
+
+fn head(text: &[u32]) -> u32
+    ensures { result ≡ specs.head text.now }
+{
+    match text.split_first() {
+        Some((&c, _)) => c,
+        None => 0,
+    }
+}
+
+fn delimits(c: u32) -> bool
+    ensures { result ≡ specs.delimits c }
+{
+    is_whitespace(c) || c == 47 || c == 62
+}
+
+/// Whether `text` starts with a lowercase `word`, whatever the text's case.
+fn starts(strict: bool, word: &[u8], text: &[u32]) -> bool
+    ensures { result ≡ specs.starts strict word.now text.now }
+{
+    let mut word = word;
+    let mut text = text;
+    'scan: loop {
+        let Some((&w, others)) = word.split_first() else {
+            if strict {
+                return delimits(head(text));
+            }
+            return true;
+        };
+        let Some((&c, rest)) = text.split_first() else { return false };
+        if lower(c) != w as u32 {
+            return false;
+        }
+        word = others;
+        text = rest;
+    }
+}
+
+fn classify(rest: &[u32]) -> u8
+    ensures { result ≡ specs.classify rest.now }
+{
+    if starts(true, b"title", rest) {
+        return 1;
+    }
+    if starts(true, b"textarea", rest) {
+        return 2;
+    }
+    if starts(true, b"style", rest) {
+        return 3;
+    }
+    if starts(true, b"xmp", rest) {
+        return 4;
+    }
+    if starts(true, b"iframe", rest) {
+        return 5;
+    }
+    if starts(true, b"noembed", rest) {
+        return 6;
+    }
+    if starts(true, b"noframes", rest) {
+        return 7;
+    }
+    if starts(true, b"script", rest) {
+        return 8;
+    }
+    if starts(true, b"plaintext", rest) {
+        return 9;
+    }
+    0
+}
+
+fn word(tag: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.word tag }
+{
+    if tag == 1 {
+        return b"title";
+    }
+    if tag == 2 {
+        return b"textarea";
+    }
+    if tag == 3 {
+        return b"style";
+    }
+    if tag == 4 {
+        return b"xmp";
+    }
+    if tag == 5 {
+        return b"iframe";
+    }
+    if tag == 6 {
+        return b"noembed";
+    }
+    if tag == 7 {
+        return b"noframes";
+    }
+    if tag == 8 {
+        return b"script";
+    }
+    b"plaintext"
+}
+
+fn closes(tag: u8, rest: &[u32]) -> bool
+    ensures { result ≡ specs.closes tag rest.now }
+{
+    match rest.split_first() {
+        Some((&s, name)) if s == 47 => starts(true, word(tag), name),
+        _ => false,
+    }
+}
+
+type Found = (usize, u32, u32, u32, u32);
+
+/// Reads one part of the table of named references.
+fn part(text: &[u32], table: &[u32], found: Found) -> Found
+    ensures { result ≡ (specs.scan text.now (specs.start found) table.now).6 }
+{
+    let mut phase: u8 = 0;
+    let mut n: usize = 0;
+    let mut ok = false;
+    let mut rest: &[u32] = &[];
+    let mut first: u32 = 0;
+    let mut last: u32 = 0;
+    let mut found = found;
+    for &x in table {
+        if phase == 0 {
+            phase = 1;
+            n = x as usize;
+            ok = true;
+            rest = text;
+            first = 0;
+            last = 0;
+        } else if phase == 1 {
+            if x == 0 {
+                phase = 2;
+            } else if ok {
+                last = x;
+                match rest.split_first() {
+                    Some((&c, others)) if c == x => {
+                        rest = others;
+                    }
+                    _ => {
+                        ok = false;
+                        rest = &[];
+                    }
+                }
+            }
+        } else if phase == 2 {
+            phase = 3;
+            first = x;
+        } else {
+            phase = 0;
+            if ok && found.0 < n {
+                found = (n, first, x, last, head(rest));
+            }
+        }
+    }
+    found
+}
+
+/// The longest named character reference that `text` starts with.
+fn find(text: &[u32]) -> Found
+    ensures { result ≡ specs.find text.now }
+{
+    let a = part(text, PART0.as_slice(), (0, 0, 0, 0, 0));
+    let b = part(text, PART1.as_slice(), a);
+    part(text, PART2.as_slice(), b)
+}
+
+fn put(back: u8, c: u32) -> Event
+    ensures { result ≡ specs.put back c }
+{
+    if back == 0 { Event::Text(c) } else { Event::Value(c) }
+}
+
+fn digit(c: u32) -> u32
+    ensures { result ≡ specs.digit c }
+{
+    if is_digit(c) { c - 48 } else { 99 }
+}
+
+fn hex(c: u32) -> u32
+    ensures { result ≡ specs.hex c }
+{
+    if is_digit(c) {
+        return c - 48;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55;
+    }
+    99
+}
+
+fn grow16(code: u32, d: u32) -> u32
+    requires { d < 16 }
+    ensures { result ≡ specs.grow16 code d }
+{
+    if code > 0x10FFFF { code } else { code * 16 + d }
+}
+
+fn grow10(code: u32, d: u32) -> u32
+    requires { d < 10 }
+    ensures { result ≡ specs.grow10 code d }
+{
+    if code > 0x10FFFF { code } else { code * 10 + d }
+}
+
+fn c1(code: u32) -> u32
+    ensures { result ≡ specs.c1 code }
+{
+    if code == 128 {
+        return 8364;
+    }
+    if code == 130 {
+        return 8218;
+    }
+    if code == 131 {
+        return 402;
+    }
+    if code == 132 {
+        return 8222;
+    }
+    if code == 133 {
+        return 8230;
+    }
+    if code == 134 {
+        return 8224;
+    }
+    if code == 135 {
+        return 8225;
+    }
+    if code == 136 {
+        return 710;
+    }
+    if code == 137 {
+        return 8240;
+    }
+    if code == 138 {
+        return 352;
+    }
+    if code == 139 {
+        return 8249;
+    }
+    if code == 140 {
+        return 338;
+    }
+    if code == 142 {
+        return 381;
+    }
+    if code == 145 {
+        return 8216;
+    }
+    if code == 146 {
+        return 8217;
+    }
+    if code == 147 {
+        return 8220;
+    }
+    if code == 148 {
+        return 8221;
+    }
+    if code == 149 {
+        return 8226;
+    }
+    if code == 150 {
+        return 8211;
+    }
+    if code == 151 {
+        return 8212;
+    }
+    if code == 152 {
+        return 732;
+    }
+    if code == 153 {
+        return 8482;
+    }
+    if code == 154 {
+        return 353;
+    }
+    if code == 155 {
+        return 8250;
+    }
+    if code == 156 {
+        return 339;
+    }
+    if code == 158 {
+        return 382;
+    }
+    if code == 159 {
+        return 376;
+    }
+    code
+}
+
+fn fix(code: u32) -> u32
+    ensures { result ≡ specs.fix code }
+{
+    if code == 0 {
+        return REPLACEMENT;
+    }
+    if code > 0x10FFFF {
+        return REPLACEMENT;
+    }
+    if code >= 0xD800 && code <= 0xDFFF {
+        return REPLACEMENT;
+    }
+    c1(code)
+}
+
+fn numeric_start(back: u8, c: u32, events: &mut Vec<Event>) -> (u8, u32, bool)
+    ensures state { result ≡ (specs.numeric_start back c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.numeric_start back c).1 }
+{
+    if c == 120 || c == 88 {
+        return (2, c, true);
+    }
+    let d = digit(c);
+    if d < 10 {
+        return (4, d, true);
+    }
+    events.push(put(back, 38));
+    events.push(put(back, 35));
+    (0, 0, false)
+}
+
+fn hex_start(back: u8, code: u32, c: u32, events: &mut Vec<Event>) -> (u8, u32, bool)
+    ensures state { result ≡ (specs.hex_start back code c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.hex_start back code c).1 }
+{
+    let d = hex(c);
+    if d < 16 {
+        return (3, d, true);
+    }
+    events.push(put(back, 38));
+    events.push(put(back, 35));
+    events.push(put(back, code));
+    (0, 0, false)
+}
+
+fn hex_more(back: u8, code: u32, c: u32, events: &mut Vec<Event>) -> (u8, u32, bool)
+    ensures state { result ≡ (specs.hex_more back code c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.hex_more back code c).1 }
+{
+    let d = hex(c);
+    if d < 16 {
+        return (3, grow16(code, d), true);
+    }
+    events.push(put(back, fix(code)));
+    (0, 0, c == 59)
+}
+
+fn decimal_more(back: u8, code: u32, c: u32, events: &mut Vec<Event>) -> (u8, u32, bool)
+    ensures state { result ≡ (specs.decimal_more back code c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.decimal_more back code c).1 }
+{
+    let d = digit(c);
+    if d < 10 {
+        return (4, grow10(code, d), true);
+    }
+    events.push(put(back, fix(code)));
+    (0, 0, c == 59)
+}
+
+fn numeric(mode: u8, back: u8, code: u32, c: u32, events: &mut Vec<Event>) -> (u8, u32, bool)
+    ensures state { result ≡ (specs.numeric mode back code c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.numeric mode back code c).1 }
+{
+    if mode == 1 {
+        return numeric_start(back, c, events);
+    }
+    if mode == 2 {
+        return hex_start(back, code, c, events);
+    }
+    if mode == 3 {
+        return hex_more(back, code, c, events);
+    }
+    if mode == 4 {
+        return decimal_more(back, code, c, events);
+    }
+    (0, 0, false)
+}
+
+fn legacy(back: u8, last: u32, next: u32) -> bool
+    ensures { result ≡ specs.legacy back last next }
+{
+    if back == 0 {
+        return false;
+    }
+    if last == 59 {
+        return false;
+    }
+    if next == 61 {
+        return true;
+    }
+    is_alpha(next) || is_digit(next)
+}
+
+fn named(back: u8, f: Found, events: &mut Vec<Event>) -> (u8, usize)
+    ensures state { result ≡ (specs.named back f).0 }
+    ensures events { events.new ≡ events.old ++ (specs.named back f).1 }
+{
+    if f.0 == 0 {
+        events.push(put(back, 38));
+        return (0, 0);
+    }
+    if legacy(back, f.3, f.4) {
+        events.push(put(back, 38));
+        return (0, 0);
+    }
+    events.push(put(back, f.1));
+    if f.2 != 0 {
+        events.push(put(back, f.2));
+    }
+    (0, f.0)
+}
+
+/// Reads what follows an `&`.
+fn amp(back: u8, rest: &[u32], events: &mut Vec<Event>) -> (u8, usize)
+    ensures state { result ≡ (specs.amp back rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.amp back rest.now).1 }
+{
+    if head(rest) == 35 {
+        return (1, 1);
+    }
+    named(back, find(rest), events)
+}
+
+type Out = (State, u8, u8, u8, usize);
+
+fn refer(state: State, tag: u8, back: u8, rest: &[u32], events: &mut Vec<Event>) -> Out
+    ensures state { result ≡ (specs.refer state tag back rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.refer state tag back rest.now).1 }
+{
+    let found = amp(back, rest, events);
+    (state, tag, found.0, back, found.1)
+}
+
+fn plainly(state: State, tag: u8, c: u32, events: &mut Vec<Event>) -> Out
+    ensures state { result ≡ (specs.plainly state tag c).0 }
+    ensures events { events.new ≡ events.old ++ (specs.plainly state tag c).1 }
+{
+    (step(state, c, events), tag, 0, 0, 0)
+}
+
+fn content(c: u32, rest: &[u32], events: &mut Vec<Event>) -> Out
+    ensures state { result ≡ (specs.content c rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.content c rest.now).1 }
+{
+    if c == 38 {
+        return refer(State::Data, 0, 0, rest, events);
+    }
+    if c == 60 {
+        return (State::TagOpen, classify(rest), 0, 0, 0);
+    }
+    events.push(Event::Text(c));
+    (State::Data, 0, 0, 0, 0)
+}
+
+fn raw(tag: u8, c: u32, rest: &[u32], events: &mut Vec<Event>) -> Out
+    ensures state { result ≡ (specs.raw tag c rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.raw tag c rest.now).1 }
+{
+    if c == 60 && (tag != 9 && closes(tag, rest)) {
+        return (State::TagOpen, 0, 0, 0, 0);
+    }
+    if c == 0 {
+        events.push(Event::Text(REPLACEMENT));
+        return (State::Data, tag, 0, 0, 0);
+    }
+    if c == 38 && tag <= 2 {
+        return refer(State::Data, tag, 0, rest, events);
+    }
+    events.push(Event::Text(c));
+    (State::Data, tag, 0, 0, 0)
+}
+
+fn markup(tag: u8, c: u32, rest: &[u32], events: &mut Vec<Event>) -> Out
+    ensures state { result ≡ (specs.markup tag c rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.markup tag c rest.now).1 }
+{
+    if c == 33 && starts(false, b"doctype", rest) {
+        events.push(Event::Doctype);
+        return (State::DoctypeOpen, tag, 0, 0, 7);
+    }
+    if c == 38 {
+        events.push(Event::Text(60));
+        return refer(State::Data, 0, 0, rest, events);
+    }
+    if c == 60 {
+        events.push(Event::Text(60));
+        return (State::TagOpen, classify(rest), 0, 0, 0);
+    }
+    plainly(State::TagOpen, tag, c, events)
+}
+
+fn keyword(tag: u8, c: u32, rest: &[u32], events: &mut Vec<Event>) -> Out
+    ensures state { result ≡ (specs.keyword tag c rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.keyword tag c rest.now).1 }
+{
+    if lower(c) == 112 && starts(false, b"ublic", rest) {
+        return (State::AfterPublicKeyword, tag, 0, 0, 5);
+    }
+    if lower(c) == 115 && starts(false, b"ystem", rest) {
+        return (State::AfterSystemKeyword, tag, 0, 0, 5);
+    }
+    plainly(State::AfterDoctypeName, tag, c, events)
+}
+
+fn value(here: State, there: State, tag: u8, c: u32, rest: &[u32], events: &mut Vec<Event>) -> Out
+    ensures state { result ≡ (specs.value here there tag c rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.value here there tag c rest.now).1 }
+{
+    if c == 38 {
+        return refer(there, tag, 1, rest, events);
+    }
+    plainly(here, tag, c, events)
+}
+
+fn plain(state: State, tag: u8, c: u32, rest: &[u32], events: &mut Vec<Event>) -> Out
+    ensures state { result ≡ (specs.plain state tag c rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.plain state tag c rest.now).1 }
+{
+    match state {
+        State::Data => {
+            if tag == 0 {
+                content(c, rest, events)
+            } else {
+                raw(tag, c, rest, events)
+            }
+        }
+        State::TagOpen => markup(tag, c, rest, events),
+        State::AfterDoctypeName => keyword(tag, c, rest, events),
+        State::BeforeValue => value(State::BeforeValue, State::Unquoted, tag, c, rest, events),
+        State::DoubleQuoted => value(State::DoubleQuoted, State::DoubleQuoted, tag, c, rest, events),
+        State::SingleQuoted => value(State::SingleQuoted, State::SingleQuoted, tag, c, rest, events),
+        State::Unquoted => value(State::Unquoted, State::Unquoted, tag, c, rest, events),
+        _ => plainly(state, tag, c, events),
+    }
+}
+
+/// The whole of the tokenizer's memory: (state, element, mode, back, code, skip).
+pub type Machine = (State, u8, u8, u8, u32, usize);
+
+fn advance(machine: Machine, c: u32, rest: &[u32], events: &mut Vec<Event>) -> Machine
+    ensures state { result ≡ (specs.advance machine c rest.now).0 }
+    ensures events { events.new ≡ events.old ++ (specs.advance machine c rest.now).1 }
+{
+    let (state, tag, mode, back, code, skip) = machine;
+    if skip > 0 {
+        return (state, tag, mode, back, code, skip - 1);
+    }
+    let n = numeric(mode, back, code, c, events);
+    if n.2 {
+        return (state, tag, n.0, back, n.1, 0);
+    }
+    let out = plain(state, tag, c, rest, events);
+    (out.0, out.1, out.2, out.3, 0, out.4)
+}
+
+fn pending(mode: u8, back: u8, code: u32, events: &mut Vec<Event>)
+    ensures { events.new ≡ events.old ++ specs.pending mode back code }
+{
+    if mode == 1 {
+        events.push(put(back, 38));
+        events.push(put(back, 35));
+        return;
+    }
+    if mode == 2 {
+        events.push(put(back, 38));
+        events.push(put(back, 35));
+        events.push(put(back, code));
+        return;
+    }
+    if mode == 3 {
+        events.push(put(back, fix(code)));
+        return;
+    }
+    if mode == 4 {
+        events.push(put(back, fix(code)));
+    }
+}
+
+fn ending(machine: Machine, events: &mut Vec<Event>)
+    ensures { events.new ≡ events.old ++ specs.ending machine }
+{
+    pending(machine.2, machine.3, machine.4, events);
+    finish(machine.0, events);
 }
 
 /// Tokenizes a document's text, which `input::normalize` has been given first.
@@ -590,11 +1622,13 @@ pub fn tokenize(text: &[u32]) -> Vec<Event>
     ensures { result ≡ specs.tokenize text.now }
 {
     let mut events = Vec::new();
-    let mut state = State::Data;
-    for &c in text {
-        state = step(state, c, &mut events);
+    let mut machine: Machine = (State::Data, 0, 0, 0, 0, 0);
+    let mut left = text;
+    while let Some((&c, rest)) = left.split_first() {
+        machine = advance(machine, c, rest, &mut events);
+        left = rest;
     }
-    finish(state, &mut events);
+    ending(machine, &mut events);
     events
 }
 
@@ -607,4 +1641,12 @@ fn reads_a_tag() {
     assert!(matches!(events[0], Event::StartTag));
     assert!(matches!(events[1], Event::Name(98)));
     assert!(matches!(events[6], Event::Text(60)));
+}
+
+#[test]
+#[partial]
+fn reads_a_document() {
+    // A DOCTYPE of 6 events, two tags of 7 each around 3 characters of title text, and `A`.
+    let text: Vec<u32> = "<!DOCTYPE html><title>a&amp;b</title>&#x41;".chars().map(|c| c as u32).collect();
+    assert!(tokenize(text.as_slice()).len() == 24);
 }
