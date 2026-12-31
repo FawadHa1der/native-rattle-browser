@@ -1,4 +1,4 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "tokenizer",
@@ -8,4 +8,9 @@ rattle_library(
         "//crates/markup",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "tokenizer_test",
+    crate = ":tokenizer",
 )

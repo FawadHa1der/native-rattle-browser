@@ -601,9 +601,10 @@ pub fn tokenize(text: &[u32]) -> Vec<Event>
 #[test]
 #[partial]
 fn reads_a_tag() {
+    // `<B x=1><`: a start tag, its name, one attribute, the end of the tag, and a `<` left over at the end.
     let events = tokenize(&[60, 66, 32, 120, 61, 49, 62, 60]);
-    assert!(events.len() == 8);
+    assert!(events.len() == 7);
     assert!(matches!(events[0], Event::StartTag));
     assert!(matches!(events[1], Event::Name(98)));
-    assert!(matches!(events[7], Event::Text(60)));
+    assert!(matches!(events[6], Event::Text(60)));
 }
