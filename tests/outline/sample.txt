@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+"\n"
+<html lang="en">
+  "\n"
+  <head>
+    <title>
+      "Tom & Jerry"
+    "\n"
+    <style>
+      "p > b { color: red }"
+  "\n"
+  <body>
+    "\n"
+    <h1 class="big "one"">
+      "Café 😀"
+    "\n"
+    <p>
+      "First"
+    <p>
+      "Second "
+      <img src="a.png" alt>
+      "\n"
+    <ul>
+      <li>
+        "one"
+      <li>
+        "two"
+        <ul>
+          <li>
+            "inner"
+    "\n"
+    <!--  note  -->
+    "\n"
+    <my-widget data-x="1">
+      "custom"
+    "\n"
+"\n"

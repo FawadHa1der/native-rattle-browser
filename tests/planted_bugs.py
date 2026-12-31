@@ -36,6 +36,14 @@ BUGS = [
      "a reference to two characters repeats its first"),
     ("tokenizer", "5, 65, 69, 108, 105, 103, 0, 198, 0, 6,", "5, 65, 69, 108, 105, 103, 0, 199, 0, 6,",
      "`&AElig` is the wrong letter", "src/entities.rt"),
+    ("tree", "    if rule == 4 {\n        return k != 4;\n    }", "    if rule == 4 {\n        return false;\n    }",
+     "an option closes one that isn't the innermost element"),
+    ("tree", "k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8", "k == 1 || k == 2 || k == 3 || k == 7 || k == 8",
+     "a table stays inside a paragraph"),
+    ("tree", "        if mode == 2 {\n            out.push(Event::EndTag);\n        }\n", "", "a void element is never closed"),
+    ("tree", "    stack.truncate(kept);\n", "", "closed elements stay open"),
+    ("tree", '    if spells(b"br", name) {\n        return true;\n    }\n', "", "br takes children"),
+    ("tree", "            best = none;", "            best = i;", "a wall is taken for the element to close"),
 ]
 
 

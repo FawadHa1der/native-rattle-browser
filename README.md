@@ -1,7 +1,8 @@
 # native-rattle-browser
 
 The foundations of a web browser engine in [Rattle](https://github.com/anthropics/rattle), written from the web
-standards, with proofs that the code does what a written spec says. It is not a browser yet: it opens no page.
+standards, with proofs that the code does what a written spec says. It is not a browser yet: it reads a page and prints its tree,
+and draws nothing.
 
 | Crate | WebKit counterpart | What it does |
 |---|---|---|
@@ -9,10 +10,12 @@ standards, with proofs that the code does what a written spec says. It is not a 
 | `crates/input` | WebCore input stream preprocessor | Newline normalization before HTML tokenizing |
 | `crates/utf8` | PAL text codecs | The WHATWG UTF-8 decoder, with U+FFFD for errors |
 | `crates/tokenizer` | WebCore `HTMLTokenizer` | HTML tags, attributes, comments, DOCTYPE, all 2,231 named and the numeric character references, and the text of title, textarea, style, script and the like. Not yet: `<!--` inside a script, and SVG or MathML content |
+| `crates/tree` | WebCore `HTMLTreeBuilder` | The document's tree, in document order: void elements, the end tags that p, li, dd, dt and option leave out, and an end tag's search for its element. Not yet: html, head and body where the page leaves them out, tables, forms, and the adoption agency for `<b><i></b>` |
+| `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
 | `crates/origin` | WebCore `SecurityOrigin` | The same-origin check |
 
-Each function's `ensures` says that it equals a definition in the crate's `specs/`. Theorems about those definitions are
+Each function's `ensures` says that it equals a definition in the crate's `specs/`, but for `outline`. Theorems about those definitions are
 in `lemmas/`, and hold for every input:
 
 - `utf8`: decoding emits only Unicode scalar values, and decoding encoded text gives the same text back.
@@ -20,6 +23,7 @@ in `lemmas/`, and hold for every input:
 - `markup`: escaped text holds no `<`, `>` or `"`.
 - `tokenizer`: text that went through `markup::escape` comes out of the tokenizer as that same text, character for
   character, with no tag, comment or DOCTYPE. So escaped text can't inject markup, and loses nothing.
+- `tree`: no theorem yet. That its output is a tree, with every element closed, is checked on test inputs only.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 
 ## Building
@@ -33,7 +37,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 20 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 26 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -41,11 +45,23 @@ Specs can be wrong too, so two scripts compare them with code that others wrote.
 ```sh
 python3 tests/spec_against_python.py ../rattle ../rattle/rattle/build/cargo/release/antt
 python3 tests/tokenizer_against_html5lib.py ../rattle ../rattle/rattle/build/cargo/release/antt   # needs html5lib
+python3 tests/tree_against_html5lib.py ../rattle ../rattle/rattle/build/cargo/release/antt        # needs html5lib
 ```
+
+To see a page's tree:
+
+```sh
+bazel build //crates/outline
+bazel-bin/crates/outline/outline < tests/outline/sample.html
+python3 tests/outline_prints.py bazel-bin/crates/outline/outline   # compares that with tests/outline/sample.txt
+```
+
+Two things are slow, and neither is wrong: each `&` reads the whole table of names, and each tag reads every open
+element, so a page nested 100,000 deep takes minutes.
 
 Two parts of the tokenizer are written by scripts, so that the code and its spec come from one table:
 `tools/entities.py` writes the named character references, from html5lib's copy of the standard's list, and
-`tools/doctype.py` prints the DOCTYPE states.
+`tools/doctype.py` prints the DOCTYPE states, and `tools/elements.py` the tree builder's table of element names.
 
 What a proof here rests on is in Rattle's
 [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md). Rattle is a research preview

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "outline",
+    deps = [
+        "//crates/input",
+        "//crates/tokenizer",
+        "//crates/tree",
+        "//crates/utf8",
+        "@rattle//library/std",
+    ],
+)

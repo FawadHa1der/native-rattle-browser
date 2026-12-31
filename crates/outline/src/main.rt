@@ -1,0 +1,180 @@
+//! Reads an HTML document from its input and prints the document's tree.
+//!
+//! It runs the proved crates in a row: UTF-8 decoding, newline normalization, the tokenizer and
+//! tree construction. What is proved of this file itself is that it can't crash or touch memory
+//! that isn't its own. That it prints the tree in the form below is tested, not proved.
+//!
+//! An element is `<name key="value">`, text is in quotes, and a child is two spaces further in.
+
+#![targets("x86_64-linux")]
+
+use std::io::{self, Errno};
+use tokenizer::Event;
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+
+/// The deepest that the printed tree goes on indenting.
+const DEEPEST: usize = 200;
+
+/// Writes a character as UTF-8. The decoder gives no surrogates and nothing past U+10FFFF.
+#[total]
+fn encode(c: u32, out: &mut Vec<u8>) {
+    if c < 0x80 {
+        out.push(c as u8);
+    } else if c < 0x800 {
+        out.push((0xC0 + c / 0x40) as u8);
+        out.push((0x80 + c % 0x40) as u8);
+    } else if c < 0x10000 {
+        out.push((0xE0 + c / 0x1000) as u8);
+        out.push((0x80 + c / 0x40 % 0x40) as u8);
+        out.push((0x80 + c % 0x40) as u8);
+    } else if c < 0x110000 {
+        out.push((0xF0 + c / 0x40000) as u8);
+        out.push((0x80 + c / 0x1000 % 0x40) as u8);
+        out.push((0x80 + c / 0x40 % 0x40) as u8);
+        out.push((0x80 + c % 0x40) as u8);
+    }
+}
+
+#[total]
+fn indent(depth: usize, out: &mut Vec<u8>) {
+    let mut left = depth;
+    while left > 0 {
+        out.push(b' ');
+        out.push(b' ');
+        left -= 1;
+    }
+}
+
+/// Ends the run of text or the attribute value that is being written.
+#[total]
+fn settle(in_text: bool, in_value: bool, out: &mut Vec<u8>) {
+    if in_text {
+        out.push(b'"');
+        out.push(b'\n');
+    }
+    if in_value {
+        out.push(b'"');
+    }
+}
+
+/// Prints a tree, as `tree::build` gives it.
+#[total]
+fn render(tree: &[Event]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut depth: usize = 0;
+    let mut in_text = false;
+    let mut in_value = false;
+    for &e in tree {
+        match e {
+            Event::Text(c) => {
+                if !in_text {
+                    indent(depth, &mut out);
+                    out.push(b'"');
+                    in_text = true;
+                }
+                if c == 10 {
+                    out.push(b'\\');
+                    out.push(b'n');
+                } else {
+                    encode(c, &mut out);
+                }
+            }
+            Event::Value(c) => {
+                if !in_value {
+                    out.push(b'=');
+                    out.push(b'"');
+                    in_value = true;
+                }
+                encode(c, &mut out);
+            }
+            _ => {
+                settle(in_text, in_value, &mut out);
+                in_text = false;
+                in_value = false;
+                match e {
+                    Event::StartTag => {
+                        indent(depth, &mut out);
+                        out.push(b'<');
+                    }
+                    Event::Name(c) => encode(c, &mut out),
+                    Event::Attribute => out.push(b' '),
+                    Event::Letter(c) => encode(c, &mut out),
+                    Event::TagDone => {
+                        out.push(b'>');
+                        out.push(b'\n');
+                        if depth < DEEPEST {
+                            depth += 1;
+                        }
+                    }
+                    Event::EndTag => {
+                        if depth > 0 {
+                            depth -= 1;
+                        }
+                    }
+                    Event::Comment => {
+                        indent(depth, &mut out);
+                        out.extend_from_slice(b"<!-- ");
+                    }
+                    Event::Remark(c) => encode(c, &mut out),
+                    Event::CommentDone => out.extend_from_slice(b" -->\n"),
+                    Event::Doctype => {
+                        indent(depth, &mut out);
+                        out.extend_from_slice(b"<!DOCTYPE ");
+                    }
+                    Event::DocName(c) => encode(c, &mut out),
+                    Event::DoctypeDone => {
+                        out.push(b'>');
+                        out.push(b'\n');
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    settle(in_text, in_value, &mut out);
+    out
+}
+
+/// The tree of a document, printed.
+#[total]
+fn outline(bytes: &[u8]) -> Vec<u8> {
+    let text = input::normalize(utf8::decode(bytes).as_slice());
+    let events = tokenizer::tokenize(text.as_slice());
+    render(tree::build(events.as_slice()).as_slice())
+}
+
+#[partial]
+#[unconfined]
+fn read_all() -> Result<Vec<u8>, Errno> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = io::read(INPUT, &mut buffer)?;
+        if count == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(buffer.split_at(count).0);
+    }
+}
+
+#[partial]
+#[unconfined]
+fn write_all(mut bytes: &[u8]) -> Result<(), Errno> {
+    while bytes.len() > 0 {
+        let written = io::write(OUTPUT, bytes)?;
+        bytes = bytes.split_at(written).1;
+    }
+    Ok(())
+}
+
+#[partial]
+#[unconfined]
+fn main() -> u8 {
+    let Ok(bytes) = read_all() else { return 1 };
+    match write_all(outline(bytes.as_slice()).as_slice()) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}

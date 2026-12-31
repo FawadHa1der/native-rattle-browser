@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "tree",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/tokenizer",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "tree_test",
+    crate = ":tree",
+)
