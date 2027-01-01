@@ -1097,15 +1097,6 @@ pub fn sizes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts
     sized(which, theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice(), fonts, base(tree, fonts))
 }
 
-fn behind(out: &[u32], id: usize) -> u32
-    ensures { result ≡ specs.behind out.now id }
-{
-    if id == 0 {
-        return 0;
-    }
-    first_number(numbers_from(out, id - 1))
-}
-
 fn stated(sheet: &[Node], place: usize) -> (u8, u32)
     ensures { result ≡ specs.stated sheet.now place }
 {
@@ -1113,56 +1104,6 @@ fn stated(sheet: &[Node], place: usize) -> (u8, u32)
         return (0, 0);
     }
     values::color(past(beyond(sheet, place)))
-}
-
-fn shade(c: (u8, u32), parent: u32) -> u32
-    ensures { result ≡ specs.shade c parent }
-{
-    if c.0 == 1 {
-        return c.1;
-    }
-    if c.0 == 2 {
-        return 255;
-    }
-    if c.0 == 30 {
-        return parent;
-    }
-    0
-}
-
-fn ground(author: &[Node], out: &[u32], e: Event, links: &[Link], ours: &[Best]) -> u32
-    ensures { result ≡ specs.ground author.now out.now e links.now ours.now }
-{
-    if is_start(e) {
-        return shade(stated(author, first_best(ours).2), behind(out, first_link(links).0));
-    }
-    0
-}
-
-fn grounds(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best]) -> Vec<u32>
-    ensures { result ≡ specs.grounds author.now [] tree.now links.now authors.now }
-{
-    let mut out: Vec<u32> = Vec::new();
-    let mut left = tree;
-    let mut joins = links;
-    let mut ours = authors;
-    while let Some((&e, rest)) = left.split_first() {
-        let c = ground(author, out.as_slice(), e, joins, ours);
-        out.push(c);
-        joins = later_links(joins);
-        ours = later_best(ours);
-        left = rest;
-    }
-    out
-}
-
-/// For each event of a tree, the background color of the element that starts there, as `specs.backgrounds` says.
-pub fn backgrounds(tree: &[Event], links: &[Link], author: &[Node]) -> Vec<u32>
-    ensures { result ≡ specs.backgrounds tree.now links.now author.now }
-{
-    let ours = ready(author);
-    let authors = cascade::winners(tree, links, ours.as_slice(), b"background-color");
-    grounds(ours.as_slice(), tree, links, authors.as_slice())
 }
 
 fn above(out: &[u32], id: usize) -> u32
@@ -1468,20 +1409,32 @@ fn dyes_from(out: &[Dye], keep: usize) -> &[Dye]
     }
 }
 
-fn beside(out: &[Dye], id: usize, own: u32) -> Dye
-    ensures { result ≡ specs.beside out.now id own }
+fn blank(bare: bool, own: u32) -> Dye
+    ensures { result ≡ specs.blank bare own }
+{
+    if bare {
+        return (false, 0);
+    }
+    (true, own)
+}
+
+fn beside(out: &[Dye], id: usize, own: u32, bare: bool) -> Dye
+    ensures { result ≡ specs.beside out.now id own bare }
 {
     if id == 0 {
-        return (true, own);
+        return blank(bare, own);
     }
     first_dye(dyes_from(out, id - 1))
 }
 
-fn dyed(c: (u8, u32), parent: Dye, own: u32) -> Dye
-    ensures { result ≡ specs.dyed c parent own }
+fn dyed(c: (u8, u32), parent: Dye, own: u32, bare: bool) -> Dye
+    ensures { result ≡ specs.dyed c parent own bare }
 {
     if c.0 == 1 {
         return (false, c.1);
+    }
+    if c.0 == 2 {
+        return (true, own);
     }
     if c.0 == 30 {
         if parent.0 {
@@ -1489,20 +1442,20 @@ fn dyed(c: (u8, u32), parent: Dye, own: u32) -> Dye
         }
         return parent;
     }
-    (true, own)
+    blank(bare, own)
 }
 
-fn dye(author: &[Node], out: &[Dye], e: Event, links: &[Link], ours: &[Best], own: u32) -> Dye
-    ensures { result ≡ specs.dye author.now out.now e links.now ours.now own }
+fn dye(author: &[Node], out: &[Dye], e: Event, links: &[Link], ours: &[Best], own: u32, bare: bool) -> Dye
+    ensures { result ≡ specs.dye author.now out.now e links.now ours.now own bare }
 {
     if is_start(e) {
-        return dyed(stated(author, first_best(ours).2), beside(out, first_link(links).0, own), own);
+        return dyed(stated(author, first_best(ours).2), beside(out, first_link(links).0, own, bare), own, bare);
     }
-    (true, 0)
+    blank(bare, 0)
 }
 
-fn dyes(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], colors: &[u32]) -> Vec<Dye>
-    ensures { result ≡ specs.dyes author.now [] tree.now links.now authors.now colors.now }
+fn dyes(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], colors: &[u32], bare: bool) -> Vec<Dye>
+    ensures { result ≡ specs.dyes author.now [] tree.now links.now authors.now colors.now bare }
 {
     let mut out: Vec<Dye> = Vec::new();
     let mut left = tree;
@@ -1510,7 +1463,7 @@ fn dyes(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], color
     let mut ours = authors;
     let mut tints = colors;
     while let Some((&e, rest)) = left.split_first() {
-        let d = dye(author, out.as_slice(), e, joins, ours, first_number(tints));
+        let d = dye(author, out.as_slice(), e, joins, ours, first_number(tints), bare);
         out.push(d);
         joins = later_links(joins);
         ours = later_best(ours);
@@ -1527,7 +1480,27 @@ pub fn hues(tree: &[Event], links: &[Link], author: &[Node], colors: &[u32], sid
 {
     let ours = ready(author);
     let authors = cascade::winners(tree, links, ours.as_slice(), color_of(side));
-    dyes(ours.as_slice(), tree, links, authors.as_slice(), colors)
+    dyes(ours.as_slice(), tree, links, authors.as_slice(), colors, false)
+}
+
+fn tints(all: &[Dye]) -> Vec<u32>
+    ensures { result ≡ specs.tints all.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    for &d in all {
+        out.push(d.1);
+    }
+    out
+}
+
+/// For each event of a tree, the background color of the element that starts there, as `specs.backgrounds` says.
+/// `colors` are the tree's, from `colors`.
+pub fn backgrounds(tree: &[Event], links: &[Link], author: &[Node], colors: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.backgrounds tree.now links.now author.now colors.now }
+{
+    let ours = ready(author);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"background-color");
+    tints(dyes(ours.as_slice(), tree, links, authors.as_slice(), colors, true).as_slice())
 }
 
 /// Four numbers for an element's sides: top, right, bottom, left.
@@ -1607,8 +1580,8 @@ fn a_background_is_not_inherited() {
     let links = dom::links(tree.as_slice());
     let both = sheet::parse(css::tokenize(&[100, 105, 118, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 35, 102, 48, 48, 59, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 98, 111, 103, 117, 115, 125, 32, 98, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 105, 110, 104, 101, 114, 105, 116, 125]).as_slice());
     let one = sheet::parse(css::tokenize(&[100, 105, 118, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 35, 102, 48, 48, 59, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 98, 111, 103, 117, 115, 125]).as_slice());
-    let a = backgrounds(tree.as_slice(), links.as_slice(), both.as_slice());
-    let b = backgrounds(tree.as_slice(), links.as_slice(), one.as_slice());
+    let a = backgrounds(tree.as_slice(), links.as_slice(), both.as_slice(), &[]);
+    let b = backgrounds(tree.as_slice(), links.as_slice(), one.as_slice(), &[]);
     // The elements start at events 0 and 5, and red is 255 * 2^24 + 255.
     assert!(a[0] == 4278190335 && a[5] == 4278190335);
     assert!(b[0] == 4278190335 && b[5] == 0);

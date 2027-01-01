@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks the borders that specs/ of style and shorthand give, after the specs they build on, against Chromium.
+"""Checks the borders and background colors that specs/ of style and shorthand give, after the specs they build on,
+against Chromium.
 
 Usage: borders_against_chromium.py RATTLE_REPOSITORY ANTT_BINARY [COUNT], with Node and its `playwright` package,
 which brings Chromium.
@@ -11,7 +12,8 @@ color in any order. Many values are wrong on purpose, and a declaration with one
 also set `color`, which a border has when it has no color of its own, and `font-size`, for widths in em.
 
 For every element and each of its four sides, the spec's used border width, which is a whole number of pixels, its
-border style, and its border color must be what Chromium computes.
+border style, and its border color must be what Chromium computes, and so must its `background-color`, which the
+sheets set with `currentcolor` and `inherit` too, and through `background` with one color.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 
@@ -63,12 +65,17 @@ def declaration():
     pick = random.random()
     if pick < 0.12:
         return f"color: {random.choice(['red', 'blue', '#080', 'inherit', 'currentcolor', '#11223380', 'bogus'])}"
-    if pick < 0.17:
+    if pick < 0.22:
+        if random.random() < 0.3:
+            # A `background` with a length is a valid one that places an image, which the spec doesn't read yet.
+            return f"background: {random.choice([color, color, color, wide])() if random.random() < 0.8 else random.choice(['bogus', '#12', '1px2'])}"
+        return f"background-color: {random.choice([color, color, color, wide, wrong])()}"
+    if pick < 0.26:
         return f"font-size: {random.choice(['10px', '20px', '2em', '32px'])}"
-    if pick < 0.37:
+    if pick < 0.42:
         kind = random.choice(["width", "style", "color"])
         return f"border-{random.choice(SIDES)}-{kind}: {wide() if random.random() < 0.15 else one(kind)}"
-    if pick < 0.6:
+    if pick < 0.64:
         kind = random.choice(["width", "style", "color"])
         values = [one(kind) for _ in range(random.choice([1, 1, 2, 3, 4, 4, 5]))]
         if random.random() < 0.1:
@@ -126,7 +133,7 @@ def rgba(text):
 
 
 def expected(cases):
-    """Chromium's borders for each case, by `data-n`: twelve numbers as the spec gives them."""
+    """Chromium's borders for each case, by `data-n`: thirteen numbers as the spec gives them."""
     pages = [f"<!DOCTYPE html><html><head><style>html, body {{ margin: 0; padding: 0 }}\n{css}</style></head>"
              f"<body>{html(node)}</body></html>" for node, css in cases]
     with tempfile.TemporaryDirectory() as folder:
@@ -135,8 +142,9 @@ def expected(cases):
         done = subprocess.run(["node", pathlib.Path(__file__).resolve().parent / "chromium_borders.js", path], capture_output=True, text=True)
     if done.returncode:
         sys.exit(done.stderr[-3000:])
-    return [{int(key): tuple([round(float(w[:-2]) * 64) for w in widths] + [STYLES.index(s) + 1 for s in styles] + [rgba(c) for c in colors])
-             for key, (widths, styles, colors) in found.items()} for found in json.loads(done.stdout)]
+    return [{int(key): tuple([round(float(w[:-2]) * 64) for w in widths] + [STYLES.index(s) + 1 for s in styles] + [rgba(c) for c in colors]
+                        + [rgba(ground)])
+             for key, (widths, styles, colors, ground) in found.items()} for found in json.loads(done.stdout)]
 
 
 inputs = [(tree([0]), sheet()) for _ in range(count)]
@@ -193,7 +201,7 @@ from Spec.Nodes use Node
 from Spec.Dom use links
 from Spec.Css use tokenize as pieces
 from Spec.Sheet use parse
-from Spec.Style use fonts, rims, lines, colors, hues, Dye
+from Spec.Style use fonts, rims, lines, colors, hues, backgrounds, Dye
 from Spec.Values use Length
 
 agent : List Node
@@ -213,9 +221,12 @@ side tree author s =
     ++ lines tree (links tree) agent author s
     ++ tints (hues tree (links tree) author (colors tree (links tree) author) s)
 
--- For each side, every event's border width, then every event's style, then every event's color.
+-- For each side, every event's border width, then every event's style, then every event's color; and then every
+-- event's background color.
 case : List Event → List Node → List ℕ
-case tree author = side tree author 1 ++ side tree author 2 ++ side tree author 3 ++ side tree author 4
+case tree author =
+  side tree author 1 ++ side tree author 2 ++ side tree author 3 ++ side tree author 4
+    ++ backgrounds tree (links tree) author (colors tree (links tree) author)
 
 pub cases : List (List ℕ)
 cases = [ {", ".join(terms)} ]
@@ -239,13 +250,14 @@ for position, char in enumerate(output):
 wrong, elements = 0, 0
 for (node, css), ids, printed, want in zip(inputs, maps, lists, expected(inputs), strict=True):
     numbers = [int(word) for word in re.findall(r"\d+", printed)][1:]
-    events = len(numbers) // 12
-    assert events * 12 == len(numbers)
+    events = len(numbers) // 13
+    assert events * 13 == len(numbers)
     # numbers[(side * 3 + what) * events + event], with `what` 0 for a width, 1 for a style and 2 for a color.
-    found = {n: tuple(numbers[(side * 3 + what) * events + id - 1] for what in range(3) for side in range(4)) for id, n in ids.items()}
+    found = {n: tuple([numbers[(side * 3 + what) * events + id - 1] for what in range(3) for side in range(4)] + [numbers[12 * events + id - 1]])
+             for id, n in ids.items()}
     elements += len(want)
     if found != want:
         wrong += 1
         print(f"{html(node)}\n{css}" + "".join(f"  {n}: spec {found.get(n)}\n     Chromium {want[n]}\n" for n in sorted(want) if found.get(n) != want[n]))
 sys.exit(f"{wrong} of {count} cases differ") if wrong else print(
-    f"{count} cases give Chromium's borders: {elements} elements, each with four widths, styles and colors")
+    f"{count} cases give Chromium's borders and backgrounds: {elements} elements, each with four widths, styles and colors and a background")

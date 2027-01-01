@@ -35,7 +35,11 @@
 --
 -- `backgrounds` gives each element's `background-color` as red, green, blue and alpha in the
 -- four bytes of a number. It is transparent, which is 0, unless a declaration says otherwise,
--- `inherit` takes the parent's, and `currentcolor` is black, whatever the element's `color`.
+-- `inherit` takes the parent's, and `currentcolor` is the element's `color`; a parent's
+-- `currentcolor` is inherited as the child's own color.
+--
+-- `hues` gives the color of one of each element's four borders in the same way, but a border
+-- with no color declared has the element's `color`.
 --
 -- `colors` gives for each event the `color` of the element that starts there, or that the
 -- event is inside, so that a character has its color. The property is inherited: a color
@@ -834,31 +838,9 @@ boxes tree links ua author =
     (edges (rims tree links ua author (fonts tree links ua author) 1) (rims tree links ua author (fonts tree links ua author) 2)
       (rims tree links ua author (fonts tree links ua author) 3) (rims tree links ua author (fonts tree links ua author) 4))
 
--- The background of the element with an id, or transparent for none.
-abbrev pub behind : List ℕ → ℕ → ℕ
-behind out id = cond (eqb id 0) 0 (first_number (drop (id - 1) out))
-
 -- The color of the declaration at a place, as `values.color` gives it, or not one for no place.
 abbrev pub stated : List Node → ℕ → ℕ × ℕ
 stated sheet place = cond (eqb place 0) (0, 0) (tint (past (drop place sheet)))
-
-abbrev pub shade : ℕ × ℕ → ℕ → ℕ
-shade c parent = cond (eqb c.0 1) c.1 (cond (eqb c.0 2) 255 (cond (eqb c.0 30) parent 0))
-
-abbrev pub ground : List Node → List ℕ → Event → List Link → List Best → ℕ
-ground author out e links ours =
-  cond (is_start e) (shade (stated author (first_best ours).2) (behind out (first_link links).0)) 0
-
-abbrev pub grounds : List Node → List ℕ → List Event → List Link → List Best → List ℕ
-grounds author out [] links ours = []
-grounds author out (e ∷ rest) links ours =
-  ground author out e links ours
-    ∷ grounds author (out ++ (ground author out e links ours ∷ [])) rest (drop 1 links) (drop 1 ours)
-
--- For each event of a tree, the background color of the element that starts there.
-abbrev pub backgrounds : List Event → List Link → List Node → List ℕ
-backgrounds tree links author =
-  grounds (ready author) [] tree links (winners tree links (ready author) background_word)
 
 -- The color of the element with an id, or black for none.
 abbrev pub above : List ℕ → ℕ → ℕ
@@ -899,31 +881,49 @@ abbrev pub first_dye : List Dye → Dye
 first_dye [] = (true, 0)
 first_dye (d ∷ _) = d
 
--- The border color of the element with an id, or `currentcolor` for none, with the color `own`.
-abbrev pub beside : List Dye → ℕ → ℕ → Dye
-beside out id own = cond (eqb id 0) (true, own) (first_dye (drop (id - 1) out))
+-- What a color is with nothing declared: transparent for a background, which is `bare`,
+-- and `currentcolor`, the element's own color, for a border.
+abbrev pub blank : Bool → ℕ → Dye
+blank bare own = cond bare (false, 0) (true, own)
 
--- A border's color from what is declared, the parent's and the element's `color`. It is
--- `currentcolor`, the element's own color, unless a color is declared; `inherit` takes the
--- parent's, and a parent's `currentcolor` is inherited as the child's own color.
-abbrev pub dyed : ℕ × ℕ → Dye → ℕ → Dye
-dyed c parent own = cond (eqb c.0 1) (false, c.1) (cond (eqb c.0 30) (cond parent.0 (true, own) parent) (true, own))
+-- The color of the element with an id, or the plain one for none.
+abbrev pub beside : List Dye → ℕ → ℕ → Bool → Dye
+beside out id own bare = cond (eqb id 0) (blank bare own) (first_dye (drop (id - 1) out))
 
-abbrev pub dye : List Node → List Dye → Event → List Link → List Best → ℕ → Dye
-dye author out e links ours own =
-  cond (is_start e) (dyed (stated author (first_best ours).2) (beside out (first_link links).0 own) own) (true, 0)
+-- A background's or a border's color from what is declared, the parent's and the element's
+-- `color`. `currentcolor` is the element's own color; `inherit` takes the parent's, and a
+-- parent's `currentcolor` is inherited as the child's own color.
+abbrev pub dyed : ℕ × ℕ → Dye → ℕ → Bool → Dye
+dyed c parent own bare =
+  cond (eqb c.0 1) (false, c.1)
+    (cond (eqb c.0 2) (true, own)
+      (cond (eqb c.0 30) (cond parent.0 (true, own) parent) (blank bare own)))
 
-abbrev pub dyes : List Node → List Dye → List Event → List Link → List Best → List ℕ → List Dye
-dyes author out [] links ours cs = []
-dyes author out (e ∷ rest) links ours cs =
-  dye author out e links ours (first_number cs)
-    ∷ dyes author (out ++ (dye author out e links ours (first_number cs) ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 cs)
+abbrev pub dye : List Node → List Dye → Event → List Link → List Best → ℕ → Bool → Dye
+dye author out e links ours own bare =
+  cond (is_start e) (dyed (stated author (first_best ours).2) (beside out (first_link links).0 own bare) own bare) (blank bare 0)
+
+abbrev pub dyes : List Node → List Dye → List Event → List Link → List Best → List ℕ → Bool → List Dye
+dyes author out [] links ours cs bare = []
+dyes author out (e ∷ rest) links ours cs bare =
+  dye author out e links ours (first_number cs) bare
+    ∷ dyes author (out ++ (dye author out e links ours (first_number cs) bare ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 cs) bare
 
 -- For each event of a tree, the color of a side's border of the element that starts there.
 -- `cs` are the tree's colors, from `colors`.
 abbrev pub hues : List Event → List Link → List Node → List ℕ → ℕ → List Dye
 hues tree links author cs side =
-  dyes (ready author) [] tree links (winners tree links (ready author) (color_of side)) cs
+  dyes (ready author) [] tree links (winners tree links (ready author) (color_of side)) cs false
+
+abbrev pub tints : List Dye → List ℕ
+tints [] = []
+tints (d ∷ rest) = d.1 ∷ tints rest
+
+-- For each event of a tree, the background color of the element that starts there. `cs` are
+-- the tree's colors, from `colors`.
+abbrev pub backgrounds : List Event → List Link → List Node → List ℕ → List ℕ
+backgrounds tree links author cs =
+  tints (dyes (ready author) [] tree links (winners tree links (ready author) background_word) cs true)
 
 -- Four numbers for an element's sides: top, right, bottom, left.
 abbrev pub Four : Type 0

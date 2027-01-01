@@ -1,8 +1,8 @@
 // Asks Chromium for the computed borders of a page's elements.
 //
 // Usage: node chromium_borders.js CASES.json, where the file holds a list of pages as HTML. It prints a list with, for
-// each page, {n: [widths, styles, colors]} for every element with a `data-n`: the computed `border-top-width` and so
-// on for the top, right, bottom and left sides, as CSS text.
+// each page, {n: [widths, styles, colors, background]} for every element with a `data-n`: the computed
+// `border-top-width` and so on for the top, right, bottom and left sides, and `background-color`, as CSS text.
 const { chromium } = require('playwright');
 const fs = require('fs');
 
@@ -19,7 +19,7 @@ const fs = require('fs');
         const style = getComputedStyle(element);
         const sides = ['top', 'right', 'bottom', 'left'];
         found[element.getAttribute('data-n')] = ['width', 'style', 'color'].map(
-          (what) => sides.map((side) => style.getPropertyValue(`border-${side}-${what}`)));
+          (what) => sides.map((side) => style.getPropertyValue(`border-${side}-${what}`))).concat([style.backgroundColor]);
       }
       return found;
     }));
