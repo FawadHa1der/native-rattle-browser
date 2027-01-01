@@ -7,7 +7,8 @@
 --
 -- This is a part of the HTML Standard's section 13.2.6, not all of it. It has the void elements,
 -- the end tags that are left out after p, li, dd, dt and option, and an end tag's search for
--- its element, which a special element stops, and the empty p of a lone `</p>`. It doesn't add html, head and body, and has no
+-- its element, which a special element stops and, for `</li>`, an ol or ul, and the empty p of a lone `</p>`. The crate
+-- `implied` adds html, head and body before this. It has no
 -- tables' rules, no forms' rules, and no adoption agency, so `<b><i></b>` closes both.
 
 
@@ -119,10 +120,8 @@ class name =
   cond (spells (109 ∷ 97 ∷ 105 ∷ 110 ∷ []) name) 8 (  -- main
   cond (spells (109 ∷ 101 ∷ 110 ∷ 117 ∷ []) name) 8 (  -- menu
   cond (spells (110 ∷ 97 ∷ 118 ∷ []) name) 8 (  -- nav
-  cond (spells (111 ∷ 108 ∷ []) name) 8 (  -- ol
   cond (spells (115 ∷ 101 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) name) 8 (  -- section
   cond (spells (115 ∷ 117 ∷ 109 ∷ 109 ∷ 97 ∷ 114 ∷ 121 ∷ []) name) 8 (  -- summary
-  cond (spells (117 ∷ 108 ∷ []) name) 8 (  -- ul
   cond (spells (104 ∷ 49 ∷ []) name) 8 (  -- h1
   cond (spells (104 ∷ 50 ∷ []) name) 8 (  -- h2
   cond (spells (104 ∷ 51 ∷ []) name) 8 (  -- h3
@@ -170,6 +169,8 @@ class name =
   cond (spells (116 ∷ 114 ∷ []) name) 9 (  -- tr
   cond (spells (116 ∷ 114 ∷ 97 ∷ 99 ∷ 107 ∷ []) name) 9 (  -- track
   cond (spells (119 ∷ 98 ∷ 114 ∷ []) name) 9 (  -- wbr
+  cond (spells (111 ∷ 108 ∷ []) name) 10 (  -- ol
+  cond (spells (117 ∷ 108 ∷ []) name) 10 (  -- ul
   0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
 abbrev pub void : List Event → Bool
@@ -208,13 +209,14 @@ ends (_ ∷ rest) = EndTag ∷ ends rest
 -- input. A rule looks down from the innermost one for an element that it `hits`, and gives up
 -- at one that it `walls`. Rules 1 to 4 look for a class: p, li, dd or dt, and option. Rule 5 is
 -- an end tag of an ordinary element, which looks for its name and which any special element
--- stops. Rule 6 is an end tag of a special element, which only the classes 5 and 6 stop.
+-- stops. Rule 6 is an end tag of a special element, which only the classes 5 and 6 stop. Rule 7
+-- is `</li>`, which ol and ul, class 10, stop too.
 
 abbrev pub wall : ℕ → Bool
 wall k = cond (eqb k 5) true (eqb k 6)
 
 abbrev pub hard : ℕ → Bool
-hard k = cond (wall k) true (cond (eqb k 8) true (eqb k 9))
+hard k = cond (wall k) true (cond (eqb k 8) true (cond (eqb k 9) true (eqb k 10)))
 
 abbrev pub hits : ℕ → ℕ → List Event → List Event → Bool
 hits rule k entry name = cond (leb 5 rule) (same entry name) (eqb k rule)
@@ -226,7 +228,7 @@ walls rule k =
       (cond (eqb rule 3) (cond (eqb k 2) true (hard k))
         (cond (eqb rule 4) (cond (eqb k 4) false true)
           (cond (eqb rule 5) (cond (eqb k 0) false (cond (eqb k 4) false true))
-            (wall k)))))
+            (cond (eqb rule 7) (cond (eqb k 10) true (wall k)) (wall k))))))
 
 -- How many open elements a rule keeps: it reads them outermost first, with `i` as the count so
 -- far, `none` for when it finds nothing, and `best` as its answer so far.
@@ -249,7 +251,7 @@ abbrev pub tidy : List Event → ℕ → List Event → List ℕ → Tidy
 tidy input rule name stack = (take (keep input rule name stack) stack, ends (drop (keep input rule name stack) stack))
 
 abbrev pub closes_p : ℕ → Bool
-closes_p k = cond (eqb k 1) true (cond (eqb k 2) true (cond (eqb k 3) true (cond (eqb k 6) true (cond (eqb k 7) true (eqb k 8)))))
+closes_p k = cond (eqb k 1) true (cond (eqb k 2) true (cond (eqb k 3) true (cond (eqb k 6) true (cond (eqb k 7) true (cond (eqb k 8) true (eqb k 10))))))
 
 abbrev pub first_tidy : List Event → ℕ → List Event → List ℕ → Tidy
 first_tidy input k name stack =
@@ -274,7 +276,7 @@ opened input at stack name =
      ++ ((second_tidy input (class name) name (first_tidy input (class name) name stack).0).1 ++ (StartTag ∷ [])))
 
 abbrev pub end_rule : ℕ → ℕ
-end_rule k = cond (eqb k 0) 5 (cond (eqb k 4) 5 6)
+end_rule k = cond (eqb k 0) 5 (cond (eqb k 4) 5 (cond (eqb k 2) 7 6))
 
 -- An end tag. A `</p>` with no p to close stands for an empty p.
 abbrev pub closed : List Event → List ℕ → List Event → Built

@@ -1,0 +1,215 @@
+-- The html, head and body elements that a document leaves out.
+--
+-- The input is the tokenizer's events, and the output is events of the same kind, for `tree` to
+-- build from: every document comes out with one `<html>` start tag, then one `<head>`, its
+-- `</head>`, and one `<body>`, each written in where the document has none, and never a second
+-- one. This is the HTML Standard's section 13.2.6.4, in its insertion modes "initial", "before
+-- html", "before head", "in head" and "after head", and what "in body" and "after body" do with
+-- html, head and body tags.
+--
+-- What isn't here:
+--   * A second `<html>` or `<body>` tag is dropped whole. The standard adds its attributes to the
+--     element that is open.
+--   * In the head, `<noscript>` and `<template>` end the head, and so go to the body.
+--   * After `</head>`, a `<link>`, `<style>`, `<title>` and the like start the body. The standard
+--     puts them back into the head.
+--   * `<frameset>` is an ordinary element of the body.
+--   * A comment after `</body>` stays in the body. The standard puts it after the body.
+--   * No quirks mode is worked out from the DOCTYPE, which passes through as it is.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.tokenizer.types use
+    Text, StartTag, EndTag, Name, Attribute, Letter, Value, SelfClose, TagDone, Comment, Remark, CommentDone,
+    Doctype, DocName, PublicId, PublicLetter, SystemId, SystemLetter, Quirks, DoctypeDone, Event
+
+abbrev pub is_name : Event → Bool
+is_name (Name _) = true
+is_name _ = false
+
+abbrev pub letter : Event → ℕ
+letter (Name c) = c
+letter _ = 0
+
+abbrev pub is_done : Event → Bool
+is_done TagDone = true
+is_done _ = false
+
+abbrev pub named : List Event → Bool
+named [] = false
+named (e ∷ _) = is_name e
+
+-- Whether a tag's name is this word. A tag's name is the `Name` events that follow its start.
+abbrev pub spells : List ℕ → List Event → Bool
+spells [] name = cond (named name) false true
+spells (w ∷ word) [] = false
+spells (w ∷ word) (x ∷ name) = cond (is_name x) (cond (eqb (letter x) w) (spells word name) false) false
+
+-- Which element a tag names: 1 html, 2 head, 3 body, 4 br, 5 an empty element of the head
+-- (base, basefont, bgsound, link, meta), 6 an element of the head that holds text alone (title,
+-- style, script, noframes), and 0 any other.
+abbrev pub class : List Event → ℕ
+class name =
+  cond (spells (104 ∷ 116 ∷ 109 ∷ 108 ∷ []) name) 1 (  -- html
+  cond (spells (104 ∷ 101 ∷ 97 ∷ 100 ∷ []) name) 2 (  -- head
+  cond (spells (98 ∷ 111 ∷ 100 ∷ 121 ∷ []) name) 3 (  -- body
+  cond (spells (98 ∷ 114 ∷ []) name) 4 (  -- br
+  cond (spells (98 ∷ 97 ∷ 115 ∷ 101 ∷ []) name) 5 (  -- base
+  cond (spells (98 ∷ 97 ∷ 115 ∷ 101 ∷ 102 ∷ 111 ∷ 110 ∷ 116 ∷ []) name) 5 (  -- basefont
+  cond (spells (98 ∷ 103 ∷ 115 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ []) name) 5 (  -- bgsound
+  cond (spells (108 ∷ 105 ∷ 110 ∷ 107 ∷ []) name) 5 (  -- link
+  cond (spells (109 ∷ 101 ∷ 116 ∷ 97 ∷ []) name) 5 (  -- meta
+  cond (spells (116 ∷ 105 ∷ 116 ∷ 108 ∷ 101 ∷ []) name) 6 (  -- title
+  cond (spells (115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ []) name) 6 (  -- style
+  cond (spells (115 ∷ 99 ∷ 114 ∷ 105 ∷ 112 ∷ 116 ∷ []) name) 6 (  -- script
+  cond (spells (110 ∷ 111 ∷ 102 ∷ 114 ∷ 97 ∷ 109 ∷ 101 ∷ 115 ∷ []) name) 6 (  -- noframes
+  0)))))))))))))
+
+-- Whether a tag is whole. The tokenizer leaves the last tag unfinished when the input ends in it.
+abbrev pub finished : List Event → Bool
+finished [] = false
+finished (e ∷ rest) = cond (is_done e) true (finished rest)
+
+-- Tab, line feed, form feed, carriage return and space.
+abbrev pub blank : ℕ → Bool
+blank c = cond (eqb c 9) true (cond (eqb c 10) true (cond (eqb c 12) true (cond (eqb c 13) true (eqb c 32))))
+
+-- What an event between tags is, with the events after it in view: 0 a part of a comment,
+-- 1 whitespace, 2 other text, 3 a part of a DOCTYPE, 4 a DOCTYPE's end, 10 and the element's
+-- class for a start tag, 20 and the class for an end tag, 30 a tag that the input ends in, and
+-- 31 what never comes between tags.
+abbrev pub sort : Event → List Event → ℕ
+sort (Text c) rest = cond (blank c) 1 2
+sort Comment rest = 0
+sort (Remark _) rest = 0
+sort CommentDone rest = 0
+sort Doctype rest = 3
+sort (DocName _) rest = 3
+sort PublicId rest = 3
+sort (PublicLetter _) rest = 3
+sort SystemId rest = 3
+sort (SystemLetter _) rest = 3
+sort Quirks rest = 3
+sort DoctypeDone rest = 4
+sort StartTag rest = cond (finished rest) (10 + class rest) 30
+sort EndTag rest = cond (finished rest) (20 + class rest) 30
+sort _ rest = 31
+
+-- The modes: 0 before the DOCTYPE, 1 before `<html>`, 2 before `<head>`, 3 in the head, 4 after
+-- the head, 5 in the body, and 6 in an element of the head that holds text alone.
+
+abbrev pub is_close : ℕ → Bool
+is_close k = cond (leb 20 k) (leb k 26) false
+
+-- What modes 1 to 4 do with what they have no rule for: `</html>`, `</body>` and `</br>` are as
+-- any other thing, which moves on to the next mode, and so is `</head>` before the head, and
+-- any other end tag is dropped.
+abbrev pub other : ℕ → ℕ → ℕ
+other m k =
+  cond (is_close k)
+    (cond (eqb k 21) 9 (cond (eqb k 23) 9 (cond (eqb k 24) 9 (cond (eqb k 22) (cond (leb m 2) 9 3) 3))))
+    9
+
+-- What a mode does with a kind of event: 0 drops the event, 1 passes it, 2 passes the tag that
+-- it starts, 3 drops that tag, 4 writes `<br>` for the tag, which the body does with `</br>`,
+-- and 9 moves on to the next mode, which is asked again.
+abbrev pub act : ℕ → ℕ → ℕ
+act m k =
+  cond (eqb k 0) 1
+  (cond (eqb k 30) 3
+  (cond (eqb k 31) 0
+  (cond (eqb k 3) (cond (eqb m 0) 1 0)
+  (cond (eqb k 4) (cond (eqb m 0) 1 0)
+  (cond (eqb m 0) (cond (eqb k 1) 0 9)
+  (cond (eqb m 1) (cond (eqb k 1) 0 (cond (eqb k 11) 2 (other m k)))
+  (cond (eqb m 2) (cond (eqb k 1) 0 (cond (eqb k 11) 3 (cond (eqb k 12) 2 (other m k))))
+  (cond (eqb m 3)
+    (cond (eqb k 1) 1 (cond (eqb k 11) 3 (cond (eqb k 12) 3 (cond (eqb k 15) 2 (cond (eqb k 16) 2 (cond (eqb k 22) 2 (other m k)))))))
+  (cond (eqb m 4) (cond (eqb k 1) 1 (cond (eqb k 11) 3 (cond (eqb k 12) 3 (cond (eqb k 13) 2 (other m k)))))
+  (cond (eqb m 6) (cond (is_close k) 2 1)
+    (cond (leb k 2) 1
+      (cond (eqb k 11) 3 (cond (eqb k 12) 3 (cond (eqb k 13) 3 (cond (eqb k 21) 3 (cond (eqb k 23) 3 (cond (eqb k 24) 4 2)))))))))))))))))
+
+-- The mode that an event is first asked in: text and an end tag stay in mode 6, and anything
+-- else there is the head's.
+abbrev pub base : ℕ → ℕ → ℕ
+base m k = cond (eqb m 6) (cond (eqb k 1) 6 (cond (eqb k 2) 6 (cond (is_close k) 6 3))) m
+
+abbrev pub hop : ℕ → ℕ → ℕ → ℕ
+hop m k onward = cond (eqb (act m k) 9) onward m
+
+-- No mode is above 6.
+abbrev pub cap : ℕ → ℕ
+cap m = cond (leb 7 m) 6 m
+
+abbrev pub hops : ℕ → ℕ → ℕ
+hops m k = hop m k (hop (m + 1) k (hop (m + 2) k (hop (m + 3) k (hop (m + 4) k (m + 5)))))
+
+-- The mode that takes the event: the first one, from `m` on, that doesn't move on. The body
+-- never does.
+abbrev pub land : ℕ → ℕ → ℕ
+land m k = hops (cap m) k
+
+-- The mode after an event that a mode took.
+abbrev pub next : ℕ → ℕ → ℕ
+next m k =
+  cond (eqb m 0) (cond (eqb k 4) 1 0)
+  (cond (eqb m 1) (cond (eqb k 11) 2 1)
+  (cond (eqb m 2) (cond (eqb k 12) 3 2)
+  (cond (eqb m 3) (cond (eqb k 16) 6 (cond (eqb k 22) 4 3))
+  (cond (eqb m 4) (cond (eqb k 13) 5 4)
+  (cond (eqb m 6) (cond (is_close k) 3 6) m)))))
+
+-- The tag that leaving a mode writes in: `<html>`, `<head>`, `</head>` and `<body>`.
+abbrev pub imply : ℕ → List Event
+imply i =
+  cond (eqb i 1) (StartTag ∷ Name 104 ∷ Name 116 ∷ Name 109 ∷ Name 108 ∷ TagDone ∷ [])
+  (cond (eqb i 2) (StartTag ∷ Name 104 ∷ Name 101 ∷ Name 97 ∷ Name 100 ∷ TagDone ∷ [])
+  (cond (eqb i 3) (EndTag ∷ Name 104 ∷ Name 101 ∷ Name 97 ∷ Name 100 ∷ TagDone ∷ [])
+  (cond (eqb i 4) (StartTag ∷ Name 98 ∷ Name 111 ∷ Name 100 ∷ Name 121 ∷ TagDone ∷ []) [])))
+
+abbrev pub part : ℕ → ℕ → ℕ → List Event
+part i from to = cond (leb from i) (cond (leb (i + 1) to) (imply i) []) []
+
+-- The tags written in on the way from one mode to a later one.
+abbrev pub gap : ℕ → ℕ → List Event
+gap from to = part 1 from to ++ (part 2 from to ++ (part 3 from to ++ part 4 from to))
+
+-- A state is a mode, between tags, or 10 and the mode that follows a tag that is passing, or 20
+-- and the mode that follows a tag that is being dropped.
+abbrev pub Step : Type 0
+Step = ℕ × List Event
+
+abbrev pub shown : ℕ → Event → List Event
+shown a e =
+  cond (eqb a 1) (e ∷ [])
+    (cond (eqb a 2) (e ∷ []) (cond (eqb a 4) (StartTag ∷ Name 98 ∷ Name 114 ∷ TagDone ∷ []) []))
+
+abbrev pub state : ℕ → ℕ → ℕ
+state a m = cond (eqb a 2) (10 + cap m) (cond (eqb a 3) (20 + cap m) (cond (eqb a 4) (20 + cap m) (cap m)))
+
+-- An event between tags, of kind `k`, first asked in mode `m`.
+abbrev pub taken : ℕ → ℕ → Event → Step
+taken m k e =
+  (state (act (land m k) k) (next (land m k) k), gap m (land m k) ++ shown (act (land m k) k) e)
+
+abbrev pub step : ℕ → Event → List Event → Step
+step s e rest =
+  cond (leb 20 s) (cond (is_done e) (s - 20) s, [])
+    (cond (leb 10 s) (cond (is_done e) (s - 10) s, e ∷ [])
+      (taken (base s (sort e rest)) (sort e rest) e))
+
+-- The mode that a state is in or leads to, as the input's end finds it.
+abbrev pub last : ℕ → ℕ
+last s = base (cond (leb 20 s) (s - 20) (cond (leb 10 s) (s - 10) s)) 0
+
+abbrev pub run : ℕ → List Event → List Event
+run s [] = gap (last s) 5
+run s (e ∷ rest) = (step s e rest).1 ++ run (step s e rest).0 rest
+
+abbrev pub fill : List Event → List Event
+fill input = run 0 input

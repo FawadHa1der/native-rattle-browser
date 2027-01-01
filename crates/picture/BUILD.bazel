@@ -6,6 +6,7 @@ rattle_binary(
         "//crates/cascade",
         "//crates/css",
         "//crates/dom",
+        "//crates/implied",
         "//crates/input",
         "//crates/layout",
         "//crates/paint",

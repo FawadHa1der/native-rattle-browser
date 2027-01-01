@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.implied.crate.given use fill-given, finished-given, spells-given
+from Rattle.implied.specs use fill as filled, finished as is_finished, run, spells as spelled
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+abbrev pub spells {𝓁} : spells-given {𝓁, _}
+spells = record {
+  scan = λ now. spelled now.word.now now.name.now ≡ spelled now.args.word.now now.args.name.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub finished {𝓁} : finished-given {𝓁, _}
+finished = record {
+  loop-e = λ now. is_finished now.e-iterator ≡ is_finished now.args.rest.now;
+}
+
+-- What is written so far, with what the rest gives from this state, is the whole.
+abbrev pub fill {𝓁} : fill-given {𝓁, _}
+fill = record {
+  loop-left = λ now. now.out ++ run now.s now.left.now ≡ filled now.args.input.now;
+  loop-left-measure = λ now. length now.left;
+}

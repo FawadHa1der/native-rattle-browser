@@ -258,16 +258,10 @@ fn class(name: &[Event]) -> u8
     if spells(b"nav", name) {
         return 8;
     }
-    if spells(b"ol", name) {
-        return 8;
-    }
     if spells(b"section", name) {
         return 8;
     }
     if spells(b"summary", name) {
-        return 8;
-    }
-    if spells(b"ul", name) {
         return 8;
     }
     if spells(b"h1", name) {
@@ -411,6 +405,12 @@ fn class(name: &[Event]) -> u8
     if spells(b"wbr", name) {
         return 9;
     }
+    if spells(b"ol", name) {
+        return 10;
+    }
+    if spells(b"ul", name) {
+        return 10;
+    }
     0
 }
 
@@ -522,7 +522,7 @@ fn wall(k: u8) -> bool
 fn hard(k: u8) -> bool
     ensures { result ≡ specs.hard k }
 {
-    wall(k) || k == 8 || k == 9
+    wall(k) || k == 8 || k == 9 || k == 10
 }
 
 fn hits(rule: u8, k: u8, entry: &[Event], name: &[Event]) -> bool
@@ -551,6 +551,9 @@ fn walls(rule: u8, k: u8) -> bool
     }
     if rule == 5 {
         return k != 0 && k != 4;
+    }
+    if rule == 7 {
+        return k == 10 || wall(k);
     }
     wall(k)
 }
@@ -587,7 +590,7 @@ fn tidy(input: &[Event], rule: u8, name: &[Event], stack: &mut Vec<usize>, out: 
 fn closes_p(k: u8) -> bool
     ensures { result ≡ specs.closes_p k }
 {
-    k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8
+    k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8 || k == 10
 }
 
 fn first_tidy(input: &[Event], k: u8, name: &[Event], stack: &mut Vec<usize>, out: &mut Vec<Event>)
@@ -632,7 +635,13 @@ fn opened(input: &[Event], at: usize, stack: &mut Vec<usize>, name: &[Event], ou
 fn end_rule(k: u8) -> u8
     ensures { result ≡ specs.end_rule k }
 {
-    if k == 0 || k == 4 { 5 } else { 6 }
+    if k == 0 || k == 4 {
+        return 5;
+    }
+    if k == 2 {
+        return 7;
+    }
+    6
 }
 
 /// An end tag: closes its element, and what is open inside it.

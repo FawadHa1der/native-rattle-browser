@@ -18,9 +18,10 @@ CLASSES = {
     6: "table",
     7: "address div",
     8: "article aside blockquote center details dialog dir dl fieldset figcaption figure footer header hgroup main "
-       "menu nav ol section summary ul h1 h2 h3 h4 h5 h6 pre listing form hr xmp plaintext search",
+       "menu nav section summary h1 h2 h3 h4 h5 h6 pre listing form hr xmp plaintext search",
     9: "area base basefont bgsound body br col colgroup embed frame frameset head iframe img input keygen link meta "
        "noembed noframes noscript param script select source style tbody textarea tfoot thead title tr track wbr",
+    10: "ol ul",
 }
 VOID = "area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr"
 
