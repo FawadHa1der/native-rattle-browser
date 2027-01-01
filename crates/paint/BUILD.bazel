@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "paint",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/layout",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "paint_test",
+    crate = ":paint",
+)

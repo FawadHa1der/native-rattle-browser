@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌
+from Rattle.paint.crate.given use find-given, list-given, pixel-given, raster-given, row-given
+from Rattle.paint.specs use cells, fills, find as found, list as listed, pixel as pixel_of, raster as rastered, rows, shade
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+abbrev pub find {𝓁} : find-given {𝓁, _}
+find = record {
+  loop-r = λ now. found now.r-iterator now.args.id ≡ found now.args.rects.now now.args.id;
+}
+
+abbrev pub list {𝓁} : list-given {𝓁, _}
+list = record {
+  loop-left = λ now.
+    (now.out ++ fills now.args.rects.now now.id now.left.now ≡ listed now.args.rects.now now.args.backgrounds.now)
+    × (now.id + length now.left.now ≡ length now.args.backgrounds.now);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub pixel {𝓁} : pixel-given {𝓁, _}
+pixel = record {
+  loop-f = λ now. shade now.args.px now.args.py now.color now.f-iterator ≡ pixel_of now.args.all.now now.args.px now.args.py;
+}
+
+abbrev pub row {𝓁} : row-given {𝓁, _}
+row = record {
+  loop-x = λ now.
+    now.out.old ++ cells now.args.all.now now.args.y now.x (now.args.width - now.x)
+      ≡ now.args.out.old ++ cells now.args.all.now now.args.y 0 now.args.width;
+}
+
+abbrev pub raster {𝓁} : raster-given {𝓁, _}
+raster = record {
+  loop-y = λ now.
+    now.out ++ rows now.args.all.now now.args.width now.y (now.args.height - now.y)
+      ≡ rastered now.args.width now.args.height now.args.all.now;
+}

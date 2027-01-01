@@ -319,6 +319,9 @@ fn fine(rest: &[Node]) -> bool
     if names(b"display", rest) {
         return value(rest) != 0;
     }
+    if names(b"background-color", rest) {
+        return values::color(past(rest)).0 != 0;
+    }
     let g = group(rest);
     if g == 0 {
         return true;
@@ -634,6 +637,92 @@ pub fn sizes(tree: &[Event], links: &[Link], author: &[Node], which: u8) -> Vec<
     sized(which, ours.as_slice(), tree, links, authors.as_slice())
 }
 
+fn first_number(out: &[u32]) -> u32
+    ensures { result ≡ specs.first_number out.now }
+{
+    match out.split_first() {
+        Some((&x, _)) => x,
+        None => 0,
+    }
+}
+
+fn numbers_from(out: &[u32], keep: usize) -> &[u32]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn behind(out: &[u32], id: usize) -> u32
+    ensures { result ≡ specs.behind out.now id }
+{
+    if id == 0 {
+        return 0;
+    }
+    first_number(numbers_from(out, id - 1))
+}
+
+fn stated(sheet: &[Node], place: usize) -> (u8, u32)
+    ensures { result ≡ specs.stated sheet.now place }
+{
+    if place == 0 {
+        return (0, 0);
+    }
+    values::color(past(beyond(sheet, place)))
+}
+
+fn shade(c: (u8, u32), parent: u32) -> u32
+    ensures { result ≡ specs.shade c parent }
+{
+    if c.0 == 1 {
+        return c.1;
+    }
+    if c.0 == 2 {
+        return 255;
+    }
+    if c.0 == 30 {
+        return parent;
+    }
+    0
+}
+
+fn ground(author: &[Node], out: &[u32], e: Event, links: &[Link], ours: &[Best]) -> u32
+    ensures { result ≡ specs.ground author.now out.now e links.now ours.now }
+{
+    if is_start(e) {
+        return shade(stated(author, first_best(ours).2), behind(out, first_link(links).0));
+    }
+    0
+}
+
+fn grounds(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best]) -> Vec<u32>
+    ensures { result ≡ specs.grounds author.now [] tree.now links.now authors.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    while let Some((&e, rest)) = left.split_first() {
+        let c = ground(author, out.as_slice(), e, joins, ours);
+        out.push(c);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the background color of the element that starts there, as `specs.backgrounds` says.
+pub fn backgrounds(tree: &[Event], links: &[Link], author: &[Node]) -> Vec<u32>
+    ensures { result ≡ specs.backgrounds tree.now links.now author.now }
+{
+    let ours = keep(author);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"background-color");
+    grounds(ours.as_slice(), tree, links, authors.as_slice())
+}
+
 /// The four lengths of a margin or a padding: top, right, bottom, left.
 pub type Edges = (Length, Length, Length, Length);
 
@@ -745,4 +834,19 @@ fn a_negative_width_is_ignored() {
     assert!(margin[0].0 == 2 && margin[0].1 && margin[0].2 == 64 && margin[5].2 == 0);
     assert!(padding[5].0 == 2 && padding[5].2 == 0);
     assert!(height[0].0 == 1 && height[5].0 == 1);
+}
+
+#[test]
+#[partial]
+fn a_background_is_not_inherited() {
+    // `<div><b>` with `div{background-color:#f00;background-color:bogus} b{background-color:inherit}` and then without the `b` rule.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let both = sheet::parse(css::tokenize(&[100, 105, 118, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 35, 102, 48, 48, 59, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 98, 111, 103, 117, 115, 125, 32, 98, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 105, 110, 104, 101, 114, 105, 116, 125]).as_slice());
+    let one = sheet::parse(css::tokenize(&[100, 105, 118, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 35, 102, 48, 48, 59, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 98, 111, 103, 117, 115, 125]).as_slice());
+    let a = backgrounds(tree.as_slice(), links.as_slice(), both.as_slice());
+    let b = backgrounds(tree.as_slice(), links.as_slice(), one.as_slice());
+    // The elements start at events 0 and 5, and red is 255 * 2^24 + 255.
+    assert!(a[0] == 4278190335 && a[5] == 4278190335);
+    assert!(b[0] == 4278190335 && b[5] == 0);
 }

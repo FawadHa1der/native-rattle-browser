@@ -116,6 +116,16 @@ BUGS = [
     ("values", "        if h == 16 {\n            ok = false;\n        }\n", "", "`#ggg` is a color"),
     ("values", "    if d.0 && ended(12, after_chars(rest)) {", "    if d.0 {", "`#fff red` is read as `#fff`"),
     ("values", "    if c >= 65 && c <= 70 {\n        return c - 55;", "    if c >= 65 && c <= 70 {\n        return c - 65;", "`A` is the digit zero"),
+    ("style", "    if c.0 == 30 {\n        return parent;\n    }\n    0", "    if c.0 == 30 {\n        return parent;\n    }\n    parent",
+     "every background is inherited"),
+    ("style", "        return values::color(past(rest)).0 != 0;", "        return true;", "a background that isn't a color hides the one before it"),
+    ("paint", "    (s * alpha + d * (255 - alpha) + 127) / 255", "    (s * alpha + d * (255 - alpha)) / 255", "a blend rounds down"),
+    ("paint", "    let cx = px as u64 * 64 + 32;", "    let cx = px as u64 * 64;", "a pixel is tested at its left edge"),
+    ("paint", "    if c % 256 == 0 {\n        return false;\n    }\n", "", "a transparent background is put on the list"),
+    ("paint", "            color = over(f.4, color);", "            color = over(color, f.4);", "what is under is put over"),
+    ("paint", "        out.push(low((c / 256) % 256));\n        out.push(low(c % 256));", "        out.push(low(c % 256));\n        out.push(low((c / 256) % 256));",
+     "green and blue change places"),
+    ("paint", "        if r.0 == id {\n            return r;", "        if r.0 >= id {\n            return r;", "a block takes a later block's rectangle"),
 ]
 
 

@@ -25,6 +25,10 @@
 -- `auto` and the rest are zero. `keep` also drops the declarations of these properties that
 -- aren't a length, a negative `width`, `height` or padding, and a padding of `auto`.
 --
+-- `backgrounds` gives each element's `background-color` as red, green, blue and alpha in the
+-- four bytes of a number. It is transparent, which is 0, unless a declaration says otherwise,
+-- `inherit` takes the parent's, and `currentcolor` is black, because `color` isn't read yet.
+--
 -- What isn't here: the user-agent's margins, such as a paragraph's, the shorthands `margin`
 -- and `padding`, every other property, values of two keywords, such as `inline flow`, `!important` in the
 -- user-agent's sheet, and the changes that floating, positioning and a flex or grid parent
@@ -42,7 +46,7 @@ from Rattle.css.types use Name, Char, IdentEnd, Space, Piece
 from Rattle.tokenizer.types use StartTag, Event
 from Rattle.selector.specs use Link
 from Rattle.cascade.specs use winners, Best
-from Rattle.values.specs use length as measure, Length
+from Rattle.values.specs use color as tint, length as measure, Length
 from Rattle.sheet.types use
     Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
 
@@ -277,12 +281,16 @@ allowed g l =
       (cond (eqb l.0 1) (cond (eqb g 3) false true)
         (cond l.1 (eqb g 2) true)))
 
+abbrev pub background_word : List ℕ
+background_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
 -- Whether a declaration can stay: its value is one that its property takes, or the property
 -- is none of these.
 abbrev pub fine : List Node → Bool
 fine rest =
   cond (names display_word rest) (cond (eqb (value rest) 0) false true)
-    (cond (eqb (group rest) 0) true (allowed (group rest) (measure (past rest))))
+    (cond (names background_word rest) (cond (eqb (tint (past rest)).0 0) false true)
+      (cond (eqb (group rest) 0) true (allowed (group rest) (measure (past rest)))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
 dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
@@ -435,3 +443,33 @@ boxes tree links ua author =
   pack (display tree links ua author) (sizes tree links author 1) (sizes tree links author 2)
     (edges (sizes tree links author 3) (sizes tree links author 4) (sizes tree links author 5) (sizes tree links author 6))
     (edges (sizes tree links author 7) (sizes tree links author 8) (sizes tree links author 9) (sizes tree links author 10))
+
+abbrev pub first_number : List ℕ → ℕ
+first_number [] = 0
+first_number (x ∷ _) = x
+
+-- The background of the element with an id, or transparent for none.
+abbrev pub behind : List ℕ → ℕ → ℕ
+behind out id = cond (eqb id 0) 0 (first_number (drop (id - 1) out))
+
+-- The color of the declaration at a place, as `values.color` gives it, or not one for no place.
+abbrev pub stated : List Node → ℕ → ℕ × ℕ
+stated sheet place = cond (eqb place 0) (0, 0) (tint (past (drop place sheet)))
+
+abbrev pub shade : ℕ × ℕ → ℕ → ℕ
+shade c parent = cond (eqb c.0 1) c.1 (cond (eqb c.0 2) 255 (cond (eqb c.0 30) parent 0))
+
+abbrev pub ground : List Node → List ℕ → Event → List Link → List Best → ℕ
+ground author out e links ours =
+  cond (is_start e) (shade (stated author (first_best ours).2) (behind out (first_link links).0)) 0
+
+abbrev pub grounds : List Node → List ℕ → List Event → List Link → List Best → List ℕ
+grounds author out [] links ours = []
+grounds author out (e ∷ rest) links ours =
+  ground author out e links ours
+    ∷ grounds author (out ++ (ground author out e links ours ∷ [])) rest (drop 1 links) (drop 1 ours)
+
+-- For each event of a tree, the background color of the element that starts there.
+abbrev pub backgrounds : List Event → List Link → List Node → List ℕ
+backgrounds tree links author =
+  grounds (keep author) [] tree links (winners tree links (keep author) background_word)

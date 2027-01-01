@@ -16,8 +16,9 @@ and draws nothing.
 | `crates/dom` | WebCore `ContainerNode` links | Each element's parent and the element before it |
 | `crates/selector` | WebCore `CSSSelectorParser`, `SelectorChecker` | Reading a selector list, and marking the elements that it matches: types, `*`, ids, classes, the seven attribute tests, the four combinators, `:root` and `:first-child`. Not yet: the other pseudo-classes, pseudo-elements, namespaces |
 | `crates/cascade` | WebCore `StyleResolver`, `ElementRuleCollector` | Which declaration of a property wins for each element: `!important`, then specificity, then order. Not yet: rules inside `@media` and other at-rules, a user-agent sheet, the `style` attribute |
-| `crates/style` | WebCore `StyleBuilder`, `html.css` | Each element's computed `display`, from `ua.css` for HTML's elements and the author's sheet, and its `width`, `height`, margins and paddings, with `inherit`, `initial`, `unset` and `revert`. Declarations that aren't valid are dropped before the cascade. Not yet: shorthands, the user agent's margins, every other property |
+| `crates/style` | WebCore `StyleBuilder`, `html.css` | Each element's computed `display`, from `ua.css` for HTML's elements and the author's sheet, its `width`, `height`, margins and paddings, and its `background-color`, with `inherit`, `initial`, `unset` and `revert`. Declarations that aren't valid are dropped before the cascade. Not yet: shorthands, the user agent's margins, every other property |
 | `crates/layout` | WebCore `RenderBlockFlow` | Where each block is and how big: widths that fill or are given, `auto` margins, percentages, heights from the children. Not yet: text and inline boxes, margin collapsing, borders, floats, positioning, tables, flex, grid |
+| `crates/paint` | WebCore `GraphicsContext`, display lists | A display list of the blocks' background colors, and its pixels, with alpha. Not yet: everything else that is painted, clipping, smooth edges |
 | `crates/values` | WebCore `CSSPropertyParser`, `CSSPrimitiveValue` | A declaration's value as a length or a percentage, in 64ths of a pixel as WebKit's `LayoutUnit` is, or as a color: `#` with 3, 4, 6 or 8 digits, and the named colors. Not yet: exponents, units that go by a font or the viewport, `calc()`, `rgb()` and the other color functions |
 | `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
@@ -31,7 +32,7 @@ in `lemmas/`, and hold for every input:
 - `markup`: escaped text holds no `<`, `>` or `"`.
 - `tokenizer`: text that went through `markup::escape` comes out of the tokenizer as that same text, character for
   character, with no tag, comment or DOCTYPE. So escaped text can't inject markup, and loses nothing.
-- `css`, `sheet`, `dom`, `selector`, `cascade`, `style`, `values`, `layout`: no theorem yet.
+- `css`, `sheet`, `dom`, `selector`, `cascade`, `style`, `values`, `layout`, `paint`: no theorem yet.
 - `tree`: no theorem yet. That its output is a tree, with every element closed, is checked on test inputs only.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 
@@ -46,7 +47,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 86 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 94 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -64,6 +65,7 @@ python3 tests/length_against_weasyprint.py ../rattle ../rattle/rattle/build/carg
 python3 tests/sizes_against_python.py ../rattle ../rattle/rattle/build/cargo/release/antt units.py               # see the file
 python3 tests/layout_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                       # needs weasyprint
 python3 tests/color_against_tinycss2.py ../rattle ../rattle/rattle/build/cargo/release/antt                          # needs tinycss2
+python3 tests/paint_against_pillow.py ../rattle ../rattle/rattle/build/cargo/release/antt                            # needs pillow
 ```
 
 To see a page's tree:
