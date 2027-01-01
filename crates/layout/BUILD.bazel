@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "layout",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/ascii",
+        "//crates/css",
+        "//crates/dom",
+        "//crates/sheet",
+        "//crates/style",
+        "//crates/values",
+        "//crates/tokenizer",
+        "//crates/tree",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "layout_test",
+    crate = ":layout",
+)

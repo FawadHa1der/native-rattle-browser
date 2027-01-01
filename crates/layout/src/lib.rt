@@ -1,0 +1,273 @@
+//! Block layout: where each block is and how big.
+//!
+//! `layout` is proved equal to `specs.layout`, which says what is laid out and what isn't covered.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use style::Box;
+use tokenizer::Event;
+use values::Length;
+
+/// An element that is open, as `specs.Frame` says.
+pub type Frame = (u8, usize, u32, u32, u32, u32, u8, u32, u32, u32, u32, u32);
+
+/// (id, x, y, width, height) of a block, in 64ths of a pixel.
+pub type Rect = (usize, u32, u32, u32, u32);
+
+fn cap(v: u64) -> u32
+    ensures { result ≡ specs.cap v }
+{
+    if v > 4000000000 { 4000000000 } else { v as u32 }
+}
+
+fn plus(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.plus a b }
+{
+    cap(a as u64 + b as u64)
+}
+
+fn minus(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.minus a b }
+{
+    if a > b { a - b } else { 0 }
+}
+
+fn part(l: Length, cw: u32) -> u32
+    ensures { result ≡ specs.part l cw }
+{
+    if l.1 {
+        return 0;
+    }
+    if l.0 == 2 {
+        return l.2;
+    }
+    if l.0 == 3 {
+        return cap(l.2 as u64 * cw as u64 / 6400);
+    }
+    0
+}
+
+fn is_auto(l: Length) -> bool
+    ensures { result ≡ specs.is_auto l }
+{
+    l.0 == 1
+}
+
+fn free(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.free b cw }
+{
+    minus(minus(minus(cw, part(b.1, cw)), part(b.4.3, cw)), part(b.4.1, cw))
+}
+
+fn margin_left(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.margin_left b cw }
+{
+    if is_auto(b.1) {
+        return part(b.3.3, cw);
+    }
+    if is_auto(b.3.3) {
+        if is_auto(b.3.1) {
+            return free(b, cw) / 2;
+        }
+        return minus(free(b, cw), part(b.3.1, cw));
+    }
+    part(b.3.3, cw)
+}
+
+fn content_width(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.content_width b cw }
+{
+    if is_auto(b.1) {
+        return minus(minus(minus(minus(cw, part(b.3.3, cw)), part(b.3.1, cw)), part(b.4.3, cw)), part(b.4.1, cw));
+    }
+    part(b.1, cw)
+}
+
+fn head(view: u32, stack: &[Frame]) -> Frame
+    ensures { result ≡ specs.head view stack.now }
+{
+    match stack.split_first() {
+        Some((&f, _)) => f,
+        None => (1, 0, 0, view, 0, 0, 0, 0, 0, 0, 0, view),
+    }
+}
+
+fn beyond(stack: &[Frame], keep: usize) -> &[Frame]
+    ensures { result.now ≡ drop keep stack.now }
+{
+    match stack.get(keep..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn parent(stack: &[Frame], view: u32) -> Frame
+    ensures { result ≡ specs.parent stack.now view }
+{
+    let n = stack.len();
+    if n == 0 {
+        return (1, 0, 0, view, 0, 0, 0, 0, 0, 0, 0, view);
+    }
+    head(view, beyond(stack, n - 1))
+}
+
+fn blockish(d: u8) -> bool
+    ensures { result ≡ specs.blockish d }
+{
+    d == 2 || d == 5 || d == 20
+}
+
+fn block(id: usize, b: Box, p: Frame, y: u32) -> Frame
+    ensures { result ≡ specs.block id b p y }
+{
+    let left = plus(p.2, margin_left(b, p.3));
+    let width = content_width(b, p.3);
+    let top = plus(y, part(b.3.0, p.3));
+    let fixed: u8 = if b.2.0 == 2 { 1 } else { 0 };
+    (
+        1,
+        id,
+        plus(left, part(b.4.3, p.3)),
+        width,
+        top,
+        plus(top, part(b.4.0, p.3)),
+        fixed,
+        part(b.2, 0),
+        part(b.4.2, p.3),
+        part(b.3.2, p.3),
+        left,
+        plus(plus(width, part(b.4.3, p.3)), part(b.4.1, p.3)),
+    )
+}
+
+fn opened(id: usize, b: Box, p: Frame, y: u32) -> (Frame, u32)
+    ensures { result ≡ specs.opened id b p y }
+{
+    if p.0 == 3 || b.0 == 1 {
+        return ((3, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), y);
+    }
+    if blockish(b.0) {
+        let f = block(id, b, p, y);
+        return (f, f.5);
+    }
+    ((2, id, p.2, p.3, 0, 0, 0, 0, 0, 0, 0, 0), y)
+}
+
+fn height(f: Frame, y: u32) -> u32
+    ensures { result ≡ specs.height f y }
+{
+    let inner = if f.6 == 1 { f.7 } else { minus(y, f.5) };
+    plus(plus(minus(f.5, f.4), inner), f.8)
+}
+
+fn closed(f: Frame, y: u32) -> (Rect, u32)
+    ensures { result ≡ specs.closed f y }
+{
+    if f.0 == 1 {
+        let h = height(f, y);
+        return ((f.1, f.10, f.4, f.11, h), plus(plus(f.4, h), f.9));
+    }
+    ((0, 0, 0, 0, 0), y)
+}
+
+fn is_start(e: Event) -> bool
+    ensures { result ≡ specs.is_start e }
+{
+    match e {
+        Event::StartTag => true,
+        _ => false,
+    }
+}
+
+fn is_end(e: Event) -> bool
+    ensures { result ≡ specs.is_end e }
+{
+    match e {
+        Event::EndTag => true,
+        _ => false,
+    }
+}
+
+fn step(view: u32, id: usize, e: Event, b: Box, stack: &mut Vec<Frame>, y: u32) -> (u32, Rect)
+    ensures y { result.0 ≡ (specs.step view id e b stack.old y).0.1 }
+    ensures rect { result.1 ≡ (specs.step view id e b stack.old y).1 }
+    ensures stack { stack.new ≡ (specs.step view id e b stack.old y).0.0 }
+{
+    let p = parent(stack.as_slice(), view);
+    if is_start(e) {
+        let o = opened(id, b, p, y);
+        stack.push(o.0);
+        return (o.1, (0, 0, 0, 0, 0));
+    }
+    let n = stack.len();
+    if is_end(e) && n > 0 {
+        let c = closed(p, y);
+        stack.truncate(n - 1);
+        return (c.1, c.0);
+    }
+    (y, (0, 0, 0, 0, 0))
+}
+
+fn first_box(boxes: &[Box]) -> Box
+    ensures { result ≡ specs.first_box boxes.now }
+{
+    match boxes.split_first() {
+        Some((&b, _)) => b,
+        None => (0, (0, false, 0), (0, false, 0), ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)), ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0))),
+    }
+}
+
+fn later(boxes: &[Box]) -> &[Box]
+    ensures { result.now ≡ drop 1 boxes.now }
+{
+    match boxes.get(1..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+/// For each event of a tree, the rectangle of the block that ends there, or zeros.
+///
+/// `view` is the viewport's width in 64ths of a pixel, and `boxes` are the tree's, from `style::boxes`.
+pub fn layout(view: u32, tree: &[Event], boxes: &[Box]) -> Vec<Rect>
+    ensures { result ≡ specs.layout view tree.now boxes.now }
+{
+    let mut out: Vec<Rect> = Vec::new();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut y: u32 = 0;
+    let mut id: usize = 0;
+    let mut left = tree;
+    let mut styles = boxes;
+    while let Some((&e, rest)) = left.split_first() {
+        id += 1;
+        let moved = step(view, id, e, first_box(styles), &mut stack, y);
+        y = moved.0;
+        out.push(moved.1);
+        styles = later(styles);
+        left = rest;
+    }
+    out
+}
+
+#[cfg(test)]
+const UA: [u32; 20] = [100, 105, 118, 44, 112, 123, 100, 105, 115, 112, 108, 97, 121, 58, 98, 108, 111, 99, 107, 125];
+#[cfg(test)]
+const AUTHOR: [u32; 95] = [100, 105, 118, 123, 119, 105, 100, 116, 104, 58, 53, 48, 37, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 97, 117, 116, 111, 59, 109, 97, 114, 103, 105, 110, 45, 114, 105, 103, 104, 116, 58, 97, 117, 116, 111, 59, 112, 97, 100, 100, 105, 110, 103, 45, 116, 111, 112, 58, 49, 112, 120, 125, 32, 112, 123, 104, 101, 105, 103, 104, 116, 58, 50, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 51, 112, 120, 125];
+
+#[test]
+#[partial]
+fn centers_a_block() {
+    // `<div><p></p></div>` in a viewport of 100px, with `div{width:50%;margin-left:auto;margin-right:auto;padding-top:1px}`
+    // and `p{height:2px;margin-left:3px}`, and both blocks by the user agent's sheet.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 112, 62, 60, 47, 112, 62, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&AUTHOR).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout(6400, tree.as_slice(), boxes.as_slice());
+    // The div starts at event 0 and ends at 9, and the p starts at 5 and ends at 8.
+    assert!(rects.len() == 10);
+    assert!(rects[9].0 == 1 && rects[9].1 == 1600 && rects[9].2 == 0 && rects[9].3 == 3200 && rects[9].4 == 192);
+    assert!(rects[8].0 == 6 && rects[8].1 == 1792 && rects[8].2 == 64 && rects[8].3 == 3008 && rects[8].4 == 128);
+}

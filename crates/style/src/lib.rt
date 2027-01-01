@@ -634,6 +634,84 @@ pub fn sizes(tree: &[Event], links: &[Link], author: &[Node], which: u8) -> Vec<
     sized(which, ours.as_slice(), tree, links, authors.as_slice())
 }
 
+/// The four lengths of a margin or a padding: top, right, bottom, left.
+pub type Edges = (Length, Length, Length, Length);
+
+/// What layout needs of an element: (display, width, height, margin, padding).
+pub type Box = (u8, Length, Length, Edges, Edges);
+
+fn edges(top: &[Length], right: &[Length], bottom: &[Length], left: &[Length]) -> Vec<Edges>
+    ensures { result ≡ specs.edges top.now right.now bottom.now left.now }
+{
+    let mut out: Vec<Edges> = Vec::new();
+    let mut rights = right;
+    let mut bottoms = bottom;
+    let mut lefts = left;
+    for &t in top {
+        out.push((t, first_length(rights), first_length(bottoms), first_length(lefts)));
+        rights = lengths_from(rights, 1);
+        bottoms = lengths_from(bottoms, 1);
+        lefts = lengths_from(lefts, 1);
+    }
+    out
+}
+
+fn first_edges(all: &[Edges]) -> Edges
+    ensures { result ≡ specs.first_edges all.now }
+{
+    match all.split_first() {
+        Some((&e, _)) => e,
+        None => ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+    }
+}
+
+fn later_edges(all: &[Edges]) -> &[Edges]
+    ensures { result.now ≡ drop 1 all.now }
+{
+    match all.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn pack(shown: &[u8], widths: &[Length], heights: &[Length], margins: &[Edges], paddings: &[Edges]) -> Vec<Box>
+    ensures { result ≡ specs.pack shown.now widths.now heights.now margins.now paddings.now }
+{
+    let mut out: Vec<Box> = Vec::new();
+    let mut ws = widths;
+    let mut hs = heights;
+    let mut ms = margins;
+    let mut ps = paddings;
+    for &d in shown {
+        out.push((d, first_length(ws), first_length(hs), first_edges(ms), first_edges(ps)));
+        ws = lengths_from(ws, 1);
+        hs = lengths_from(hs, 1);
+        ms = later_edges(ms);
+        ps = later_edges(ps);
+    }
+    out
+}
+
+/// For each event of a tree, the display and the box lengths of the element that starts there.
+pub fn boxes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<Box>
+    ensures { result ≡ specs.boxes tree.now links.now ua.now author.now }
+{
+    let shown = display(tree, links, ua, author);
+    let widths = sizes(tree, links, author, 1);
+    let heights = sizes(tree, links, author, 2);
+    let a = sizes(tree, links, author, 3);
+    let b = sizes(tree, links, author, 4);
+    let c = sizes(tree, links, author, 5);
+    let d = sizes(tree, links, author, 6);
+    let margins = edges(a.as_slice(), b.as_slice(), c.as_slice(), d.as_slice());
+    let e = sizes(tree, links, author, 7);
+    let f = sizes(tree, links, author, 8);
+    let g = sizes(tree, links, author, 9);
+    let h = sizes(tree, links, author, 10);
+    let paddings = edges(e.as_slice(), f.as_slice(), g.as_slice(), h.as_slice());
+    pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice())
+}
+
 #[test]
 #[partial]
 fn a_wrong_value_is_ignored() {

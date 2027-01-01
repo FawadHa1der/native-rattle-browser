@@ -401,3 +401,37 @@ sized which author out (e ∷ rest) links ours =
 abbrev pub sizes : List Event → List Link → List Node → ℕ → List Length
 sizes tree links author which =
   sized which (keep author) [] tree links (winners tree links (keep author) (name_of which))
+
+-- The four lengths of a margin or a padding: top, right, bottom, left.
+abbrev pub Edges : Type 0
+Edges = Length × Length × Length × Length
+
+abbrev pub edges : List Length → List Length → List Length → List Length → List Edges
+edges [] right bottom left = []
+edges (t ∷ top) right bottom left =
+  (t, first_length right, first_length bottom, first_length left)
+    ∷ edges top (drop 1 right) (drop 1 bottom) (drop 1 left)
+
+-- What layout needs of an element: (display, width, height, margin, padding).
+abbrev pub Box : Type 0
+Box = ℕ × Length × Length × Edges × Edges
+
+abbrev pub no_length : Length
+no_length = (0, false, 0)
+
+abbrev pub first_edges : List Edges → Edges
+first_edges [] = (no_length, no_length, no_length, no_length)
+first_edges (e ∷ _) = e
+
+abbrev pub pack : List ℕ → List Length → List Length → List Edges → List Edges → List Box
+pack [] widths heights margins paddings = []
+pack (d ∷ shown) widths heights margins paddings =
+  (d, first_length widths, first_length heights, first_edges margins, first_edges paddings)
+    ∷ pack shown (drop 1 widths) (drop 1 heights) (drop 1 margins) (drop 1 paddings)
+
+-- For each event of a tree, the display and the box lengths of the element that starts there.
+abbrev pub boxes : List Event → List Link → List Node → List Node → List Box
+boxes tree links ua author =
+  pack (display tree links ua author) (sizes tree links author 1) (sizes tree links author 2)
+    (edges (sizes tree links author 3) (sizes tree links author 4) (sizes tree links author 5) (sizes tree links author 6))
+    (edges (sizes tree links author 7) (sizes tree links author 8) (sizes tree links author 9) (sizes tree links author 10))

@@ -1,0 +1,164 @@
+-- Block layout, after CSS 2.1, sections 10.3.3 and 10.6.3: where each block is and how big.
+--
+-- `layout` takes the viewport's width, a tree and each event's box from `style::boxes`. All
+-- sizes are in 64ths of a pixel. For each event that ends an element which is a block, it
+-- gives (id, x, y, width, height): the element's id, which is one more than the index of its
+-- `StartTag`, and its border box, which here is its content with its padding. For every other
+-- event it gives five zeros.
+--
+-- An element is a block when its display is `block`, `list-item` or `flow-root`. Blocks are
+-- stacked from the top of their parent's content. A width of `auto` fills the parent's
+-- content width less the margins and paddings. With a width, a left and right margin of
+-- `auto` share what is left, and a left one alone takes it all. A percentage, also of a
+-- vertical margin or padding, is of the parent's content width. A height of `auto` is what
+-- the children take. An element with `display: none` and all inside it give nothing. Any
+-- other element gives no box of its own, and its children are laid out as its parent's.
+--
+-- What isn't here: text and inline boxes, which take no room, so a block with only text has
+-- no height. Margins don't collapse and a negative margin is zero. A percentage height is
+-- `auto`. There are no borders, floats, positioning, tables, flex or grid, and no `min-` or
+-- `max-` sizes. A size stops at 4000000000.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.tokenizer.types use StartTag, EndTag, Event
+from Rattle.values.specs use Length
+from Rattle.style.specs use Box
+
+abbrev pub cap : ℕ → ℕ
+cap v = cond (ltb 4000000000 v) 4000000000 v
+
+abbrev pub plus : ℕ → ℕ → ℕ
+plus a b = cap (a + b)
+
+abbrev pub minus : ℕ → ℕ → ℕ
+minus a b = cond (ltb b a) (a - b) 0
+
+-- A length against a width: a percentage is of the width, and `auto` and what is negative are 0.
+abbrev pub part : Length → ℕ → ℕ
+part l cw =
+  cond l.1 0 (cond (eqb l.0 2) l.2 (cond (eqb l.0 3) (cap (l.2 * cw / 6400)) 0))
+
+abbrev pub is_auto : Length → Bool
+is_auto l = eqb l.0 1
+
+-- What is left of a width for the margins, beside a content width and the paddings.
+abbrev pub free : Box → ℕ → ℕ
+free b cw = minus (minus (minus cw (part b.1 cw)) (part b.4.3 cw)) (part b.4.1 cw)
+
+-- The left margin that is used.
+abbrev pub margin_left : Box → ℕ → ℕ
+margin_left b cw =
+  cond (is_auto b.1) (part b.3.3 cw)
+    (cond (is_auto b.3.3)
+      (cond (is_auto b.3.1) (free b cw / 2) (minus (free b cw) (part b.3.1 cw)))
+      (part b.3.3 cw))
+
+-- The content width that is used.
+abbrev pub content_width : Box → ℕ → ℕ
+content_width b cw =
+  cond (is_auto b.1)
+    (minus (minus (minus (minus cw (part b.3.3 cw)) (part b.3.1 cw)) (part b.4.3 cw)) (part b.4.1 cw))
+    (part b.1 cw)
+
+-- An element that is open: (kind, id, content x, content width, top, content top, whether
+-- the height is given, that height, bottom padding, bottom margin, x, width). The kinds are
+-- 1 a block, 2 an element with no box of its own, and 3 one that gives nothing.
+abbrev pub Frame : Type 0
+Frame = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub root : ℕ → Frame
+root view = (1, 0, 0, view, 0, 0, 0, 0, 0, 0, 0, view)
+
+abbrev pub head : ℕ → List Frame → Frame
+head view [] = root view
+head view (f ∷ _) = f
+
+-- The innermost open element, or the viewport.
+abbrev pub parent : List Frame → ℕ → Frame
+parent stack view = cond (eqb (length stack) 0) (root view) (head view (drop (length stack - 1) stack))
+
+abbrev pub blockish : ℕ → Bool
+blockish d = cond (eqb d 2) true (cond (eqb d 5) true (eqb d 20))
+
+abbrev pub block : ℕ → Box → Frame → ℕ → Frame
+block id b p y =
+  (1, id,
+    plus (plus p.2 (margin_left b p.3)) (part b.4.3 p.3),
+    content_width b p.3,
+    plus y (part b.3.0 p.3),
+    plus (plus y (part b.3.0 p.3)) (part b.4.0 p.3),
+    cond (eqb b.2.0 2) 1 0,
+    part b.2 0,
+    part b.4.2 p.3,
+    part b.3.2 p.3,
+    plus p.2 (margin_left b p.3),
+    plus (plus (content_width b p.3) (part b.4.3 p.3)) (part b.4.1 p.3))
+
+-- What a start tag opens, and where the next block goes.
+abbrev pub opened : ℕ → Box → Frame → ℕ → Frame × ℕ
+opened id b p y =
+  cond (cond (eqb p.0 3) true (eqb b.0 1)) ((3, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), y)
+    (cond (blockish b.0) (block id b p y, (block id b p y).5)
+      ((2, id, p.2, p.3, 0, 0, 0, 0, 0, 0, 0, 0), y))
+
+-- A block's height: its top padding, its content and its bottom padding.
+abbrev pub height : Frame → ℕ → ℕ
+height f y = plus (plus (minus f.5 f.4) (cond (eqb f.6 1) f.7 (minus y f.5))) f.8
+
+abbrev pub Rect : Type 0
+Rect = ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub nothing : Rect
+nothing = (0, 0, 0, 0, 0)
+
+-- What an end tag gives, and where the next block goes.
+abbrev pub closed : Frame → ℕ → Rect × ℕ
+closed f y =
+  cond (eqb f.0 1) ((f.1, f.10, f.4, f.11, height f y), plus (plus f.4 (height f y)) f.9) (nothing, y)
+
+abbrev pub is_start : Event → Bool
+is_start StartTag = true
+is_start _ = false
+
+abbrev pub is_end : Event → Bool
+is_end EndTag = true
+is_end _ = false
+
+abbrev pub pop : List Frame → List Frame
+pop stack = take (length stack - 1) stack
+
+-- A step: (the open elements, where the next block goes), and the event's rectangle.
+abbrev pub Moved : Type 0
+Moved = (List Frame × ℕ) × Rect
+
+abbrev pub step : ℕ → ℕ → Event → Box → List Frame → ℕ → Moved
+step view id e b stack y =
+  cond (is_start e)
+    ((stack ++ ((opened id b (parent stack view) y).0 ∷ []), (opened id b (parent stack view) y).1), nothing)
+    (cond (cond (is_end e) (ltb 0 (length stack)) false)
+      ((pop stack, (closed (parent stack view) y).1), (closed (parent stack view) y).0)
+      ((stack, y), nothing))
+
+abbrev pub no_length : Length
+no_length = (0, false, 0)
+
+abbrev pub first_box : List Box → Box
+first_box [] = (0, no_length, no_length, (no_length, no_length, no_length, no_length), (no_length, no_length, no_length, no_length))
+first_box (b ∷ _) = b
+
+abbrev pub run : ℕ → ℕ → List Frame → ℕ → List Event → List Box → List Rect
+run view id stack y [] boxes = []
+run view id stack y (e ∷ rest) boxes =
+  (step view (id + 1) e (first_box boxes) stack y).1
+    ∷ run view (id + 1) (step view (id + 1) e (first_box boxes) stack y).0.0
+        (step view (id + 1) e (first_box boxes) stack y).0.1 rest (drop 1 boxes)
+
+-- For each event of a tree, the rectangle of the block that ends there, or zeros.
+abbrev pub layout : ℕ → List Event → List Box → List Rect
+layout view tree boxes = run view 0 [] 0 tree boxes

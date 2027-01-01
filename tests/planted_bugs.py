@@ -99,6 +99,17 @@ BUGS = [
     ("style", "    first_length(lengths_from(out, id - 1))", "    first_length(lengths_from(out, id))", "`inherit` takes the length of the element after the parent"),
     ("style", "    if l.0 == 30 {\n        return parent;", "    if l.0 == 30 {\n        return initial(which);", "`inherit` gives the initial length"),
     ("style", "    if which == 4 {\n        return b\"margin-right\";", "    if which == 4 {\n        return b\"margin-left\";", "the right margin is the left one"),
+    ("style", "        out.push((t, first_length(rights), first_length(bottoms), first_length(lefts)));",
+     "        out.push((t, first_length(rights), first_length(bottoms), first_length(rights)));", "the left padding is the right one"),
+    ("layout", "            return free(b, cw) / 2;", "            return free(b, cw);", "a centered block is pushed to the right"),
+    ("layout", "        return cap(l.2 as u64 * cw as u64 / 6400);", "        return cap(l.2 as u64 * cw as u64 / 640);", "a percentage is ten times too much"),
+    ("layout", "    let inner = if f.6 == 1 { f.7 } else { minus(y, f.5) };", "    let inner = minus(y, f.5);", "a given height is ignored"),
+    ("layout", "        return ((f.1, f.10, f.4, f.11, h), plus(plus(f.4, h), f.9));", "        return ((f.1, f.10, f.4, f.11, h), plus(f.4, h));",
+     "a bottom margin takes no room"),
+    ("layout", "    if p.0 == 3 || b.0 == 1 {", "    if b.0 == 1 {", "a block inside a hidden element is shown"),
+    ("layout", "        plus(plus(width, part(b.4.3, p.3)), part(b.4.1, p.3)),", "        plus(width, part(b.4.3, p.3)),", "the right padding is left out of the width"),
+    ("layout", "    ((2, id, p.2, p.3, 0, 0, 0, 0, 0, 0, 0, 0), y)", "    ((2, id, 0, p.3, 0, 0, 0, 0, 0, 0, 0, 0), y)",
+     "a block inside an inline element starts at the viewport's edge"),
 ]
 
 
