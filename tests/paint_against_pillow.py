@@ -7,15 +7,21 @@ Each case is a few rectangles with an id, and a background color for each event.
 an image 12 pixels by 8. On the other side the same blocks, in the order of their ids, are drawn one over another
 with Pillow's `alpha_composite`, each on the pixels whose centers it covers. Pillow rounds a blend in its own way, so
 a channel may differ by one for each block that is drawn.
+
+Half of the cases also have a few characters, and the spec's `marks` and `draw` give the image. The other side puts
+each character's dots, from the drawings in tools/glyphs.py, on the image as black squares of 2 pixels by 2.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 from PIL import Image
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+from glyphs import BOX, FONT
 
 rattle, antt = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 200
 crates = pathlib.Path(__file__).resolve().parent.parent / "crates"
 random.seed(1887)
-WIDTH, HEIGHT = 12, 8
+WIDTH, HEIGHT = 14, 12
 
 
 def case():
@@ -28,10 +34,13 @@ def case():
     for number in ids:
         rects.insert(random.randint(0, len(rects)), (number, random.randint(0, 700), random.randint(0, 500), random.randint(0, 800),
                                                      random.randint(0, 600)))
-    return rects, backgrounds
+    # Characters: a cell's corner in 64ths of a pixel, with the character. They are text events after the others.
+    texts = [(random.randint(0, 400), random.randint(0, 300), random.choice([65, 103, 33, 32, 126, 8364, 120, 77]))
+             for _ in range(random.choice([0, 0, 1, 2]))]
+    return rects, backgrounds, texts
 
 
-def expected(rects, backgrounds):
+def expected(rects, backgrounds, texts):
     image = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 255))
     drawn = 0
     by_id = {}
@@ -48,6 +57,15 @@ def expected(rects, backgrounds):
                     layer.putpixel((px, py), (color >> 24, color >> 16 & 255, color >> 8 & 255, color & 255))
         image = Image.alpha_composite(image, layer)
         drawn += 1
+    for x, y, code in texts:
+        rows = (0,) * 7 if code == 32 else FONT.get(chr(code), BOX)
+        for gy, row in enumerate(rows):
+            for gx in range(5):
+                if row >> (4 - gx) & 1:
+                    for px in range(x // 64 + 1 + 2 * gx, x // 64 + 3 + 2 * gx):
+                        for py in range(y // 64 + 3 + 2 * gy, y // 64 + 5 + 2 * gy):
+                            if px < WIDTH and py < HEIGHT:
+                                image.putpixel((px, py), (0, 0, 0, 255))
     return list(image.convert("RGB").tobytes()), drawn
 
 
@@ -60,17 +78,29 @@ with tempfile.TemporaryDirectory() as folder:
     pathlib.Path(folder, "antt-project.json").write_text(
         json.dumps({"name": "Spec", "mounts": mounts, "native-extensions": ["nat"]}))
     spec = (crates / "paint/specs/Lib.antt").read_text().replace("pub mod Lemmas\n", "")
-    spec = spec.replace("from Rattle.layout.specs use Rect", "abbrev pub Rect : Type 0\nRect = ℕ × ℕ × ℕ × ℕ × ℕ")
+    for old, new in (("Rattle.layout.specs", "Spec.Layout"), ("Rattle.tokenizer.types", "Spec.Types"), ("Rattle.glyphs.specs", "Spec.Glyphs")):
+        spec = spec.replace(old, new)
+    (source / "Layout.antt").write_text("from Prim.Native.Nat use ℕ\nabbrev pub Rect : Type 0\nRect = ℕ × ℕ × ℕ × ℕ × ℕ\n")
     (source / "Paint.antt").write_text(spec)
-    (source / "Lib.antt").write_text("pub mod Paint\npub mod Cases\n")
+    (source / "Glyphs.antt").write_text((crates / "glyphs/specs/Lib.antt").read_text().replace("pub mod Lemmas\n", ""))
+    (source / "Types.antt").write_text("from Prim.Native.Nat use ℕ\npub data Event : Type 0 where\n  Other : Event\n  Text : ℕ → Event\n")
+    (source / "Lib.antt").write_text("pub mod Types\npub mod Layout\npub mod Glyphs\npub mod Paint\npub mod Cases\n")
+    def term(rects, backgrounds, texts):
+        # With text, the tree is one other event for each rectangle and then the characters, each with its cell.
+        events = " ∷ ".join(["Other"] * len(rects) + [f"Text {code}" for _, _, code in texts] + ["[]"])
+        cells = " ∷ ".join([str(rect) for rect in rects] + [f"(0, {x}, {y}, 768, 1280)" for x, y, _ in texts] + ["[]"])
+        blocks = " ∷ ".join([str(rect) for rect in rects] + ["[]"])
+        colors = " ∷ ".join(map(str, backgrounds)) + " ∷ []"
+        if texts:
+            return f"(7 ∷ draw {WIDTH} {HEIGHT} (list ({cells}) ({colors})) (marks ({events}) ({cells})))"
+        return f"(7 ∷ raster {WIDTH} {HEIGHT} (list ({blocks}) ({colors})))"
+
     for first in range(0, count, 20):
-        terms = ", ".join(
-            f"(7 ∷ raster {WIDTH} {HEIGHT} (list ({' ∷ '.join(str(rect) for rect in rects)} ∷ []) ({' ∷ '.join(map(str, backgrounds))} ∷ [])))"
-            if rects else f"(7 ∷ raster {WIDTH} {HEIGHT} (list [] ({' ∷ '.join(map(str, backgrounds))} ∷ [])))"
-            for rects, backgrounds in inputs[first:first + 20])
+        terms = ", ".join(term(*one) for one in inputs[first:first + 20])
         (source / "Cases.antt").write_text(f"""from Prim.Native.Nat use ℕ
 from std.List use List, [], ◌∷◌
-from Spec.Paint use list, raster
+from Spec.Types use Other, Text
+from Spec.Paint use draw, list, marks, raster
 
 pub cases : List (List ℕ)
 cases = [ {terms} ]
@@ -78,7 +108,8 @@ cases = [ {terms} ]
         done = subprocess.run([antt, "nf", "--whole", "--step-limit", "4000000000", source / "Cases.antt", "cases"],
                               capture_output=True, text=True)
         if done.returncode:
-            sys.exit(done.stdout[-3000:] + done.stderr[-3000:])
+            why = subprocess.run([antt, "check", source / "Cases.antt"], capture_output=True, text=True)
+            sys.exit(done.stdout[-3000:] + done.stderr[-3000:] + why.stdout[-3000:] + why.stderr[-3000:])
         output += done.stdout
 
 lists, depth, at = [], 0, None
@@ -91,12 +122,14 @@ for position, char in enumerate(output):
         depth -= 1
         if depth == 0:
             lists.append(output[at + 1 : position])
-wrong, painted = 0, 0
-for (rects, backgrounds), printed in zip(inputs, lists, strict=True):
+wrong, painted, written = 0, 0, 0
+for (rects, backgrounds, texts), printed in zip(inputs, lists, strict=True):
     found = [int(word) for word in re.findall(r"\d+", printed)][1:]
-    want, drawn = expected(rects, backgrounds)
+    want, drawn = expected(rects, backgrounds, texts)
     painted += drawn
+    written += len(texts)
     if len(found) != len(want) or any(abs(a - b) > drawn for a, b in zip(found, want)):
         wrong += 1
-        print(f"{rects} {backgrounds}\n  spec    {found}\n  Pillow  {want}")
-sys.exit(f"{wrong} of {count} cases differ") if wrong else print(f"{count} images agree with Pillow's: {painted} blocks painted")
+        print(f"{rects} {backgrounds} {texts}\n  spec    {found}\n  Pillow  {want}")
+sys.exit(f"{wrong} of {count} cases differ") if wrong else print(
+    f"{count} images agree with Pillow's: {painted} blocks painted and {written} characters")

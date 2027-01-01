@@ -2,15 +2,22 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌
-from Rattle.layout.crate.given use layout-given
-from Rattle.layout.specs use layout as laid, run
+from Rattle.layout.crate.given use layout-given, reach-given
+from Rattle.layout.specs use layout as laid, reach as reaches, run
 from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+abbrev pub reach {𝓁} : reach-given {𝓁, _}
+reach = record {
+  scan = λ now.
+    reaches now.left.now now.styles.now now.depth now.n ≡ reaches now.args.rest.now now.args.boxes.now now.args.depth 0;
+  scan-measure = λ now. length now.left;
+}
 
 -- What is left of the tree, with the elements that are open, gives what is left of the rectangles.
 abbrev pub layout {𝓁} : layout-given {𝓁, _}
 layout = record {
   loop-left = λ now.
-    (now.out ++ run now.args.view now.id now.stack now.y now.left.now now.styles.now
+    (now.out ++ run now.args.view now.id now.stack now.pen now.left.now now.styles.now
       ≡ laid now.args.view now.args.tree.now now.args.boxes.now)
     × (now.id + length now.left.now ≡ length now.args.tree.now);
   loop-left-measure = λ now. length now.left;

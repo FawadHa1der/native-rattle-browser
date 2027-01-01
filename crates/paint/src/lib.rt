@@ -6,6 +6,7 @@
 #![total]
 
 use layout::Rect;
+use tokenizer::Event;
 
 /// (x, y, width, height, rgba): a rectangle to fill, in 64ths of a pixel.
 pub type Fill = (u32, u32, u32, u32, u32);
@@ -118,6 +119,145 @@ pub fn raster(width: u32, height: u32, all: &[Fill]) -> Vec<u8>
     let mut out: Vec<u8> = Vec::new();
     for y in 0..height {
         row(all, width, y, &mut out);
+    }
+    out
+}
+
+/// A character to draw: (x, y, shape), as `specs.marks` says.
+pub type Mark = (u32, u32, u64);
+
+fn first(rects: &[Rect]) -> Rect
+    ensures { result ≡ specs.first rects.now }
+{
+    match rects.split_first() {
+        Some((&r, _)) => r,
+        None => (0, 0, 0, 0, 0),
+    }
+}
+
+fn later(rects: &[Rect]) -> &[Rect]
+    ensures { result.now ≡ drop 1 rects.now }
+{
+    match rects.get(1..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn is_text(e: Event) -> bool
+    ensures { result ≡ specs.is_text e }
+{
+    match e {
+        Event::Text(_) => true,
+        _ => false,
+    }
+}
+
+fn char(e: Event) -> u32
+    ensures { result ≡ specs.char e }
+{
+    match e {
+        Event::Text(c) => c,
+        _ => 0,
+    }
+}
+
+fn set(e: Event, r: Rect) -> bool
+    ensures { result ≡ specs.set e r }
+{
+    is_text(e) && r.0 == 0 && r.3 > 0
+}
+
+fn mark(e: Event, r: Rect) -> Mark
+    ensures { result ≡ specs.mark e r }
+{
+    (r.1 / 64, r.2 / 64, glyphs::shape(char(e)))
+}
+
+/// A mark for each character that layout set.
+pub fn marks(tree: &[Event], rects: &[Rect]) -> Vec<Mark>
+    ensures { result ≡ specs.marks tree.now rects.now }
+{
+    let mut out: Vec<Mark> = Vec::new();
+    let mut left = tree;
+    let mut places = rects;
+    while let Some((&e, rest)) = left.split_first() {
+        let r = first(places);
+        if set(e, r) {
+            out.push(mark(e, r));
+        }
+        places = later(places);
+        left = rest;
+    }
+    out
+}
+
+fn inked(m: Mark, px: u32, py: u32) -> bool
+    ensures { result ≡ specs.inked m px py }
+{
+    let x = px as u64;
+    let y = py as u64;
+    let left = m.0 as u64 + 1;
+    let top = m.1 as u64 + 3;
+    if x < left {
+        return false;
+    }
+    if y < top {
+        return false;
+    }
+    let gx = (x - left) / 2;
+    let gy = (y - top) / 2;
+    glyphs::lit(m.2, gx as u32, gy as u32)
+}
+
+fn near(marks: &[Mark], py: u32) -> Vec<Mark>
+    ensures { result ≡ specs.near marks.now py }
+{
+    let mut out: Vec<Mark> = Vec::new();
+    for &m in marks {
+        if m.1 <= py && (py as u64) < m.1 as u64 + 20 {
+            out.push(m);
+        }
+    }
+    out
+}
+
+fn ink(marks: &[Mark], px: u32, py: u32) -> bool
+    ensures { result ≡ specs.ink marks.now px py }
+{
+    for &m in marks {
+        if inked(m, px, py) {
+            return true;
+        }
+    }
+    false
+}
+
+fn dot(all: &[Fill], close: &[Mark], px: u32, py: u32) -> u32
+    ensures { result ≡ specs.dot all.now close.now px py }
+{
+    if ink(close, px, py) { 0 } else { pixel(all, px, py) }
+}
+
+fn strip(all: &[Fill], close: &[Mark], width: u32, y: u32, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.strip all.now close.now y 0 width }
+{
+    for x in 0..width {
+        let c = dot(all, close, x, y);
+        out.push(low(c / 65536));
+        out.push(low((c / 256) % 256));
+        out.push(low(c % 256));
+    }
+}
+
+/// The red, green and blue bytes of an image of the display list with its text, row by row from the top.
+pub fn draw(width: u32, height: u32, all: &[Fill], marks: &[Mark]) -> Vec<u8>
+    ensures { result ≡ specs.draw width height all.now marks.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    for y in 0..height {
+        let close = near(marks, y);
+        strip(all, close.as_slice(), width, y, &mut out);
     }
     out
 }

@@ -1,0 +1,127 @@
+-- The font: one shape of five dots by seven for each character.
+--
+-- `shape` gives a character's dots as one number of 35 bits, row by row from the top, with
+-- the leftmost dot of the top row the highest bit. The characters from `!` to `~` have their
+-- shapes, a space has no dots, and every other character is a box. tools/glyphs.py holds the
+-- drawings and writes the numbers here and in the code.
+--
+-- `lit` says whether the dot in a column, from 0 at the left, and a row, from 0 at the top,
+-- is set.
+--
+-- What isn't here: any other font, size, weight or slant, and the characters beyond ASCII.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+
+abbrev pub shape : ℕ → ℕ
+-- table
+shape c =
+  cond (eqb c 32) 0
+    (cond (eqb c 33) 4433514500
+    (cond (eqb c 34) 11083448320
+    (cond (eqb c 35) 11105828170
+    (cond (eqb c 36) 4819720132
+    (cond (eqb c 37) 26610901603
+    (cond (eqb c 38) 13510137421
+    (cond (eqb c 39) 13027508224
+    (cond (eqb c 40) 2290360450
+    (cond (eqb c 41) 8726317192
+    (cond (eqb c 42) 156718208
+    (cond (eqb c 43) 139432064
+    (cond (eqb c 44) 12424
+    (cond (eqb c 45) 1015808
+    (cond (eqb c 46) 396
+    (cond (eqb c 47) 35791360
+    (cond (eqb c 48) 15623448110
+    (cond (eqb c 49) 4701950094
+    (cond (eqb c 50) 15603929375
+    (cond (eqb c 51) 33357366830
+    (cond (eqb c 52) 2359917634
+    (cond (eqb c 53) 33854359086
+    (cond (eqb c 54) 6728664622
+    (cond (eqb c 55) 33321787656
+    (cond (eqb c 56) 15621113390
+    (cond (eqb c 57) 15621129292
+    (cond (eqb c 58) 415248768
+    (cond (eqb c 59) 415248520
+    (cond (eqb c 60) 2290622594
+    (cond (eqb c 61) 32537600
+    (cond (eqb c 62) 8726284424
+    (cond (eqb c 63) 15603929092
+    (cond (eqb c 64) 15604307630
+    (cond (eqb c 65) 15621226033
+    (cond (eqb c 66) 32801506878
+    (cond (eqb c 67) 15620129326
+    (cond (eqb c 68) 30687151708
+    (cond (eqb c 69) 33840644639
+    (cond (eqb c 70) 33840644624
+    (cond (eqb c 71) 15620359727
+    (cond (eqb c 72) 18842895921
+    (cond (eqb c 73) 15170932878
+    (cond (eqb c 74) 7585466956
+    (cond (eqb c 75) 18879369809
+    (cond (eqb c 76) 17734058527
+    (cond (eqb c 77) 19182306865
+    (cond (eqb c 78) 18850958897
+    (cond (eqb c 79) 15621211694
+    (cond (eqb c 80) 32801505808
+    (cond (eqb c 81) 15621215821
+    (cond (eqb c 82) 32801509969
+    (cond (eqb c 83) 16660235326
+    (cond (eqb c 84) 33424543876
+    (cond (eqb c 85) 18842437166
+    (cond (eqb c 86) 18842436932
+    (cond (eqb c 87) 18842572458
+    (cond (eqb c 88) 18834663985
+    (cond (eqb c 89) 18842194052
+    (cond (eqb c 90) 33321787935
+    (cond (eqb c 91) 15309480206
+    (cond (eqb c 92) 545392672
+    (cond (eqb c 93) 15101659214
+    (cond (eqb c 94) 4648337408
+    (cond (eqb c 95) 31
+    (cond (eqb c 96) 8726249472
+    (cond (eqb c 97) 14728751
+    (cond (eqb c 98) 17740645950
+    (cond (eqb c 99) 15221294
+    (cond (eqb c 100) 1121568303
+    (cond (eqb c 101) 15269390
+    (cond (eqb c 102) 6753755400
+    (cond (eqb c 103) 521714734
+    (cond (eqb c 104) 17740645937
+    (cond (eqb c 105) 4307685518
+    (cond (eqb c 106) 2153843276
+    (cond (eqb c 107) 17736295058
+    (cond (eqb c 108) 13023449230
+    (cond (eqb c 109) 27973169
+    (cond (eqb c 110) 23905841
+    (cond (eqb c 111) 15255086
+    (cond (eqb c 112) 1025047056
+    (cond (eqb c 113) 521714721
+    (cond (eqb c 114) 23904784
+    (cond (eqb c 115) 15218750
+    (cond (eqb c 116) 8888000806
+    (cond (eqb c 117) 18400877
+    (cond (eqb c 118) 18400580
+    (cond (eqb c 119) 18405034
+    (cond (eqb c 120) 18157905
+    (cond (eqb c 121) 18398254
+    (cond (eqb c 122) 32575775
+    (cond (eqb c 123) 2286162050
+    (cond (eqb c 124) 4433514628
+    (cond (eqb c 125) 8728416392
+    (cond (eqb c 126) 9078784
+    33874822719))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+-- end of table
+
+-- A number halved `k` times.
+abbrev pub halve : ℕ → ℕ → ℕ
+halve v zero = v
+halve v (suc k) = halve (v / 2) k
+
+abbrev pub lit : ℕ → ℕ → ℕ → Bool
+lit bits gx gy =
+  cond (ltb gx 5) (cond (ltb gy 7) (eqb (halve bits (34 - (gy * 5 + gx)) % 2) 1) false) false

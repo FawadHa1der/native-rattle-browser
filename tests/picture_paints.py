@@ -19,8 +19,8 @@ head = b"P6\n800 600\n255\n"
 if done.returncode or not done.stdout.startswith(head) or len(done.stdout) != len(head) + 800 * 600 * 3:
     sys.exit(f"exit {done.returncode}, and {len(done.stdout)} bytes that start {done.stdout[:20]!r}")
 pixels = done.stdout[len(head):]
-PAPER, PURPLE, WHITE, BLUE, WARM, VEILED, SLATE = (
-    (244, 239, 230), (102, 51, 153), (255, 255, 255), (70, 130, 180), (224, 122, 95), (168, 92, 71), (47, 79, 79))
+PAPER, PURPLE, WHITE, BLUE, WARM, VEILED, SLATE, BLACK = (
+    (244, 239, 230), (102, 51, 153), (255, 255, 255), (70, 130, 180), (224, 122, 95), (168, 92, 71), (47, 79, 79), (0, 0, 0))
 # The body is 800 by 580 with 20 of padding. The header is at 20,20 and 760 by 80. `main` is at 20,120, and 70% of 760
 # wide with 16 of padding, so 564 over all. Its cards are 532 wide at 36,136 and 36,242 and 36,348; the second is half
 # as wide and holds the veil, a quarter black, at 76,242 and 226 by 60. The footer is 300 by 40, centered, at 250,474.
@@ -30,6 +30,14 @@ WANT = {
     (36, 242): WARM, (75, 260): WARM, (76, 242): VEILED, (301, 301): VEILED, (302, 301): WHITE, (200, 302): WARM,
     (300, 331): WARM, (36, 348): BLUE, (567, 437): BLUE, (300, 453): WHITE, (300, 454): PAPER, (249, 474): PAPER,
     (250, 474): SLATE, (549, 513): SLATE, (550, 513): PAPER, (400, 579): PAPER, (400, 580): WHITE, (799, 599): WHITE,
+    # The header's text starts at 20,20 in cells 12 wide: the dots of a shape are 2 by 2 from 1 right and 3 down. `H` has
+    # a dot at each end of its top row and a bar in its fourth. The footer's `x` has nothing in its first two rows.
+    (21, 23): BLACK, (22, 24): BLACK, (23, 23): PURPLE, (28, 24): PURPLE, (29, 23): BLACK, (30, 24): BLACK, (25, 29): BLACK,
+    (25, 31): PURPLE, (20, 23): PURPLE, (21, 22): PURPLE, (21, 36): BLACK, (21, 37): PURPLE,
+    (251, 477): SLATE, (251, 481): BLACK, (259, 481): BLACK, (255, 481): SLATE, (255, 485): BLACK,
+    # The first card's text is 532 wide, so 44 characters to a line. The first line starts with `A` and ends with
+    # `painted`, which just fits, and the second starts with `by`: the third row of `b` is a dot, a gap and two dots.
+    (37, 163): BLACK, (39, 163): BLUE, (41, 163): BLACK, (37, 139): BLUE, (41, 139): BLACK,
 }
 wrong = 0
 for (x, y), color in WANT.items():

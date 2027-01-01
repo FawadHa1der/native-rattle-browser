@@ -2,7 +2,7 @@
 
 The foundations of a web browser engine in [Rattle](https://github.com/anthropics/rattle), written from the web
 standards, with proofs that the code does what a written spec says. It is not a browser yet: it reads a page with its style sheets,
-lays out its blocks and paints their background colors into a picture. It draws no text, and runs no scripts.
+lays out its blocks and its text, and paints background colors and the text into a picture. It has one font, and runs no scripts.
 
 | Crate | WebKit counterpart | What it does |
 |---|---|---|
@@ -18,8 +18,9 @@ lays out its blocks and paints their background colors into a picture. It draws 
 | `crates/cascade` | WebCore `StyleResolver`, `ElementRuleCollector` | Which declaration of a property wins for each element: `!important`, then specificity, then order. Not yet: rules inside `@media` and other at-rules, a user-agent sheet, the `style` attribute |
 | `crates/shorthand` | WebCore `CSSPropertyParser` shorthands | `margin`, `padding` and a `background` that is one color, written out as the properties they stand for. Not yet: every other shorthand |
 | `crates/style` | WebCore `StyleBuilder`, `html.css` | Each element's computed `display`, from `ua.css` for HTML's elements and the author's sheet, its `width`, `height`, margins and paddings, and its `background-color`, with `inherit`, `initial`, `unset` and `revert`. Declarations that aren't valid are dropped before the cascade. Not yet: the user agent's margins, every other property |
-| `crates/layout` | WebCore `RenderBlockFlow` | Where each block is and how big: widths that fill or are given, `auto` margins, percentages, heights from the children. Not yet: text and inline boxes, margin collapsing, borders, floats, positioning, tables, flex, grid |
-| `crates/paint` | WebCore `GraphicsContext`, display lists | A display list of the blocks' background colors, and its pixels, with alpha. Not yet: everything else that is painted, clipping, smooth edges |
+| `crates/layout` | WebCore `RenderBlockFlow`, line layout | Where each block is and how big: widths that fill or are given, `auto` margins, percentages, heights from the children. Text in lines: spaces collapse, and a line breaks at a space. Not yet: fonts, so every character is 12px by 20px, inline boxes, `white-space`, `text-align`, `br`, margin collapsing, borders, floats, positioning, tables, flex, grid |
+| `crates/glyphs` | none: WebKit uses the system's fonts | One font, five dots by seven, for the characters from `!` to `~`, drawn in `tools/glyphs.py` |
+| `crates/paint` | WebCore `GraphicsContext`, display lists | A display list of the blocks' background colors and of the characters, and its pixels, with alpha. Text is black. Not yet: everything else that is painted, clipping, smooth edges |
 | `crates/values` | WebCore `CSSPropertyParser`, `CSSPrimitiveValue` | A declaration's value as a length or a percentage, in 64ths of a pixel as WebKit's `LayoutUnit` is, or as a color: `#` with 3, 4, 6 or 8 digits, and the named colors. Not yet: exponents, units that go by a font or the viewport, `calc()`, `rgb()` and the other color functions |
 | `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
 | `crates/picture` | none: a test program | Reads HTML on its input, with the style sheets in its `style` elements, and writes a picture of the page, 800 pixels by 600, as a PPM. Proved not to crash; what it writes is tested |
@@ -34,7 +35,7 @@ in `lemmas/`, and hold for every input:
 - `markup`: escaped text holds no `<`, `>` or `"`.
 - `tokenizer`: text that went through `markup::escape` comes out of the tokenizer as that same text, character for
   character, with no tag, comment or DOCTYPE. So escaped text can't inject markup, and loses nothing.
-- `css`, `sheet`, `dom`, `selector`, `cascade`, `style`, `values`, `shorthand`, `layout`, `paint`: no theorem yet.
+- `css`, `sheet`, `dom`, `selector`, `cascade`, `style`, `values`, `shorthand`, `layout`, `glyphs`, `paint`: no theorem yet.
 - `tree`: no theorem yet. That its output is a tree, with every element closed, is checked on test inputs only.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 
@@ -49,7 +50,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 103 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 119 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -68,6 +69,7 @@ python3 tests/sizes_against_python.py ../rattle ../rattle/rattle/build/cargo/rel
 python3 tests/layout_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                       # needs weasyprint
 python3 tests/color_against_tinycss2.py ../rattle ../rattle/rattle/build/cargo/release/antt                          # needs tinycss2
 python3 tests/shorthand_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                   # needs weasyprint
+python3 tests/text_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                         # needs weasyprint, fonttools
 python3 tests/paint_against_pillow.py ../rattle ../rattle/rattle/build/cargo/release/antt                            # needs pillow
 ```
 
@@ -80,7 +82,7 @@ python3 tests/outline_prints.py bazel-bin/crates/outline/outline   # compares th
 
 bazel build //crates/picture
 bazel-bin/crates/picture/picture < tests/picture/sample.html > sample.ppm   # tests/picture/sample.png is this picture
-python3 tests/picture_paints.py bazel-bin/crates/picture/picture   # checks 30 of its pixels
+python3 tests/picture_paints.py bazel-bin/crates/picture/picture   # checks 52 of its pixels
 ```
 
 Two things are slow, and neither is wrong: each `&` reads the whole table of names, and each tag reads every open

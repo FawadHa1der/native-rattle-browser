@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Checks how specs/ of layout sets text in lines, against WeasyPrint's layout with a font made to measure.
+
+Usage: text_against_weasyprint.py RATTLE_REPOSITORY ANTT_BINARY [COUNT], with weasyprint and fonttools installed.
+
+The spec sets every character 12px wide on lines 20px high. So the script makes a font whose every character is
+three quarters of an em wide, and WeasyPrint, whose line breaking is Pango's, lays the page out with it at 16px
+with a line height of 20px. Each case is a tree of `div`, `span` and `b` elements with words of letters and digits
+between spaces, tabs and line breaks, and a style sheet of widths and paddings for the blocks. Every character that
+is set must be at the same place in both, to a tenth of a pixel and 0.03px for each element, and every block must
+have the same box.
+
+The cases stay inside what the spec says it covers: nothing but letters and digits in a word, as Pango also breaks
+lines after a hyphen and the like, no element with `display: none` in the middle of a word, no vertical margins,
+no styles on `span` and `b`, and no `span` or `b` without a word in it: WeasyPrint gives an empty one a line of
+its own, which CSS 2.1, section 9.4.2, says has no height.
+"""
+import json, pathlib, random, re, subprocess, sys, tempfile
+import weasyprint
+from weasyprint.text.fonts import FontConfiguration
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+rattle, antt = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
+count = int(sys.argv[3]) if len(sys.argv) > 3 else 200
+crates = pathlib.Path(__file__).resolve().parent.parent / "crates"
+random.seed(1889)
+VIEW = 800
+LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+def font(path):
+    """A font with a box for each letter and digit, each 750 of 1000 units wide, as a space is."""
+    pen = TTGlyphPen(None)
+    for point in ((100, 0), (100, 700), (650, 700), (650, 0)):
+        (pen.moveTo if point == (100, 0) else pen.lineTo)(point)
+    pen.closePath()
+    box, empty = pen.glyph(), TTGlyphPen(None).glyph()
+    names = [".notdef", "space"] + [f"c{ord(c)}" for c in LETTERS]
+    builder = FontBuilder(1000, isTTF=True)
+    builder.setupGlyphOrder(names)
+    builder.setupCharacterMap({32: "space", **{ord(c): f"c{ord(c)}" for c in LETTERS}})
+    builder.setupGlyf({name: empty if name == "space" else box for name in names})
+    builder.setupHorizontalMetrics({name: (750, 0 if name == "space" else 100) for name in names})
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable({"familyName": "Measure", "styleName": "Regular"})
+    builder.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
+    builder.setupPost()
+    builder.save(path)
+
+
+def words():
+    gap = lambda: random.choice([" ", " ", " ", "  ", "\n", "\t ", " \n  "])
+    text = gap().join("".join(random.choice(LETTERS) for _ in range(random.choice([1, 2, 3, 3, 4, 5, 6, 8, 12, 30])))
+                      for _ in range(random.randint(1, 8)))
+    return random.choice(["", "", gap()]) + text + random.choice(["", "", gap()])
+
+
+def tree(counter, depth=0, inline=False):
+    """An element as (name, attributes, children), where a child is an element or a string of text."""
+    counter[0] += 1
+    name = random.choice(["span", "b"]) if inline else "div"
+    attributes = {"data-n": str(counter[0])}
+    if not inline and random.random() < 0.5:
+        attributes["class"] = random.choice(["x", "y", "z", "x y"])
+    children = []
+    for _ in range(random.randint(0 if depth else 1, 4 if depth < 3 else 2)):
+        kind = random.random()
+        if kind < 0.5:
+            children.append(words())
+        elif kind < 0.75 and depth < 4:
+            children.append(tree(counter, depth + 1, True))
+        elif kind < 0.93 and depth < 3 and not inline:
+            children.append(tree(counter, depth + 1))
+        elif not inline:
+            # Something that gives nothing, with spaces around it so that it isn't inside a word.
+            children += [" ", ("div", {"class": "hid", "data-n": "0"}, ["hidden words"]), "\n"]
+    if inline:
+        children.insert(random.randint(0, len(children)), words())
+    return (name, attributes, children)
+
+
+def length():
+    return random.choice(["30px", "60px", "100px", "150px", "200px", "333px", "500px", "10%", "25%", "50%", "80%", "7em", "auto"])
+
+
+def sheet():
+    out = ".hid { display: none }\n"
+    for _ in range(random.randint(0, 4)):
+        selector = random.choice(["div", "div div", ".x", ".y", ".z", "div > div", "div.x", "div + div"])
+        name = random.choice(["width", "width", "padding-left", "padding", "margin-left", "margin", "height"])
+        value = {"margin": f"0 {length()}", "height": random.choice(["10px", "50px", "auto"]),
+                 "padding": random.choice(["5px", "3px 20px", "0 10% 8px"]), "padding-left": random.choice(["5px", "40px", "10%"])
+                 }.get(name, length())
+        out += f"{selector} {{ {name}: {value} }}\n"
+    return out
+
+
+def html(node):
+    if isinstance(node, str):
+        return node
+    name, attributes, children = node
+    return f"<{name}{''.join(f' {key}={value!r}' for key, value in attributes.items())}>{''.join(map(html, children))}</{name}>".replace("'", '"')
+
+
+def flatten(node, out, ids):
+    """The tree's events, and for each element's id, which is its start's index and one, its `data-n`."""
+    if isinstance(node, str):
+        out += [f"Text {ord(c)}" for c in node]
+        return
+    name, attributes, children = node
+    ids[len(out) + 1] = int(attributes["data-n"])
+    out += ["StartTag"] + [f"Name {ord(c)}" for c in name]
+    for key, value in attributes.items():
+        out += ["Attribute"] + [f"Letter {ord(c)}" for c in key] + [f"Value {ord(c)}" for c in value]
+    out.append("TagDone")
+    for child in children:
+        flatten(child, out, ids)
+    out.append("EndTag")
+
+
+def expected(node, css, face):
+    """WeasyPrint's boxes of the blocks by `data-n`, and the place of each character that isn't a space, in order."""
+    fonts = FontConfiguration()
+    page = weasyprint.HTML(string=f"<html><body>{html(node)}</body></html>").render(font_config=fonts, stylesheets=[weasyprint.CSS(
+        font_config=fonts,
+        string=f"@font-face {{ font-family: Measure; src: url(file://{face}) }}\n@page {{ size: {VIEW}px 1000000px; margin: 0 }}\n"
+               f"html, body {{ margin: 0; padding: 0; font: 16px/20px Measure }}\n" + css)]).pages[0]
+    blocks, places = {}, []
+
+    def walk(box, top):
+        kind = type(box).__name__
+        element = getattr(box, "element", None)
+        if kind == "BlockBox" and element is not None and element.get("data-n") and int(element.get("data-n")) not in blocks:
+            blocks[int(element.get("data-n"))] = (box.border_box_x(), box.border_box_y(), box.border_width(), box.border_height())
+        if kind == "LineBox":
+            top = box.position_y
+        if kind == "TextBox":
+            places.extend((char, box.position_x + 12 * index, top) for index, char in enumerate(box.text) if char != " ")
+        for child in getattr(box, "children", []):
+            walk(child, top)
+
+    walk(page._page_box, 0)
+    blocks.pop(0, None)
+    return blocks, places
+
+
+inputs = [(tree([0]), sheet()) for _ in range(count)]
+output = ""
+with tempfile.TemporaryDirectory() as folder:
+    source = pathlib.Path(folder, "src")
+    source.mkdir()
+    face = pathlib.Path(folder, "measure.ttf")
+    font(face)
+    mounts = {"std": str(rattle / "antt/lib"), "native": str(rattle / "antt/lib/native")}
+    pathlib.Path(folder, "antt-project.json").write_text(
+        json.dumps({"name": "Spec", "mounts": mounts, "native-extensions": ["nat"]}))
+
+    def types(crate, enums, imports=""):
+        # The compiler generates these types from src/lib.rt, so this reads them there.
+        lines = ["from Prim.Native.Nat use ℕ", imports]
+        for enum in enums:
+            body = re.search(r"pub enum %s \{(.*?)\n\}" % enum, (crates / crate / "src/lib.rt").read_text(), re.S)[1]
+            lines.append(f"pub data {enum} : Type 0 where")
+            lines += [f"  {it} : {({'(u32)': 'ℕ', '(Piece)': 'Piece'}[args] + ' → ') if args else ''}{enum}"
+                      for it, args in re.findall(r"(\w+)(\(\w+\))?,", body)]
+        return "\n".join(lines) + "\n"
+
+    (source / "Types.antt").write_text(types("tokenizer", ["State", "Event"]))
+    (source / "Pieces.antt").write_text(types("css", ["Piece"]))
+    (source / "Parts.antt").write_text(types("selector", ["Part"]))
+    (source / "Nodes.antt").write_text(types("sheet", ["Node"], "from Spec.Pieces use Piece"))
+    for crate, module in (("ascii", "Ascii"), ("dom", "Dom"), ("css", "Css"), ("sheet", "Sheet"), ("selector", "Selector"),
+                          ("cascade", "Cascade"), ("values", "Values"), ("shorthand", "Shorthand"), ("style", "Style"),
+                          ("layout", "Layout")):
+        spec = (crates / crate / "specs/Lib.antt").read_text().replace("pub mod Lemmas\n", "")
+        for old, new in (("Rattle.ascii.specs", "Spec.Ascii"), ("Rattle.tokenizer.types", "Spec.Types"), ("Rattle.css.types", "Spec.Pieces"),
+                         ("Rattle.selector.types", "Spec.Parts"), ("Rattle.sheet.types", "Spec.Nodes"),
+                         ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.cascade.specs", "Spec.Cascade"),
+                         ("Rattle.values.specs", "Spec.Values"), ("Rattle.shorthand.specs", "Spec.Shorthand"),
+                         ("Rattle.style.specs", "Spec.Style")):
+            spec = spec.replace(old, new)
+        (source / f"{module}.antt").write_text(spec)
+    modules = ("Types", "Pieces", "Parts", "Nodes", "Ascii", "Dom", "Css", "Sheet", "Selector", "Cascade", "Values", "Shorthand", "Style",
+               "Layout", "Cases")
+    (source / "Lib.antt").write_text("".join(f"pub mod {m}\n" for m in modules))
+    number = lambda text: "(" + "".join(f"{ord(c)} ∷ " for c in text) + "[])"
+    maps, wants = [], []
+    for first in range(0, count, 10):
+        terms = []
+        for node, css in inputs[first:first + 10]:
+            listed, ids = [], {}
+            flatten(node, listed, ids)
+            maps.append((ids, listed))
+            wants.append(expected(node, css, face))
+            # The 7 in front keeps an empty result from printing as a bare `[]`.
+            terms.append(f"(7 ∷ case ({' ∷ '.join(listed)} ∷ []) {number(css)})")
+        (source / "Cases.antt").write_text(f"""from Prim.Native.Nat use ℕ
+from std.List use List, [], ◌∷◌
+from Spec.Types use Event, StartTag, EndTag, Name, Attribute, Letter, Value, TagDone, Text
+from Spec.Nodes use Node
+from Spec.Dom use links
+from Spec.Css use tokenize as pieces
+from Spec.Sheet use parse
+from Spec.Style use boxes
+from Spec.Layout use layout, Rect
+
+agent : List Node
+agent = parse (pieces {number("div{display:block}")})
+
+-- Five numbers for each event.
+listed : List Rect → List ℕ
+listed [] = []
+listed (r ∷ rest) = r.0 ∷ r.1 ∷ r.2 ∷ r.3 ∷ r.4 ∷ listed rest
+
+case : List Event → List ℕ → List ℕ
+case tree css = listed (layout {VIEW * 64} tree (boxes tree (links tree) agent (parse (pieces css))))
+
+pub cases : List (List ℕ)
+cases = [ {", ".join(terms)} ]
+""")
+        done = subprocess.run([antt, "nf", "--whole", "--step-limit", "4000000000", source / "Cases.antt", "cases"],
+                              capture_output=True, text=True)
+        if done.returncode:
+            sys.exit(done.stdout[-3000:] + done.stderr[-3000:])
+        output += done.stdout
+
+lists, depth, at = [], 0, None
+# The normal form is a list of lists, `(a ∷ b ∷ []) ∷ .. ∷ []`.
+for position, char in enumerate(output):
+    if char == "(":
+        depth += 1
+        at = position if depth == 1 else at
+    elif char == ")":
+        depth -= 1
+        if depth == 0:
+            lists.append(output[at + 1 : position])
+wrong, set_, lines = 0, 0, set()
+for index, ((node, css), (ids, events), printed, (blocks, places)) in enumerate(zip(inputs, maps, lists, wants, strict=True)):
+    numbers = [int(word) for word in re.findall(r"\d+", printed)][1:]
+    rects = [numbers[i : i + 5] for i in range(0, len(numbers), 5)]
+    found_blocks = {ids[r[0]]: tuple(value / 64 for value in r[1:]) for r in rects if r[0]}
+    found_places = [(chr(int(event.split()[1])), r[1] / 64, r[2] / 64) for event, r in zip(events, rects, strict=True) if not r[0] and r[3]]
+    slack = max(0.1, 0.03 * len(ids))
+    alike = (found_blocks.keys() == blocks.keys() and len(found_places) == len(places)
+             and all(abs(a - b) <= slack for key in blocks for a, b in zip(found_blocks[key], blocks[key]))
+             and all(a[0] == b[0] and abs(a[1] - b[1]) <= slack and abs(a[2] - b[2]) <= slack for a, b in zip(found_places, places)))
+    set_ += len(places)
+    lines |= {(index, place[2]) for place in places}
+    if not alike:
+        wrong += 1
+        print(f"{html(node)!r}\n{css}  spec       {found_places[:40]} {dict(sorted(found_blocks.items()))}\n"
+              f"  WeasyPrint {places[:40]} {dict(sorted(blocks.items()))}")
+sys.exit(f"{wrong} of {count} cases differ") if wrong else print(
+    f"{count} cases give WeasyPrint's places: {set_} characters on {len(lines)} lines")

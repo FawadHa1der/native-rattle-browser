@@ -4,7 +4,9 @@ rattle_library(
     name = "paint",
     visibility = ["//visibility:public"],
     deps = [
+        "//crates/glyphs",
         "//crates/layout",
+        "//crates/tokenizer",
         "@rattle//library/std",
     ],
 )

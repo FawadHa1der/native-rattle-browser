@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌
+from Rattle.glyphs.crate.given use halve-given
+from Rattle.glyphs.specs use halve as halved
+from RattleGenerated.Prelude use ◌≡◌
+
+abbrev pub halve {𝓁} : halve-given {𝓁, _}
+halve = record {
+  loop-_i = λ now. halved now.v (now.args.k - now._i) ≡ halved now.args.v now.args.k;
+}

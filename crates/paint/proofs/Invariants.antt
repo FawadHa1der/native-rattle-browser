@@ -2,8 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌, ◌-◌
-from Rattle.paint.crate.given use find-given, list-given, pixel-given, raster-given, row-given
-from Rattle.paint.specs use cells, fills, find as found, list as listed, pixel as pixel_of, raster as rastered, rows, shade
+from Rattle.paint.crate.given use
+    draw-given, find-given, ink-given, list-given, marks-given, near-given, pixel-given, raster-given, row-given, strip-given
+from Rattle.paint.specs use
+    draw as drawn, ink as inks, lines, marks as marked, near as nearby, strip as strips, cells, fills, find as found, list as listed, pixel as pixel_of, raster as rastered, rows, shade
 from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
 
 abbrev pub find {𝓁} : find-given {𝓁, _}
@@ -36,4 +38,34 @@ raster = record {
   loop-y = λ now.
     now.out ++ rows now.args.all.now now.args.width now.y (now.args.height - now.y)
       ≡ rastered now.args.width now.args.height now.args.all.now;
+}
+
+abbrev pub marks {𝓁} : marks-given {𝓁, _}
+marks = record {
+  loop-left = λ now. now.out ++ marked now.left.now now.places.now ≡ marked now.args.tree.now now.args.rects.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub near {𝓁} : near-given {𝓁, _}
+near = record {
+  loop-m = λ now. now.out ++ nearby now.m-iterator now.args.py ≡ nearby now.args.marks.now now.args.py;
+}
+
+abbrev pub ink {𝓁} : ink-given {𝓁, _}
+ink = record {
+  loop-m = λ now. inks now.m-iterator now.args.px now.args.py ≡ inks now.args.marks.now now.args.px now.args.py;
+}
+
+abbrev pub strip {𝓁} : strip-given {𝓁, _}
+strip = record {
+  loop-x = λ now.
+    now.out.old ++ strips now.args.all.now now.args.close.now now.args.y now.x (now.args.width - now.x)
+      ≡ now.args.out.old ++ strips now.args.all.now now.args.close.now now.args.y 0 now.args.width;
+}
+
+abbrev pub draw {𝓁} : draw-given {𝓁, _}
+draw = record {
+  loop-y = λ now.
+    now.out ++ lines now.args.all.now now.args.marks.now now.args.width now.y (now.args.height - now.y)
+      ≡ drawn now.args.width now.args.height now.args.all.now now.args.marks.now;
 }

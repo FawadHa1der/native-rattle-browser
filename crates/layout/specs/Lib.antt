@@ -14,8 +14,18 @@
 -- the children take. An element with `display: none` and all inside it give nothing. Any
 -- other element gives no box of its own, and its children are laid out as its parent's.
 --
--- What isn't here: text and inline boxes, which take no room, so a block with only text has
--- no height. Margins don't collapse and a negative margin is zero. A percentage height is
+-- Text is set in lines, after CSS Text Level 3, sections 4.1 and 5: every character is 12px
+-- wide and every line 20px high. A run of spaces, tabs and line breaks is one space, and
+-- none at the start or the end of a line. A line breaks only at such a space, when the next
+-- word doesn't fit in the block's content width, so a word that is too long sticks out. A
+-- word goes on through the tags of elements with no box of their own. A block that starts or
+-- ends also ends the line. For the event of a character that is set, `layout` gives
+-- (0, x, y, 768, 1280): where its cell is.
+--
+-- What isn't here: fonts, so every character has one size, `white-space`, `text-align`,
+-- `line-height`, `br`, breaks inside a word or after a hyphen, and inline boxes, so an
+-- inline element's margins, paddings and sizes do nothing. An element with `display: none`
+-- in the middle of a word ends the word. Margins don't collapse and a negative margin is zero. A percentage height is
 -- `auto`. There are no borders, floats, positioning, tables, flex or grid, and no `min-` or
 -- `max-` sizes. A size stops at 4000000000.
 
@@ -26,7 +36,7 @@ from native.Bool use eqb, ltb
 from native.List use drop, length, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from Rattle.tokenizer.types use StartTag, EndTag, Event
+from Rattle.tokenizer.types use StartTag, EndTag, Text, Event
 from Rattle.values.specs use Length
 from Rattle.style.specs use Box
 
@@ -68,7 +78,9 @@ content_width b cw =
 
 -- An element that is open: (kind, id, content x, content width, top, content top, whether
 -- the height is given, that height, bottom padding, bottom margin, x, width). The kinds are
--- 1 a block, 2 an element with no box of its own, and 3 one that gives nothing.
+-- 1 a block, 2 an element with no box of its own, and 3 one that gives nothing. The second
+-- kind has its block's content x and width, and in place of a top, how many of its kind are
+-- open inside that block, itself among them.
 abbrev pub Frame : Type 0
 Frame = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
 
@@ -100,12 +112,16 @@ block id b p y =
     plus p.2 (margin_left b p.3),
     plus (plus (content_width b p.3) (part b.4.3 p.3)) (part b.4.1 p.3))
 
+-- How many elements with no box of their own are open inside the innermost block.
+abbrev pub inl : Frame → ℕ
+inl p = cond (eqb p.0 2) p.4 0
+
 -- What a start tag opens, and where the next block goes.
 abbrev pub opened : ℕ → Box → Frame → ℕ → Frame × ℕ
 opened id b p y =
   cond (cond (eqb p.0 3) true (eqb b.0 1)) ((3, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), y)
     (cond (blockish b.0) (block id b p y, (block id b p y).5)
-      ((2, id, p.2, p.3, 0, 0, 0, 0, 0, 0, 0, 0), y))
+      ((2, id, p.2, p.3, plus (inl p) 1, 0, 0, 0, 0, 0, 0, 0), y))
 
 -- A block's height: its top padding, its content and its bottom padding.
 abbrev pub height : Frame → ℕ → ℕ
@@ -133,17 +149,35 @@ is_end _ = false
 abbrev pub pop : List Frame → List Frame
 pop stack = take (length stack - 1) stack
 
--- A step: (the open elements, where the next block goes), and the event's rectangle.
-abbrev pub Moved : Type 0
-Moved = (List Frame × ℕ) × Rect
+-- The width of a character and the height of a line, in 64ths of a pixel.
+abbrev pub advance : ℕ
+advance = 768
 
-abbrev pub step : ℕ → ℕ → Event → Box → List Frame → ℕ → Moved
-step view id e b stack y =
-  cond (is_start e)
-    ((stack ++ ((opened id b (parent stack view) y).0 ∷ []), (opened id b (parent stack view) y).1), nothing)
-    (cond (cond (is_end e) (ltb 0 (length stack)) false)
-      ((pop stack, (closed (parent stack view) y).1), (closed (parent stack view) y).0)
-      ((stack, y), nothing))
+abbrev pub line : ℕ
+line = 1280
+
+-- Where text goes on: (the top of the line, or where the next block goes; how many cells of
+-- the line are taken; whether a space waits to be set; whether a word is going on).
+abbrev pub Pen : Type 0
+Pen = ℕ × ℕ × Bool × Bool
+
+-- What an event is to text: 1 a start tag, 2 an end tag, 3 a character of a word, 4 a space,
+-- a tab or a line break, and 0 anything else.
+abbrev pub space : ℕ → Bool
+space c = cond (eqb c 32) true (cond (eqb c 10) true (cond (eqb c 9) true (cond (eqb c 12) true (eqb c 13))))
+
+abbrev pub kind : Event → ℕ
+kind StartTag = 1
+kind EndTag = 2
+kind (Text c) = cond (space c) 4 3
+kind _ = 0
+
+abbrev pub bump : ℕ → ℕ
+bump n = cond (ltb n 4000000000) (n + 1) n
+
+-- Whether an element with this display has no box of its own.
+abbrev pub through : ℕ → Bool
+through d = cond (eqb d 1) false (cond (blockish d) false true)
 
 abbrev pub no_length : Length
 no_length = (0, false, 0)
@@ -152,13 +186,102 @@ abbrev pub first_box : List Box → Box
 first_box [] = (0, no_length, no_length, (no_length, no_length, no_length, no_length), (no_length, no_length, no_length, no_length))
 first_box (b ∷ _) = b
 
-abbrev pub run : ℕ → ℕ → List Frame → ℕ → List Event → List Box → List Rect
-run view id stack y [] boxes = []
-run view id stack y (e ∷ rest) boxes =
-  (step view (id + 1) e (first_box boxes) stack y).1
-    ∷ run view (id + 1) (step view (id + 1) e (first_box boxes) stack y).0.0
-        (step view (id + 1) e (first_box boxes) stack y).0.1 rest (drop 1 boxes)
+-- How many more characters the word has, from the events after one of its characters and
+-- their boxes: up to a space, a block's start or end, or an element that gives nothing.
+-- `depth` is how many elements with no box of their own are open inside the block.
+abbrev pub reach : List Event → List Box → ℕ → ℕ → ℕ
+reach [] boxes depth n = n
+reach (e ∷ rest) boxes depth n =
+  cond (eqb (kind e) 4) n
+    (cond (eqb (kind e) 3) (reach rest (drop 1 boxes) depth (bump n))
+      (cond (eqb (kind e) 1)
+        (cond (through (first_box boxes).0) (reach rest (drop 1 boxes) (bump depth) n) n)
+        (cond (eqb (kind e) 2)
+          (cond (eqb depth 0) n (reach rest (drop 1 boxes) (depth - 1) n))
+          (reach rest (drop 1 boxes) depth n))))
 
--- For each event of a tree, the rectangle of the block that ends there, or zeros.
+-- The pen after the line ends, if one is open.
+abbrev pub flush : Pen → Pen
+flush pen = (cond (ltb 0 pen.1) (plus pen.0 line) pen.0, 0, false, false)
+
+-- How many characters fit in a width: one at least.
+abbrev pub cells : ℕ → ℕ
+cells width = cond (eqb (width / advance) 0) 1 (width / advance)
+
+abbrev pub one : Bool → ℕ
+one b = cond b 1 0
+
+-- Whether a word of `w` characters has to go to the next line.
+abbrev pub wraps : Pen → ℕ → ℕ → Bool
+wraps pen w width = cond (ltb 0 pen.1) (ltb (cells width) (pen.1 + one pen.2 + w)) false
+
+-- The pen where a word's character is set: as it is inside a word, and at a word's start on
+-- the next line if the word doesn't fit, or after the space that waits.
+abbrev pub ready : Pen → ℕ → ℕ → Pen
+ready pen w width =
+  cond pen.3 pen
+    (cond (wraps pen w width) (plus pen.0 line, 0, false, false)
+      (cond pen.2 (pen.0, plus pen.1 1, false, false) pen))
+
+-- A character of a word: the pen after it, and its cell.
+abbrev pub put : Frame → Pen → ℕ → Pen × Rect
+put p pen w =
+  (((ready pen w p.3).0, plus (ready pen w p.3).1 1, false, true),
+   (0, plus p.2 (cap ((ready pen w p.3).1 * advance)), (ready pen w p.3).0, advance, line))
+
+-- A character of text, with the events after it and their boxes.
+abbrev pub write : Frame → Pen → ℕ → List Event → List Box → Pen × Rect
+write p pen c rest boxes =
+  cond (eqb p.0 3) (pen, nothing)
+    (cond (space c) ((pen.0, pen.1, ltb 0 pen.1, false), nothing)
+      (put p pen (cond pen.3 0 (bump (reach rest boxes (inl p) 0)))))
+
+-- The pen before a start tag: a block ends the line, and an element that gives nothing ends the word.
+abbrev pub before : Frame → Box → Pen → Pen
+before p b pen =
+  cond (cond (eqb p.0 3) true (eqb b.0 1)) (pen.0, pen.1, pen.2, false)
+    (cond (blockish b.0) (flush pen) pen)
+
+-- The pen before an end tag: a block's end ends the line.
+abbrev pub after : Frame → Pen → Pen
+after p pen = cond (eqb p.0 1) (flush pen) pen
+
+abbrev pub is_text : Event → Bool
+is_text (Text _) = true
+is_text _ = false
+
+abbrev pub char : Event → ℕ
+char (Text c) = c
+char _ = 0
+
+-- A step: (the open elements, the pen), and the event's rectangle.
+abbrev pub Moved : Type 0
+Moved = (List Frame × Pen) × Rect
+
+abbrev pub step : ℕ → ℕ → Event → Box → List Event → List Box → List Frame → Pen → Moved
+step view id e b rest boxes stack pen =
+  cond (is_start e)
+    ((stack ++ ((opened id b (parent stack view) (before (parent stack view) b pen).0).0 ∷ []),
+      ((opened id b (parent stack view) (before (parent stack view) b pen).0).1,
+       (before (parent stack view) b pen).1, (before (parent stack view) b pen).2, (before (parent stack view) b pen).3)),
+     nothing)
+    (cond (cond (is_end e) (ltb 0 (length stack)) false)
+      ((pop stack,
+        ((closed (parent stack view) (after (parent stack view) pen).0).1,
+         (after (parent stack view) pen).1, (after (parent stack view) pen).2, (after (parent stack view) pen).3)),
+       (closed (parent stack view) (after (parent stack view) pen).0).0)
+      (cond (is_text e)
+        ((stack, (write (parent stack view) pen (char e) rest boxes).0), (write (parent stack view) pen (char e) rest boxes).1)
+        ((stack, pen), nothing)))
+
+abbrev pub run : ℕ → ℕ → List Frame → Pen → List Event → List Box → List Rect
+run view id stack pen [] boxes = []
+run view id stack pen (e ∷ rest) boxes =
+  (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) stack pen).1
+    ∷ run view (id + 1) (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) stack pen).0.0
+        (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) stack pen).0.1 rest (drop 1 boxes)
+
+-- For each event of a tree, the rectangle of the block that ends there, the cell of the
+-- character that is set there, or zeros.
 abbrev pub layout : ℕ → List Event → List Box → List Rect
-layout view tree boxes = run view 0 [] 0 tree boxes
+layout view tree boxes = run view 0 [] (0, 0, false, false) tree boxes
