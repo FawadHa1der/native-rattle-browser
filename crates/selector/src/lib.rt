@@ -400,7 +400,8 @@ pub fn compile(pieces: &[Piece]) -> Vec<Part>
     out
 }
 
-fn sort(p: Part) -> u8
+/// What a part is, as `specs.sort` numbers them.
+pub fn sort(p: Part) -> u8
     ensures { result ≡ specs.sort p }
 {
     match p {
@@ -907,7 +908,8 @@ fn falses(tree: &[Event]) -> Vec<bool>
     out
 }
 
-fn bad(program: &[Part]) -> bool
+/// Whether a list is bad, or has a pseudo-class that isn't known, so that it matches nothing.
+pub fn bad(program: &[Part]) -> bool
     ensures { result ≡ specs.bad program.now }
 {
     let mut left = program;
@@ -961,6 +963,37 @@ pub fn matches(tree: &[Event], links: &[Link], program: &[Part]) -> Vec<bool>
         left = rest;
     }
     either(total.as_slice(), cur.as_slice())
+}
+
+/// For each event of a tree, whether it starts an element that the first selector of a list matches.
+///
+/// This doesn't ask whether the list is bad, which `bad` says.
+pub fn first(tree: &[Event], links: &[Link], program: &[Part]) -> Vec<bool>
+    ensures { result ≡ specs.first tree.now links.now program.now }
+{
+    let mut cur: Vec<bool> = Vec::new();
+    let mut comb: u8 = 0;
+    let mut fresh = true;
+    let mut over = false;
+    let mut left = program;
+    while let Some((&p, rest)) = left.split_first() {
+        if !over {
+            if starts(fresh, p) {
+                let next = walk(comb, left, cur.as_slice(), tree, links);
+                cur = next;
+                fresh = false;
+            }
+            if sort(p) == 1 {
+                over = true;
+            } else if sort(p) <= 5 {
+                comb = sort(p);
+                fresh = true;
+            }
+        }
+        left = rest;
+    }
+    let none = falses(tree);
+    either(none.as_slice(), cur.as_slice())
 }
 
 #[test]

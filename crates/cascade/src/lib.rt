@@ -1,0 +1,336 @@
+//! The cascade for one style sheet: which declaration of a property wins for each element.
+//!
+//! `winners` is proved equal to `specs.winners`, which says what wins and what isn't covered.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use css::Piece;
+use dom::Link;
+use selector::Part;
+use sheet::Node;
+use tokenizer::Event;
+
+/// (importance, weight, place): what wins for an element, as `specs.winners` says.
+pub type Best = (u8, u32, usize);
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn bump(x: u8) -> u8
+    ensures { result ≡ specs.bump x }
+{
+    if x < 255 { x + 1 } else { x }
+}
+
+fn weight(a: u8, b: u8, c: u8) -> u32
+    ensures { result ≡ specs.weight a b c }
+{
+    (a as u32) * 65536 + (b as u32) * 256 + (c as u32) + 1
+}
+
+fn specificity(selector: &[Part]) -> u32
+    ensures { result ≡ specs.specificity selector.now }
+{
+    let mut a: u8 = 0;
+    let mut b: u8 = 0;
+    let mut c: u8 = 0;
+    for &p in selector {
+        let s = selector::sort(p);
+        if s == 1 {
+            return weight(a, b, c);
+        }
+        if s == 8 {
+            a = bump(a);
+        }
+        if s >= 9 && s <= 11 {
+            b = bump(b);
+        }
+        if s == 7 {
+            c = bump(c);
+        }
+    }
+    weight(a, b, c)
+}
+
+fn head(marks: &[bool]) -> bool
+    ensures { result ≡ specs.head marks.now }
+{
+    match marks.split_first() {
+        Some((&b, _)) => b,
+        None => false,
+    }
+}
+
+fn later(marks: &[bool]) -> &[bool]
+    ensures { result.now ≡ drop 1 marks.now }
+{
+    match marks.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn raise(weights: &[u32], marks: &[bool], w: u32) -> Vec<u32>
+    ensures { result ≡ specs.raise weights.now marks.now w }
+{
+    let mut out = Vec::new();
+    let mut other = marks;
+    for &x in weights {
+        out.push(if head(other) && x < w { w } else { x });
+        other = later(other);
+    }
+    out
+}
+
+fn zeros(tree: &[Event]) -> Vec<u32>
+    ensures { result ≡ specs.zeros tree.now }
+{
+    let mut out = Vec::new();
+    for &_e in tree {
+        out.push(0);
+    }
+    out
+}
+
+fn weights(tree: &[Event], links: &[Link], program: &[Part]) -> Vec<u32>
+    ensures { result ≡ specs.weights tree.now links.now program.now }
+{
+    let mut out = zeros(tree);
+    if selector::bad(program) {
+        return out;
+    }
+    let mut fresh = true;
+    let mut left = program;
+    while let Some((&p, rest)) = left.split_first() {
+        if fresh {
+            let marks = selector::first(tree, links, left);
+            let raised = raise(out.as_slice(), marks.as_slice(), specificity(left));
+            out = raised;
+        }
+        fresh = selector::sort(p) == 1;
+        left = rest;
+    }
+    out
+}
+
+fn wins(imp: u8, w: u32, b: Best) -> bool
+    ensures { result ≡ specs.wins imp w b }
+{
+    if w == 0 {
+        return false;
+    }
+    if b.0 < imp {
+        return true;
+    }
+    if b.0 == imp {
+        return b.1 <= w;
+    }
+    false
+}
+
+fn first_weight(ws: &[u32]) -> u32
+    ensures { result ≡ specs.first_weight ws.now }
+{
+    match ws.split_first() {
+        Some((&w, _)) => w,
+        None => 0,
+    }
+}
+
+fn after(ws: &[u32]) -> &[u32]
+    ensures { result.now ≡ drop 1 ws.now }
+{
+    match ws.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn update(best: &[Best], ws: &[u32], imp: u8, place: usize) -> Vec<Best>
+    ensures { result ≡ specs.update best.now ws.now imp place }
+{
+    let mut out = Vec::new();
+    let mut other = ws;
+    for &b in best {
+        let w = first_weight(other);
+        out.push(if wins(imp, w, b) { (imp, w, place) } else { b });
+        other = after(other);
+    }
+    out
+}
+
+fn class(n: Node) -> u8
+    ensures { result ≡ specs.class n }
+{
+    match n {
+        Node::Rule => 1,
+        Node::Tok(_) => 2,
+        Node::Block => 3,
+        Node::Decl => 4,
+        Node::RuleEnd => 5,
+        Node::Dropped => 6,
+        Node::AtBlock => 7,
+        Node::AtDone => 8,
+        Node::Letter(_) => 9,
+        Node::Important => 10,
+        Node::DeclEnd => 11,
+        Node::AtRule => 0,
+    }
+}
+
+fn letter(n: Node) -> u32
+    ensures { result ≡ specs.letter n }
+{
+    match n {
+        Node::Letter(c) => c,
+        _ => 0,
+    }
+}
+
+fn piece(n: Node) -> Piece
+    ensures { result ≡ specs.piece n }
+{
+    match n {
+        Node::Tok(p) => p,
+        _ => Piece::Space,
+    }
+}
+
+fn names(property: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.names property.now rest.now }
+{
+    let mut word = property;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else {
+            let Some((&n, _)) = left.split_first() else { return true };
+            return class(n) != 9;
+        };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if class(n) != 9 {
+            return false;
+        }
+        if lower(letter(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn rank(rest: &[Node]) -> u8
+    ensures { result ≡ specs.rank rest.now }
+{
+    for &n in rest {
+        if class(n) == 11 {
+            return 0;
+        }
+        if class(n) == 10 {
+            return 1;
+        }
+    }
+    0
+}
+
+fn act(depth: usize, mode: u8, n: Node, rest: &[Node], property: &[u8]) -> u8
+    ensures { result ≡ specs.act depth mode n rest.now property.now }
+{
+    if depth != 0 {
+        return 0;
+    }
+    let k = class(n);
+    if k == 1 {
+        return 1;
+    }
+    if mode == 1 && k == 2 {
+        return 2;
+    }
+    if mode == 1 && k == 3 {
+        return 3;
+    }
+    if mode == 2 && k == 4 && names(property, rest) {
+        return 4;
+    }
+    if k == 5 || k == 6 {
+        return 5;
+    }
+    0
+}
+
+fn blanks(tree: &[Event]) -> Vec<Best>
+    ensures { result ≡ specs.blanks tree.now }
+{
+    let mut out = Vec::new();
+    for &_e in tree {
+        out.push((0, 0, 0));
+    }
+    out
+}
+
+/// For each event of a tree, the declaration of a property that wins for the element that starts there.
+///
+/// `links` are the tree's, `sheet` is from `sheet::parse`, and `property` is a name in lower case.
+pub fn winners(tree: &[Event], links: &[Link], sheet: &[Node], property: &[u8]) -> Vec<Best>
+    ensures { result ≡ specs.winners tree.now links.now sheet.now property.now }
+{
+    let mut best = blanks(tree);
+    let mut ws = zeros(tree);
+    let mut prelude: Vec<Piece> = Vec::new();
+    let mut mode: u8 = 0;
+    let mut depth: usize = 0;
+    let mut at: usize = 0;
+    let mut left = sheet;
+    while let Some((&n, rest)) = left.split_first() {
+        at += 1;
+        let a = act(depth, mode, n, rest, property);
+        if a == 1 {
+            prelude = Vec::new();
+            mode = 1;
+        }
+        if a == 2 {
+            prelude.push(piece(n));
+        }
+        if a == 3 {
+            let program = selector::compile(prelude.as_slice());
+            let rated = weights(tree, links, program.as_slice());
+            ws = rated;
+            mode = 2;
+        }
+        if a == 4 {
+            let better = update(best.as_slice(), ws.as_slice(), rank(rest), at);
+            best = better;
+        }
+        if a == 5 {
+            mode = 0;
+        }
+        if class(n) == 7 {
+            depth += 1;
+        } else if class(n) == 8 && depth > 0 {
+            depth -= 1;
+        }
+        left = rest;
+    }
+    best
+}
+
+#[test]
+#[partial]
+fn the_heavier_rule_wins() {
+    // `<p id=a><b>` with `b{color:red} #a b{color:blue} b{color:green} p{color:tan!important} p{color:red}`.
+    let tree = tree::build(tokenizer::tokenize(&[60, 112, 32, 105, 100, 61, 97, 62, 60, 98, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let text: [u32; 80] = [98, 123, 99, 111, 108, 111, 114, 58, 114, 101, 100, 125, 32, 35, 97, 32, 98, 123, 99, 111, 108, 111, 114, 58, 98, 108, 117, 101, 125, 32, 98, 123, 99, 111, 108, 111, 114, 58, 103, 114, 101, 101, 110, 125, 32, 112, 123, 99, 111, 108, 111, 114, 58, 116, 97, 110, 33, 105, 109, 112, 111, 114, 116, 97, 110, 116, 125, 32, 112, 123, 99, 111, 108, 111, 114, 58, 114, 101, 100, 125];
+    let rules = sheet::parse(css::tokenize(&text).as_slice());
+    let won = winners(tree.as_slice(), links.as_slice(), rules.as_slice(), b"color");
+    let none = winners(tree.as_slice(), links.as_slice(), rules.as_slice(), b"width");
+    // The elements start at events 0 and 7. `#a b` has the weight 1 + 65536 + 1.
+    assert!(won.len() == tree.len());
+    assert!(won[0].0 == 1 && won[0].1 == 2);
+    assert!(won[7].0 == 0 && won[7].1 == 65538);
+    assert!(won[0].2 > won[7].2 && won[7].2 > 0);
+    assert!(none[0].2 == 0 && none[7].2 == 0);
+}

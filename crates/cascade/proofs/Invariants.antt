@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.cascade.crate.given use
+    blanks-given, names-given, raise-given, rank-given, specificity-given, update-given, weights-given, winners-given,
+    zeros-given
+from Rattle.cascade.specs use
+    blanks as blank, go, names as named, raise as raised, rank as ranked, rated, specificity as specific, tally,
+    update as updated, weights as weighed, winners as won, zeros as zero
+from RattleGenerated.Prelude use length, true, [], ◌++◌, ◌≡◌
+
+abbrev pub specificity {𝓁} : specificity-given {𝓁, _}
+specificity = record {
+  loop-p = λ now. tally now.a now.b now.c now.p-iterator ≡ specific now.args.selector.now;
+}
+
+abbrev pub raise {𝓁} : raise-given {𝓁, _}
+raise = record {
+  loop-x = λ now. now.out ++ raised now.x-iterator now.other.now now.args.w ≡ raised now.args.weights.now now.args.marks.now now.args.w;
+}
+
+abbrev pub zeros {𝓁} : zeros-given {𝓁, _}
+zeros = record {
+  loop-_e = λ now. now.out ++ zero now._e-iterator ≡ zero now.args.tree.now;
+}
+
+abbrev pub blanks {𝓁} : blanks-given {𝓁, _}
+blanks = record {
+  loop-_e = λ now. now.out ++ blank now._e-iterator ≡ blank now.args.tree.now;
+}
+
+abbrev pub weights {𝓁} : weights-given {𝓁, _}
+weights = record {
+  loop-left = λ now.
+    rated now.args.tree.now now.args.links.now now.out now.fresh now.left.now
+      ≡ rated now.args.tree.now now.args.links.now (zero now.args.tree.now) true now.args.program.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub update {𝓁} : update-given {𝓁, _}
+update = record {
+  loop-b = λ now.
+    now.out ++ updated now.b-iterator now.other.now now.args.imp now.args.place
+      ≡ updated now.args.best.now now.args.ws.now now.args.imp now.args.place;
+}
+
+abbrev pub names {𝓁} : names-given {𝓁, _}
+names = record {
+  scan = λ now. named now.word.now now.left.now ≡ named now.args.property.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub rank {𝓁} : rank-given {𝓁, _}
+rank = record {
+  loop-n = λ now. ranked now.n-iterator ≡ ranked now.args.rest.now;
+}
+
+-- What is left of the style sheet, with what wins so far and the rule that is open, gives the
+-- result. The counters stay under the sheet's length, so they can't overflow.
+abbrev pub winners {𝓁} : winners-given {𝓁, _}
+winners = record {
+  loop-left = λ now.
+    (go now.args.tree.now now.args.links.now now.args.property.now now.best now.ws now.prelude now.mode now.depth now.at now.left.now
+      ≡ won now.args.tree.now now.args.links.now now.args.sheet.now now.args.property.now)
+    × (now.at + length now.left.now ≡ length now.args.sheet.now)
+    × (now.depth + length now.left.now ≤ length now.args.sheet.now);
+  loop-left-measure = λ now. length now.left;
+}

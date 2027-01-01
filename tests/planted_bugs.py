@@ -70,6 +70,14 @@ BUGS = [
     ("selector", "head(beyond(marks, id - 1))", "head(beyond(marks, id))", "the element after the parent is asked"),
     ("selector", "            comb = 0;\n", "", "a selector after a comma keeps the one before it"),
     ("selector", "if sort(p) == 11 && pseudo(rest) == 0 {", "if sort(p) == 11 && pseudo(rest) == 3 {", "an unknown pseudo-class is let through"),
+    ("cascade", "        return b.1 <= w;", "        return b.1 < w;", "of two rules that weigh the same, the first wins"),
+    ("cascade", "    if b.0 < imp {\n        return true;", "    if b.0 < imp {\n        return b.1 <= w;", "`!important` loses to a heavier rule"),
+    ("cascade", "        if s == 8 {\n            a = bump(a);", "        if s == 8 {\n            b = bump(b);", "an id weighs what a class does"),
+    ("cascade", "        fresh = selector::sort(p) == 1;", "        fresh = false;", "only a rule's first selector counts"),
+    ("cascade", "        if class(n) == 10 {\n            return 1;", "        if class(n) == 10 {\n            return 0;", "`!important` says nothing"),
+    ("cascade", "    if depth != 0 {\n        return 0;\n    }\n", "", "the rules inside an at-rule are read as if they were outside"),
+    ("cascade", "out.push(if head(other) && x < w { w } else { x });", "out.push(if head(other) { w } else { x });",
+     "a lighter selector that matches replaces a heavier one"),
 ]
 
 

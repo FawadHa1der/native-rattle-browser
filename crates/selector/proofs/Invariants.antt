@@ -2,13 +2,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.selector.crate.given use
-    attribute-given, bad-given, compile-given, either-given, falses-given, joins-given, matches-given, past-given,
+    attribute-given, bad-given, compile-given, either-given, falses-given, first-given, joins-given, matches-given, past-given,
     plain-given, prefix-given, skip-given, spelled-given, walk-given, whole-given, within-given, words-given
 from Rattle.selector.specs use
-    attribute as attributed, bad as is_bad, compile as compiled, either as either_of, falses as all_false, go,
+    attribute as attributed, bad as is_bad, compile as compiled, either as either_of, falses as all_false, first as first_of, go, lone,
     joins as joined, past as passed, plain as is_plain, prefix as prefixed, run, skip as skipped, spelled as spelt,
     walk as walked, weighed, whole as whole_of, within as is_within, words as worded
-from RattleGenerated.Prelude use length, true, [], ◌++◌, ◌≡◌
+from RattleGenerated.Prelude use false, length, true, [], ◌++◌, ◌≡◌
 
 abbrev pub joins {𝓁} : joins-given {𝓁, _}
 joins = record {
@@ -108,5 +108,13 @@ matches = record {
   loop-left = λ now.
     go now.args.tree.now now.args.links.now now.total now.cur now.comb now.fresh now.left.now
       ≡ go now.args.tree.now now.args.links.now (all_false now.args.tree.now) [] 0 true now.args.program.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub first {𝓁} : first-given {𝓁, _}
+first = record {
+  loop-left = λ now.
+    lone now.args.tree.now now.args.links.now now.cur now.comb now.fresh now.over now.left.now
+      ≡ first_of now.args.tree.now now.args.links.now now.args.program.now;
   loop-left-measure = λ now. length now.left;
 }

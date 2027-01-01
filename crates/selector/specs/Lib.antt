@@ -456,3 +456,20 @@ go tree links total cur comb fresh (p ∷ rest) =
 abbrev pub matches : List Event → List Link → List Part → List Bool
 matches tree links program =
   cond (bad program) (falses tree) (go tree links (falses tree) [] 0 true program)
+
+-- Through the first selector of a list, as `go` goes through them all. `over` says that the
+-- selector has ended.
+abbrev pub lone : List Event → List Link → List Bool → ℕ → Bool → Bool → List Part → List Bool
+lone tree links cur comb fresh over [] = either (falses tree) cur
+lone tree links cur comb fresh over (p ∷ rest) =
+  cond over (lone tree links cur comb fresh true rest)
+    (lone tree links
+      (cond (starts fresh p) (walk comb (p ∷ rest) cur [] tree links) cur)
+      (cond (eqb (sort p) 1) comb (cond (leb (sort p) 5) (sort p) comb))
+      (cond (eqb (sort p) 1) (cond (starts fresh p) false fresh) (cond (leb (sort p) 5) true (cond (starts fresh p) false fresh)))
+      (eqb (sort p) 1)
+      rest)
+
+-- For each event of a tree, whether it starts an element that the list's first selector matches.
+abbrev pub first : List Event → List Link → List Part → List Bool
+first tree links program = lone tree links [] 0 true false program
