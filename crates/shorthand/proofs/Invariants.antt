@@ -4,9 +4,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.shorthand.crate.given use
     expand-given, chars-given, spells-given, letters-given, names-given, past-given, piece-given, skip-given, unspace-given, weighty-given
 from Rattle.shorthand.specs use
-    expand as expands, expanded, chars as charred, spells as spelling, letters as lettered, names as named_as, past as passed, piece as pieced, skip as skipped,
+    expand as expands, expanded, skip_in, piece_in, chars as charred, spells as spelling, letters as lettered, names as named_as, past as passed, piece as pieced, skip as skipped,
     unspace as unspaced, weighty as weighs
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
+from Prim.Native.Nat use ◌+◌, ◌≤◌
 
 abbrev pub names {𝓁} : names-given {𝓁, _}
 names = record {
@@ -28,13 +29,17 @@ unspace = record {
 
 abbrev pub skip {𝓁} : skip-given {𝓁, _}
 skip = record {
-  scan = λ now. skipped now.left.now ≡ skipped now.args.rest.now;
+  scan = λ now.
+    (skip_in now.depth now.left.now ≡ skipped now.args.rest.now)
+    × (now.depth + length now.left.now ≤ length now.args.rest.now);
   scan-measure = λ now. length now.left;
 }
 
 abbrev pub piece {𝓁} : piece-given {𝓁, _}
 piece = record {
-  loop-left = λ now. now.out ++ pieced now.left.now ≡ pieced now.args.rest.now;
+  loop-left = λ now.
+    (now.out ++ piece_in now.depth now.left.now ≡ pieced now.args.rest.now)
+    × (now.depth + length now.left.now ≤ length now.args.rest.now);
   loop-left-measure = λ now. length now.left;
 }
 

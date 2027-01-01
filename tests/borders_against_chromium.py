@@ -8,8 +8,9 @@ which brings Chromium.
 Each case is a tree of `div` elements and a style sheet that sets borders in every way the specs read: the twelve
 properties such as `border-top-width`, the shorthands `border-width`, `border-style` and `border-color` with one to
 four values, and `border`, `border-top`, `border-right`, `border-bottom` and `border-left` with a width, a style and a
-color in any order. Many values are wrong on purpose, and a declaration with one must be ignored whole. The sheets
-also set `color`, which a border has when it has no color of its own, and `font-size`, for widths in em.
+color in any order. Some colors are `rgb()` and `hsl()` with spaces inside, which are one value. Many values are
+wrong on purpose, and a declaration with one must be ignored whole. The sheets also set `color`, which a border has
+when it has no color of its own, and `font-size`, for widths in em.
 
 Some elements have a `style` attribute with such declarations, which win over the sheet's of the same importance.
 A few attributes hold a `}` or a `{`, which must spoil only the declaration that they are in.
@@ -49,7 +50,8 @@ def style():
 
 def color():
     return random.choice(["red", "blue", "#0f0", "#00ff0080", "#1234", "transparent", "currentcolor", "rebeccapurple", "GREEN", "#abcdef",
-                          "CurrentColor"])
+                          "CurrentColor", "rgb(1 2 3)", "rgb(10, 20, 30)", "rgba(0,0,0,0.5)", "RGB( 255 , 0 , 0 )", "hsl(120 50% 30% / 0.5)",
+                          "hsl(210, 25%, 75%)", "rgb(50% 0% 100% / 25%)"])
 
 
 def wide():

@@ -35,6 +35,10 @@ fn pkind(p: Piece) -> u8
         Piece::Hash => 11,
         Piece::HashId => 11,
         Piece::HashEnd => 12,
+        Piece::FunctionEnd => 13,
+        Piece::Comma => 14,
+        Piece::CloseParen => 15,
+        Piece::Delim(c) => if c == 47 { 16 } else { 0 },
         _ => 0,
     }
 }
@@ -930,11 +934,374 @@ fn word_color(rest: &[Node]) -> Color
     named(rest)
 }
 
+fn calls(end: u8, name: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.calls end name.now rest.now }
+{
+    let mut word = name;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return false };
+        let Some((&w, letters)) = word.split_first() else { return kind(n) == end };
+        if kind(n) != 3 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+/// One value of a function: (1 a number or 2 a percentage or 0 neither, negative, thousandths).
+type Part = (u8, bool, u32);
+
+fn ending(c: (bool, bool, u32), tail: &[Node]) -> Part
+    ensures { result ≡ specs.ending c tail.now }
+{
+    let Some((&n, _)) = tail.split_first() else { return (0, false, 0) };
+    if c.0 {
+        return (0, false, 0);
+    }
+    if kind(n) == 7 {
+        return (1, c.1, c.2);
+    }
+    if kind(n) == 8 {
+        return (2, c.1, c.2);
+    }
+    (0, false, 0)
+}
+
+fn part(a: &[Node]) -> Part
+    ensures { result ≡ specs.part a.now }
+{
+    let Some((&n, rest)) = a.split_first() else { return (0, false, 0) };
+    if kind(n) == 5 {
+        return ending(number(rest), past(rest));
+    }
+    (0, false, 0)
+}
+
+fn tail(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ drop 1 rest.now }
+{
+    match rest.get(1..) {
+        Some(more) => more,
+        None => &[],
+    }
+}
+
+fn leave(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.leave rest.now }
+{
+    let Some((&n, more)) = rest.split_first() else { return &[] };
+    if kind(n) == 9 {
+        return tail(after_chars(more));
+    }
+    more
+}
+
+fn beyond(a: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.beyond a.now }
+{
+    let Some((_, rest)) = a.split_first() else { return &[] };
+    leave(past(rest))
+}
+
+fn mark(rest: &[Node]) -> u8
+    ensures { result ≡ specs.mark rest.now }
+{
+    let Some((&n, _)) = rest.split_first() else { return 0 };
+    if kind(n) == 14 {
+        return 1;
+    }
+    if kind(n) == 16 {
+        return 2;
+    }
+    if kind(n) == 15 {
+        return 3;
+    }
+    0
+}
+
+fn onward(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.onward rest.now }
+{
+    let a = unspace(rest);
+    if mark(a) == 0 {
+        return a;
+    }
+    unspace(tail(a))
+}
+
+fn shape(a: u8, b: u8, c: u8, d: u8) -> u8
+    ensures { result ≡ specs.shape a b c d }
+{
+    if a == 1 {
+        if b != 1 {
+            return 0;
+        }
+        if c == 3 {
+            return 1;
+        }
+        if c == 1 && d == 3 {
+            return 2;
+        }
+        return 0;
+    }
+    if a != 0 || b != 0 {
+        return 0;
+    }
+    if c == 3 {
+        return 3;
+    }
+    if c == 2 && d == 3 {
+        return 4;
+    }
+    0
+}
+
+fn fit(s: u8, a: u8, b: u8, c: u8, d: u8) -> bool
+    ensures { result ≡ specs.fit s a b c d }
+{
+    if s == 0 || a == 0 || b == 0 || c == 0 {
+        return false;
+    }
+    if s < 3 && !(a == b && b == c) {
+        return false;
+    }
+    if s == 2 || s == 4 {
+        return d != 0;
+    }
+    true
+}
+
+fn byte(v: u64) -> u32
+    ensures { result ≡ specs.byte v }
+{
+    if v > 255 { 255 } else { v as u32 }
+}
+
+fn channel(p: Part) -> u32
+    ensures { result ≡ specs.channel p }
+{
+    if p.1 {
+        return 0;
+    }
+    if p.0 == 2 {
+        return byte((p.2 as u64 * 255 + 50000) / 100000);
+    }
+    byte((p.2 as u64 + 500) / 1000)
+}
+
+fn opacity(p: Part) -> u32
+    ensures { result ≡ specs.opacity p }
+{
+    if p.1 {
+        return 0;
+    }
+    if p.0 == 2 {
+        return byte((p.2 as u64 * 255 + 50000) / 100000);
+    }
+    byte((p.2 as u64 * 255 + 500) / 1000)
+}
+
+fn pack(r: u32, g: u32, b: u32, a: u32) -> u32
+    ensures { result ≡ specs.pack r g b a }
+{
+    narrow(r as u64 * 16777216 + g as u64 * 65536 + b as u64 * 256 + a as u64)
+}
+
+fn veil(s: u8, p: Part) -> u32
+    ensures { result ≡ specs.veil s p }
+{
+    if s == 2 || s == 4 {
+        return opacity(p);
+    }
+    255
+}
+
+fn second(a: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.second a.now }
+{
+    onward(beyond(a))
+}
+
+fn rgb(a: &[Node]) -> Color
+    ensures { result ≡ specs.rgb a.now }
+{
+    let b = second(a);
+    let c = second(b);
+    let d = second(c);
+    let e = second(d);
+    let s = shape(mark(unspace(beyond(a))), mark(unspace(beyond(b))), mark(unspace(beyond(c))), mark(unspace(beyond(d))));
+    let first = part(a);
+    let next = part(b);
+    let third = part(c);
+    let last = part(d);
+    if !fit(s, first.0, next.0, third.0, last.0) {
+        return (0, 0);
+    }
+    let out = if s == 1 || s == 3 { d } else { e };
+    if !closes(out) {
+        return (0, 0);
+    }
+    (1, pack(channel(first), channel(next), channel(third), veil(s, last)))
+}
+
+fn angle(rest: &[Node]) -> u32
+    ensures { result ≡ specs.angle rest.now }
+{
+    if calls(10, b"deg", rest) {
+        return 10;
+    }
+    if calls(10, b"turn", rest) {
+        return 3600;
+    }
+    if calls(10, b"grad", rest) {
+        return 9;
+    }
+    0
+}
+
+fn around(neg: bool, n: u32, each: u32) -> u32
+    ensures { result ≡ specs.around neg n each }
+{
+    let h = (n as u64 * each as u64) % 3600000;
+    if neg {
+        return ((3600000 - h) % 3600000) as u32;
+    }
+    h as u32
+}
+
+/// A hue: (whether it is one, 10000ths of a degree).
+type Hue = (bool, u32);
+
+fn angled(c: (bool, bool, u32), tail: &[Node]) -> Hue
+    ensures { result ≡ specs.angled c tail.now }
+{
+    let Some((&n, rest)) = tail.split_first() else { return (false, 0) };
+    if c.0 {
+        return (false, 0);
+    }
+    if kind(n) == 7 {
+        return (true, around(c.1, c.2, 10));
+    }
+    if kind(n) == 9 {
+        let each = angle(rest);
+        if each == 0 {
+            return (false, 0);
+        }
+        return (true, around(c.1, c.2, each));
+    }
+    (false, 0)
+}
+
+fn hue(a: &[Node]) -> Hue
+    ensures { result ≡ specs.hue a.now }
+{
+    let Some((&n, rest)) = a.split_first() else { return (false, 0) };
+    if kind(n) == 5 {
+        return angled(number(rest), past(rest));
+    }
+    (false, 0)
+}
+
+fn level(p: Part) -> u32
+    ensures { result ≡ specs.level p }
+{
+    if p.1 { 0 } else { p.2 }
+}
+
+fn tone(n: u8, h: u32, s: u32, l: u32) -> u32
+    ensures { result ≡ specs.tone n h s l }
+{
+    let s = if s > 100000 { 100000 } else { s };
+    let l = if l > 100000 { 100000 } else { l };
+    let m = if l < 100000 - l { l } else { 100000 - l };
+    let k = (n as u64 * 300000 + h as u64) % 3600000;
+    let up = if k > 600000 { k - 600000 } else { 0 };
+    let down = if 3000000 > k { 3000000 - k } else { 0 };
+    let near = if up < down { up } else { down };
+    let t = if near < 600000 { near } else { 600000 };
+    let base = l as u64 * 30000000000;
+    let wide = s as u64 * m as u64;
+    if t <= 300000 {
+        return byte((255 * (base + wide * (300000 - t)) + 1500000000000000) / 3000000000000000);
+    }
+    let off = wide * (t - 300000);
+    let left = if base > off { base - off } else { 0 };
+    byte((255 * left + 1500000000000000) / 3000000000000000)
+}
+
+fn suit(s: u8, h: bool, b: u8, c: u8, d: u8) -> bool
+    ensures { result ≡ specs.suit s h b c d }
+{
+    if s == 0 || !h || b == 0 || c == 0 {
+        return false;
+    }
+    if s < 3 && !(b == 2 && c == 2) {
+        return false;
+    }
+    if s == 2 || s == 4 {
+        return d != 0;
+    }
+    true
+}
+
+fn hsl(a: &[Node]) -> Color
+    ensures { result ≡ specs.hsl a.now }
+{
+    let b = second(a);
+    let c = second(b);
+    let d = second(c);
+    let e = second(d);
+    let s = shape(mark(unspace(beyond(a))), mark(unspace(beyond(b))), mark(unspace(beyond(c))), mark(unspace(beyond(d))));
+    let first = hue(a);
+    let next = part(b);
+    let third = part(c);
+    let last = part(d);
+    if !suit(s, first.0, next.0, third.0, last.0) {
+        return (0, 0);
+    }
+    let out = if s == 1 || s == 3 { d } else { e };
+    if !closes(out) {
+        return (0, 0);
+    }
+    let sat = level(next);
+    let light = level(third);
+    (1, pack(tone(0, first.1, sat, light), tone(8, first.1, sat, light), tone(4, first.1, sat, light), veil(s, last)))
+}
+
+fn func(rest: &[Node]) -> Color
+    ensures { result ≡ specs.func rest.now }
+{
+    if calls(13, b"rgb", rest) || calls(13, b"rgba", rest) {
+        return rgb(unspace(tail(after_chars(rest))));
+    }
+    if calls(13, b"hsl", rest) || calls(13, b"hsla", rest) {
+        return hsl(unspace(tail(after_chars(rest))));
+    }
+    (0, 0)
+}
+
+fn head_kind(rest: &[Node]) -> u8
+    ensures { result ≡ specs.head_kind rest.now }
+{
+    match rest.split_first() {
+        Some((&n, _)) => kind(n),
+        None => 0,
+    }
+}
+
 fn paint(value: &[Node]) -> Color
     ensures { result ≡ specs.paint value.now }
 {
     let Some((&n, rest)) = value.split_first() else { return (0, 0) };
     if kind(n) == 2 {
+        if head_kind(after_chars(rest)) == 13 {
+            return func(rest);
+        }
         return word_color(rest);
     }
     if kind(n) == 11 {

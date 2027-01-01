@@ -21,7 +21,7 @@ lays out its blocks and its text, and paints background colors and the text into
 | `crates/layout` | WebCore `RenderBlockFlow`, line layout | Where each block is and how big: widths that fill or are given, `auto` margins, percentages, heights from the children. Borders take their room beside the paddings. Top and bottom margins collapse: between blocks, into a parent, and through empty blocks; not around a `flow-root`. Text in lines: spaces collapse, and a line breaks at a space. Each character is set at its font size, three quarters of it wide, the characters of a line sit on one baseline, and the line is as high as its largest font asks. Not yet: negative margins, the exact top of an empty block whose margins collapse with its parent's, fonts, so every character is 12px by 20px, inline boxes, `white-space`, `text-align`, `br`, floats, positioning, tables, flex, grid |
 | `crates/glyphs` | none: WebKit uses the system's fonts | One font, five dots by seven, for the characters from `!` to `~`, drawn in `tools/glyphs.py` |
 | `crates/paint` | WebCore `GraphicsContext`, display lists | A display list of the blocks' background colors, their borders and the characters at their sizes, and its pixels, with alpha. Every border is painted solid, and a corner belongs to the top or bottom border. Not yet: dotted, dashed and the other border styles, corners joined along their diagonal, everything else that is painted, clipping, smooth edges |
-| `crates/values` | WebCore `CSSPropertyParser`, `CSSPrimitiveValue` | A declaration's value as a length or a percentage, in 64ths of a pixel as WebKit's `LayoutUnit` is, or as a color: `#` with 3, 4, 6 or 8 digits, and the named colors. Not yet: exponents, units that go by a font or the viewport, `calc()`, `rgb()` and the other color functions |
+| `crates/values` | WebCore `CSSPropertyParser`, `CSSPrimitiveValue` | A declaration's value as a length or a percentage, in 64ths of a pixel as WebKit's `LayoutUnit` is, or as a color: `#` with 3, 4, 6 or 8 digits, the named colors, and `rgb()`, `rgba()`, `hsl()` and `hsla()` with commas or spaces, percentages, alpha, and hues in deg, turn and grad. Not yet: exponents, units that go by a font or the viewport, `calc()`, `none` and hues in rad, `hwb()` and the newer color functions |
 | `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
 | `crates/picture` | none: a test program | Reads HTML on its input, with the style sheets in its `style` elements, and writes a picture of the page, 800 pixels by 600, as a PPM. Proved not to crash; what it writes is tested |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
@@ -50,7 +50,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 218 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 249 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -70,6 +70,7 @@ python3 tests/layout_against_weasyprint.py ../rattle ../rattle/rattle/build/carg
 python3 tests/layout_against_chromium.py ../rattle ../rattle/rattle/build/cargo/release/antt                         # needs Node's playwright
 python3 tests/layout_against_chromium.py ../rattle ../rattle/rattle/build/cargo/release/antt 300 html                # HTML's elements
 python3 tests/borders_against_chromium.py ../rattle ../rattle/rattle/build/cargo/release/antt                        # needs Node's playwright
+python3 tests/color_against_chromium.py ../rattle ../rattle/rattle/build/cargo/release/antt                          # needs Node's playwright
 python3 tests/color_against_tinycss2.py ../rattle ../rattle/rattle/build/cargo/release/antt                          # needs tinycss2
 python3 tests/shorthand_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                   # needs weasyprint
 python3 tests/colors_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                       # needs weasyprint

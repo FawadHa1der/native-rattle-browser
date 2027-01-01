@@ -31,11 +31,11 @@ pub mod Lemmas
 
 from Prim.Native.Nat use ℕ
 from native.Bool use eqb, leb
-from Prim.Native.Nat use ◌+◌
+from Prim.Native.Nat use ◌+◌, ◌-◌
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 pub from Rattle.ascii.specs use lower
-from Rattle.css.types use Name, Char, IdentEnd, Space, Piece
+from Rattle.css.types use Name, Char, IdentEnd, Space, FunctionEnd, OpenParen, CloseParen, Piece
 from Rattle.values.specs use color as tint, length as measure, Length
 from Rattle.sheet.types use
     Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
@@ -45,10 +45,13 @@ pkind Space = 1
 pkind Name = 2
 pkind (Char _) = 3
 pkind IdentEnd = 4
+pkind FunctionEnd = 5
+pkind OpenParen = 5
+pkind CloseParen = 6
 pkind _ = 0
 
 -- What a node is here: 1 whitespace, 2 the start of a name, 3 a character, 4 the end of an
--- identifier, 0 another piece, 9 a letter of the declaration's name,
+-- identifier, 5 what opens a `(`, which a function's name does too, 6 `)`, 0 another piece, 9 a letter of the declaration's name,
 -- 10 `!important`, 11 the declaration's end, 13 its start and 12 anything else.
 abbrev pub kind : Node → ℕ
 kind (Tok p) = pkind p
@@ -83,19 +86,30 @@ abbrev pub unspace : List Node → List Node
 unspace [] = []
 unspace (n ∷ rest) = cond (eqb (kind n) 1) (unspace rest) (n ∷ rest)
 
--- Whether a node of this kind ends a value: whitespace, `!important` or the declaration's end.
-abbrev pub stops : ℕ → Bool
-stops k = cond (eqb k 1) true (cond (eqb k 10) true (eqb k 11))
+-- Whether a node of this kind ends a value, inside `depth` brackets: `!important` or the
+-- declaration's end, or whitespace that is inside none, so that `rgb(1 2 3)` is one value.
+abbrev pub stops : ℕ → ℕ → Bool
+stops depth k = cond (eqb k 10) true (cond (eqb k 11) true (cond (eqb k 1) (eqb depth 0) false))
+
+-- How many brackets are open after a node of this kind.
+abbrev pub inside : ℕ → ℕ → ℕ
+inside depth k = cond (eqb k 5) (depth + 1) (cond (eqb k 6) (depth - 1) depth)
+
+abbrev pub skip_in : ℕ → List Node → List Node
+skip_in depth [] = []
+skip_in depth (n ∷ rest) = cond (stops depth (kind n)) (n ∷ rest) (skip_in (inside depth (kind n)) rest)
 
 -- The nodes from the end of the value that starts them.
 abbrev pub skip : List Node → List Node
-skip [] = []
-skip (n ∷ rest) = cond (stops (kind n)) (n ∷ rest) (skip rest)
+skip rest = skip_in 0 rest
+
+abbrev pub piece_in : ℕ → List Node → List Node
+piece_in depth [] = []
+piece_in depth (n ∷ rest) = cond (stops depth (kind n)) [] (n ∷ piece_in (inside depth (kind n)) rest)
 
 -- The value that starts the nodes.
 abbrev pub piece : List Node → List Node
-piece [] = []
-piece (n ∷ rest) = cond (stops (kind n)) [] (n ∷ piece rest)
+piece rest = piece_in 0 rest
 
 -- Whether a value starts the nodes.
 abbrev pub there : List Node → Bool

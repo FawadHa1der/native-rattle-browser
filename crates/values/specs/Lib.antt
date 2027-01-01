@@ -18,7 +18,25 @@
 -- `color` gives (kind, rgba). The kinds are 0 not a color, 1 a color, whose rgba is red, green,
 -- blue and alpha as the four bytes of a number, 2 `currentcolor`, and 30 to 34 as for a
 -- length. It reads `#rgb`, `#rgba`, `#rrggbb` and `#rrggbbaa`, the 148 named colors and
--- `transparent`. What isn't here: `rgb()`, `hsl()` and the other functions, and system colors.
+-- `transparent`.
+--
+-- It reads `rgb()` and `rgba()`, which are one function. With commas, the red, green and blue
+-- are three numbers or three percentages, and a fourth value is the alpha. Without commas
+-- each is a number or a percentage, and the alpha comes after a `/`. A number is of 255 and
+-- is rounded to the nearest whole, a half upward; a percentage is of 255 too; an alpha is a
+-- number of 1 or a percentage. All are brought into their range.
+--
+-- It reads `hsl()` and `hsla()`, which are one function too, in the same two shapes. The hue
+-- is a number of degrees or an angle in deg, turn or grad, and is taken around the circle of
+-- 360 degrees. With commas the saturation and the lightness are percentages; without, each
+-- is a percentage or a number that stands for one. Both are brought into 0% to 100%, which
+-- Chromium does for a saturation above 100% only when the function is written in some ways.
+-- The red, green and blue are those of CSS Color Level 4, section 7.1, worked out exactly and
+-- rounded to the nearest of 255 parts, a half upward. Chromium works with floating-point
+-- numbers, so where the exact answer is a half it may give the whole number below.
+--
+-- What isn't here: `none` in a function, angles in rad, `hwb()` and the other functions, and
+-- system colors.
 
 pub mod Lemmas
 
@@ -26,9 +44,11 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
+from native.List use drop
 pub from Rattle.ascii.specs use lower
 from Rattle.css.types use
-    Name, Char, IdentEnd, Space, Num, Digit, NumberEnd, PercentEnd, UnitStart, DimensionEnd, Hash, HashId, HashEnd, Piece
+    Name, Char, IdentEnd, Space, Num, Digit, NumberEnd, PercentEnd, UnitStart, DimensionEnd, Hash, HashId, HashEnd,
+    FunctionEnd, Comma, CloseParen, Delim, Piece
 from Rattle.sheet.types use
     Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
 
@@ -46,12 +66,16 @@ pkind DimensionEnd = 10
 pkind Hash = 11
 pkind HashId = 11
 pkind HashEnd = 12
+pkind FunctionEnd = 13
+pkind Comma = 14
+pkind CloseParen = 15
+pkind (Delim c) = cond (eqb c 47) 16 0
 pkind _ = 0
 
 -- What a node is to a value: 1 whitespace, 2 the start of a name, 3 a character, 4 the end of
 -- an identifier, 5 the start of a number, 6 one of its digits, 7, 8 and 9 what ends them, as
 -- a number, a percentage, or before a unit, 10 the end of a unit, 11 and 12 the ends of
--- a `#` name, 0 another piece,
+-- a `#` name, 13 the end of a function's name, 14 a comma, 15 `)`, 16 `/`, 0 another piece,
 -- 21 `!important`, 22 the declaration's end and 23 anything else.
 abbrev pub kind : Node → ℕ
 kind (Tok p) = pkind p
@@ -890,9 +914,240 @@ word_color rest =
       (cond (spelled 4 currentcolor_word rest) (2, 0)
         (cond (spelled 4 rebeccapurple_word rest) (1, 1714657791) (named rest))))
 
+abbrev pub rgb_word : List ℕ
+rgb_word = (114 ∷ 103 ∷ 98 ∷ [])
+
+abbrev pub rgba_word : List ℕ
+rgba_word = (114 ∷ 103 ∷ 98 ∷ 97 ∷ [])
+
+-- Whether the characters spell the word, whatever their case, and then comes the node that
+-- ends them: 13 for a function's name and 10 for a unit.
+abbrev pub calls : ℕ → List ℕ → List Node → Bool
+calls end [] [] = false
+calls end [] (n ∷ _) = eqb (kind n) end
+calls end (w ∷ word) [] = false
+calls end (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 3) (cond (eqb (lower (char n)) w) (calls end word rest) false) false
+
+-- One value of a function: (1 a number or 2 a percentage or 0 neither, negative, thousandths).
+abbrev pub Part : Type 0
+Part = ℕ × Bool × ℕ
+
+abbrev pub ending : Count → List Node → Part
+ending c [] = (0, false, 0)
+ending c (n ∷ _) =
+  cond c.0 (0, false, 0) (cond (eqb (kind n) 7) (1, c.1, c.2) (cond (eqb (kind n) 8) (2, c.1, c.2) (0, false, 0)))
+
+-- The value that starts the nodes.
+abbrev pub part : List Node → Part
+part [] = (0, false, 0)
+part (n ∷ rest) = cond (eqb (kind n) 5) (ending (number rest) (past rest)) (0, false, 0)
+
+-- The nodes after what ends a number: after a unit, when that is what follows.
+abbrev pub leave : List Node → List Node
+leave [] = []
+leave (n ∷ rest) = cond (eqb (kind n) 9) (drop 1 (after_chars rest)) rest
+
+-- The nodes after the value that starts them.
+abbrev pub beyond : List Node → List Node
+beyond [] = []
+beyond (n ∷ rest) = leave (past rest)
+
+-- What stands between two values, after any whitespace: 1 a comma, 2 a `/`, 3 the `)`, and 0
+-- nothing but whitespace.
+abbrev pub mark : List Node → ℕ
+mark [] = 0
+mark (n ∷ _) = cond (eqb (kind n) 14) 1 (cond (eqb (kind n) 16) 2 (cond (eqb (kind n) 15) 3 0))
+
+-- The nodes after what stands between two values.
+abbrev pub onward : List Node → List Node
+onward rest = cond (eqb (mark (unspace rest)) 0) (unspace rest) (unspace (drop 1 (unspace rest)))
+
+-- How a function's values are set apart, from the marks after the first four: 1 three with
+-- commas, 2 four with commas, 3 three with none, 4 three with none and a fourth after a `/`,
+-- and 0 any other way.
+abbrev pub shape : ℕ → ℕ → ℕ → ℕ → ℕ
+shape a b c d =
+  cond (eqb a 1)
+    (cond (eqb b 1) (cond (eqb c 3) 1 (cond (eqb c 1) (cond (eqb d 3) 2 0) 0)) 0)
+    (cond (eqb a 0) (cond (eqb b 0) (cond (eqb c 3) 3 (cond (eqb c 2) (cond (eqb d 3) 4 0) 0)) 0) 0)
+
+-- Whether the kinds of `rgb()`'s values fit the shape: each is a number or a percentage, with
+-- commas the first three are alike, and a fourth is there when the shape has one.
+abbrev pub fit : ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+fit s a b c d =
+  cond (cond (eqb s 0) true (eqb a 0)) false
+    (cond (eqb b 0) false
+      (cond (eqb c 0) false
+        (cond (cond (leb 3 s) true (cond (eqb a b) (eqb b c) false))
+          (cond (cond (eqb s 2) true (eqb s 4)) (cond (eqb d 0) false true) true)
+          false)))
+
+abbrev pub byte : ℕ → ℕ
+byte v = cond (ltb 255 v) 255 v
+
+-- Red, green or blue from a value, from 0 to 255.
+abbrev pub channel : Part → ℕ
+channel p =
+  cond p.1 0 (cond (eqb p.0 2) (byte ((p.2 * 255 + 50000) / 100000)) (byte ((p.2 + 500) / 1000)))
+
+-- Alpha from a value, from 0 to 255.
+abbrev pub opacity : Part → ℕ
+opacity p =
+  cond p.1 0 (cond (eqb p.0 2) (byte ((p.2 * 255 + 50000) / 100000)) (byte ((p.2 * 255 + 500) / 1000)))
+
+abbrev pub pack : ℕ → ℕ → ℕ → ℕ → ℕ
+pack r g b a =
+  cond (ltb 4294967295 (r * 16777216 + g * 65536 + b * 256 + a)) 4294967295 (r * 16777216 + g * 65536 + b * 256 + a)
+
+-- The alpha of a function with a shape: opaque when it has three values.
+abbrev pub veil : ℕ → Part → ℕ
+veil s p = cond (cond (eqb s 2) true (eqb s 4)) (opacity p) 255
+
+-- The nodes from a function's next value on, after the value that starts them.
+abbrev pub second : List Node → List Node
+second a = onward (beyond a)
+
+abbrev pub third : List Node → List Node
+third a = second (second a)
+
+abbrev pub fourth : List Node → List Node
+fourth a = second (third a)
+
+abbrev pub fifth : List Node → List Node
+fifth a = second (fourth a)
+
+-- The shape of a function's values, from the nodes after its name and any whitespace.
+abbrev pub form : List Node → ℕ
+form a =
+  shape (mark (unspace (beyond a))) (mark (unspace (beyond (second a)))) (mark (unspace (beyond (third a))))
+    (mark (unspace (beyond (fourth a))))
+
+-- The nodes after a function's `)`.
+abbrev pub outside : List Node → List Node
+outside a = cond (cond (eqb (form a) 1) true (eqb (form a) 3)) (fourth a) (fifth a)
+
+-- `rgb()` from the nodes after its name and any whitespace.
+abbrev pub rgb : List Node → Color
+rgb a =
+  cond
+    (cond (fit (form a) (part a).0 (part (second a)).0 (part (third a)).0 (part (fourth a)).0) (closes (outside a)) false)
+    (1, pack (channel (part a)) (channel (part (second a))) (channel (part (third a))) (veil (form a) (part (fourth a))))
+    (0, 0)
+
+abbrev pub deg_word : List ℕ
+deg_word = (100 ∷ 101 ∷ 103 ∷ [])
+
+abbrev pub turn_word : List ℕ
+turn_word = (116 ∷ 117 ∷ 114 ∷ 110 ∷ [])
+
+abbrev pub grad_word : List ℕ
+grad_word = (103 ∷ 114 ∷ 97 ∷ 100 ∷ [])
+
+-- How many 10000ths of a degree a thousandth of a unit is: 10 for deg, 3600 for turn, 9 for
+-- grad, and 0 for any other unit.
+abbrev pub angle : List Node → ℕ
+angle rest =
+  cond (calls 10 deg_word rest) 10 (cond (calls 10 turn_word rest) 3600 (cond (calls 10 grad_word rest) 9 0))
+
+-- A hue around the circle, in 10000ths of a degree from 0 to 3600000, from thousandths of a
+-- unit: a negative one is taken the other way around.
+abbrev pub around : Bool → ℕ → ℕ → ℕ
+around neg n each =
+  cond neg ((3600000 - (n * each) % 3600000) % 3600000) ((n * each) % 3600000)
+
+-- A hue: (whether it is one, 10000ths of a degree).
+abbrev pub Hue : Type 0
+Hue = Bool × ℕ
+
+abbrev pub angled : Count → List Node → Hue
+angled c [] = (false, 0)
+angled c (n ∷ rest) =
+  cond c.0 (false, 0)
+    (cond (eqb (kind n) 7) (true, around c.1 c.2 10)
+      (cond (eqb (kind n) 9) (cond (eqb (angle rest) 0) (false, 0) (true, around c.1 c.2 (angle rest))) (false, 0)))
+
+-- The hue that starts the nodes.
+abbrev pub hue : List Node → Hue
+hue [] = (false, 0)
+hue (n ∷ rest) = cond (eqb (kind n) 5) (angled (number rest) (past rest)) (false, 0)
+
+-- A saturation or a lightness, in thousandths of a percent: nothing when negative.
+abbrev pub level : Part → ℕ
+level p = cond p.1 0 p.2
+
+abbrev pub sat : ℕ → ℕ
+sat v = cond (ltb 100000 v) 100000 v
+
+abbrev pub least : ℕ → ℕ → ℕ
+least a b = cond (ltb a b) a b
+
+abbrev pub less : ℕ → ℕ → ℕ
+less a b = cond (ltb b a) (a - b) 0
+
+-- Where a channel is on its way around the hue circle. Section 7.1 has k = (n + h / 30) mod 12
+-- and max(-1, min(k - 3, 9 - k, 1)); this is that number and one, in 300000ths, so from 0 to
+-- 600000, with h in 10000ths of a degree. The channels are n = 0 for red, 8 for green and 4
+-- for blue.
+abbrev pub swing : ℕ → ℕ → ℕ
+swing n h =
+  least (least (less ((n * 300000 + h) % 3600000) 600000) (less 3000000 ((n * 300000 + h) % 3600000))) 600000
+
+-- Red, green or blue of a hue, a saturation and a lightness, from 0 to 255: section 7.1's
+-- l - a * max(-1, min(k - 3, 9 - k, 1)) with a = s * min(l, 1 - l), times 255 and rounded.
+abbrev pub tone : ℕ → ℕ → ℕ → ℕ → ℕ
+tone n h s l =
+  byte
+    (cond (leb (swing n h) 300000)
+      ((255 * (sat l * 30000000000 + sat s * least (sat l) (100000 - sat l) * (300000 - swing n h)) + 1500000000000000)
+        / 3000000000000000)
+      ((255 * less (sat l * 30000000000) (sat s * least (sat l) (100000 - sat l) * (swing n h - 300000)) + 1500000000000000)
+        / 3000000000000000))
+
+-- Whether the kinds of `hsl()`'s values fit the shape: a hue, then two that are percentages
+-- with commas and numbers or percentages without, and a fourth when the shape has one.
+abbrev pub suit : ℕ → Bool → ℕ → ℕ → ℕ → Bool
+suit s h b c d =
+  cond (eqb s 0) false
+    (cond h
+      (cond (cond (eqb b 0) true (eqb c 0)) false
+        (cond (cond (leb 3 s) true (cond (eqb b 2) (eqb c 2) false))
+          (cond (cond (eqb s 2) true (eqb s 4)) (cond (eqb d 0) false true) true)
+          false))
+      false)
+
+-- `hsl()` from the nodes after its name and any whitespace.
+abbrev pub hsl : List Node → Color
+hsl a =
+  cond
+    (cond (suit (form a) (hue a).0 (part (second a)).0 (part (third a)).0 (part (fourth a)).0) (closes (outside a)) false)
+    (1, pack (tone 0 (hue a).1 (level (part (second a))) (level (part (third a))))
+          (tone 8 (hue a).1 (level (part (second a))) (level (part (third a))))
+          (tone 4 (hue a).1 (level (part (second a))) (level (part (third a))))
+          (veil (form a) (part (fourth a))))
+    (0, 0)
+
+abbrev pub hsl_word : List ℕ
+hsl_word = (104 ∷ 115 ∷ 108 ∷ [])
+
+abbrev pub hsla_word : List ℕ
+hsla_word = (104 ∷ 115 ∷ 108 ∷ 97 ∷ [])
+
+-- A function from the nodes after the start of its name.
+abbrev pub func : List Node → Color
+func rest =
+  cond (cond (calls 13 rgb_word rest) true (calls 13 rgba_word rest)) (rgb (unspace (drop 1 (after_chars rest))))
+    (cond (cond (calls 13 hsl_word rest) true (calls 13 hsla_word rest)) (hsl (unspace (drop 1 (after_chars rest)))) (0, 0))
+
+abbrev pub head_kind : List Node → ℕ
+head_kind [] = 0
+head_kind (n ∷ _) = kind n
+
 abbrev pub paint : List Node → Color
 paint [] = (0, 0)
-paint (n ∷ rest) = cond (eqb (kind n) 2) (word_color rest) (cond (eqb (kind n) 11) (hex rest) (0, 0))
+paint (n ∷ rest) =
+  cond (eqb (kind n) 2) (cond (eqb (head_kind (after_chars rest)) 13) (func rest) (word_color rest))
+    (cond (eqb (kind n) 11) (hex rest) (0, 0))
 
 -- A declaration's value as a color.
 abbrev pub color : List Node → Color
