@@ -1,0 +1,57 @@
+-- Where each part of a document's tree sits: its parent, and the element before it.
+--
+-- The input is the tree that `tree::build` gives, a list of events. An element is known by its
+-- id, which is one more than the index of its `StartTag`, so that its name starts at that index
+-- plus one and no element has the id zero. The output has one link for each event: the id of
+-- the element that the event is inside, or zero at the top, and, for a `StartTag`, the id of
+-- the element just before it with the same parent, or zero.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.tokenizer.types use StartTag, EndTag, Event
+
+abbrev pub is_start : Event → Bool
+is_start StartTag = true
+is_start _ = false
+
+abbrev pub is_end : Event → Bool
+is_end EndTag = true
+is_end _ = false
+
+abbrev pub head : List ℕ → ℕ
+head [] = 0
+head (x ∷ _) = x
+
+-- The innermost open element, which is last, or zero.
+abbrev pub top : List ℕ → ℕ
+top stack = cond (eqb (length stack) 0) 0 (head (drop (length stack - 1) stack))
+
+abbrev pub pop : List ℕ → List ℕ
+pop stack = cond (ltb 0 (length stack)) (take (length stack - 1) stack) stack
+
+abbrev pub Link : Type 0
+Link = ℕ × ℕ
+
+-- A step: (the open elements, the last element that closed here), and the event's link.
+abbrev pub Linked : Type 0
+Linked = (List ℕ × ℕ) × Link
+
+-- `id` is the event's index plus one.
+abbrev pub step : ℕ → List ℕ → ℕ → Event → Linked
+step id stack last e =
+  cond (is_start e) ((stack ++ (id ∷ []), 0), (top stack, last))
+    (cond (is_end e) ((pop stack, top stack), (top stack, 0))
+      ((stack, last), (top stack, 0)))
+
+abbrev pub run : ℕ → List ℕ → ℕ → List Event → List Link
+run id stack last [] = []
+run id stack last (e ∷ rest) =
+  (step (id + 1) stack last e).1 ∷ run (id + 1) (step (id + 1) stack last e).0.0 (step (id + 1) stack last e).0.1 rest
+
+abbrev pub links : List Event → List Link
+links = run 0 [] 0

@@ -56,6 +56,9 @@ BUGS = [
     ("sheet", "        if is_bang(p) && important(rest) {", "        if is_bang(p) {", "any `!` makes a declaration important"),
     ("sheet", "    if c == 11 && declares(rest) {", "    if c == 11 {", "a name with no colon starts a declaration"),
     ("sheet", "        stack.truncate(n - 1);", "        stack.truncate(n);", "a closed bracket stays open"),
+    ("dom", "        return (0, (parent, last));", "        return (last, (parent, last));",
+     "a first child takes its parent's sibling as its own"),
+    ("dom", "        return (parent, (parent, 0));", "        return (last, (parent, 0));", "an element that closed is forgotten"),
 ]
 
 

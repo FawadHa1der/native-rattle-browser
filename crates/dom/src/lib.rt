@@ -1,0 +1,114 @@
+//! Where each part of a document's tree sits: its parent, and the element before it.
+//!
+//! `links` is proved equal to `specs.links`, which says what an element's id is.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use tokenizer::Event;
+
+/// (the element that an event is inside, the element before a `StartTag`), as ids or zero.
+pub type Link = (usize, usize);
+
+fn is_start(e: Event) -> bool
+    ensures { result ≡ specs.is_start e }
+{
+    match e {
+        Event::StartTag => true,
+        _ => false,
+    }
+}
+
+fn is_end(e: Event) -> bool
+    ensures { result ≡ specs.is_end e }
+{
+    match e {
+        Event::EndTag => true,
+        _ => false,
+    }
+}
+
+fn head(stack: &[usize]) -> usize
+    ensures { result ≡ specs.head stack.now }
+{
+    match stack.split_first() {
+        Some((&x, _)) => x,
+        None => 0,
+    }
+}
+
+fn beyond(stack: &[usize], keep: usize) -> &[usize]
+    ensures { result.now ≡ drop keep stack.now }
+{
+    match stack.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn top(stack: &[usize]) -> usize
+    ensures { result ≡ specs.top stack.now }
+{
+    let n = stack.len();
+    if n == 0 {
+        return 0;
+    }
+    head(beyond(stack, n - 1))
+}
+
+fn pop(stack: &mut Vec<usize>)
+    ensures { stack.new ≡ specs.pop stack.old }
+{
+    let n = stack.len();
+    if n > 0 {
+        stack.truncate(n - 1);
+    }
+}
+
+fn step(id: usize, stack: &mut Vec<usize>, last: usize, e: Event) -> (usize, Link)
+    ensures last { result.0 ≡ (specs.step id stack.old last e).0.1 }
+    ensures link { result.1 ≡ (specs.step id stack.old last e).1 }
+    ensures stack { stack.new ≡ (specs.step id stack.old last e).0.0 }
+{
+    let parent = top(stack.as_slice());
+    if is_start(e) {
+        stack.push(id);
+        return (0, (parent, last));
+    }
+    if is_end(e) {
+        pop(stack);
+        return (parent, (parent, 0));
+    }
+    (last, (parent, 0))
+}
+
+/// The link of each event of a tree.
+pub fn links(tree: &[Event]) -> Vec<Link>
+    ensures { result ≡ specs.links tree.now }
+{
+    let mut out = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut last: usize = 0;
+    let mut id: usize = 0;
+    let mut left = tree;
+    while let Some((&e, rest)) = left.split_first() {
+        id += 1;
+        let moved = step(id, &mut stack, last, e);
+        last = moved.0;
+        out.push(moved.1);
+        left = rest;
+    }
+    out
+}
+
+#[test]
+#[partial]
+fn links_a_list() {
+    // `<ul><li>a<li>b`: the second li, whose StartTag is the tree's event 10, is inside ul after the first.
+    let tree = tree::build(tokenizer::tokenize(&[60, 117, 108, 62, 60, 108, 105, 62, 97, 60, 108, 105, 62, 98]).as_slice());
+    let found = links(tree.as_slice());
+    assert!(found.len() == tree.len());
+    assert!(found[0].0 == 0 && found[0].1 == 0);
+    assert!(found[4].0 == 1 && found[4].1 == 0);
+    assert!(found[10].0 == 1 && found[10].1 == 5);
+}

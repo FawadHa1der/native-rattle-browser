@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌
+from Rattle.dom.crate.given use links-given
+from Rattle.dom.specs use links as linked, run
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+-- What is left to read, with the elements that are open, gives what is left of the links.
+abbrev pub links {𝓁} : links-given {𝓁, _}
+links = record {
+  loop-left = λ now.
+    (now.out ++ run now.id now.stack now.last now.left.now ≡ linked now.args.tree.now)
+    × (now.id + length now.left.now ≡ length now.args.tree.now);
+  loop-left-measure = λ now. length now.left;
+}

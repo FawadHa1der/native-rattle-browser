@@ -13,6 +13,7 @@ and draws nothing.
 | `crates/tree` | WebCore `HTMLTreeBuilder` | The document's tree, in document order: void elements, the end tags that p, li, dd, dt and option leave out, and an end tag's search for its element. Not yet: html, head and body where the page leaves them out, tables, forms, and the adoption agency for `<b><i></b>` |
 | `crates/css` | WebCore `CSSTokenizer` | The CSS tokenizer and its input preprocessing: identifiers, functions, URLs, strings, numbers, escapes and comments |
 | `crates/sheet` | WebCore `CSSParser` | A style sheet's rules, at-rules and declarations, with `!important`. Not yet: declarations inside `@font-face` and `@page`, and at-rules inside a rule |
+| `crates/dom` | WebCore `ContainerNode` links | Each element's parent and the element before it |
 | `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
 | `crates/origin` | WebCore `SecurityOrigin` | The same-origin check |
@@ -25,7 +26,7 @@ in `lemmas/`, and hold for every input:
 - `markup`: escaped text holds no `<`, `>` or `"`.
 - `tokenizer`: text that went through `markup::escape` comes out of the tokenizer as that same text, character for
   character, with no tag, comment or DOCTYPE. So escaped text can't inject markup, and loses nothing.
-- `css`, `sheet`: no theorem yet.
+- `css`, `sheet`, `dom`: no theorem yet.
 - `tree`: no theorem yet. That its output is a tree, with every element closed, is checked on test inputs only.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 
@@ -40,7 +41,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 37 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 39 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
