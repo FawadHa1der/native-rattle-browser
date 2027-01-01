@@ -50,6 +50,12 @@ BUGS = [
     ("css", "        return skipping(0, 3);", "        return skipping(0, 2);", "`<!--` leaves a dash behind"),
     ("css", "    if c == 37 {", "    if c == 36 {", "`$` ends a percentage"),
     ("css", "        after = c == 13;", "        after = false;", "CR LF gives two newlines"),
+    ("sheet", "    if flat(stack.as_slice()) && c == 4 {\n        stack.push(11);", "    if c == 4 {\n        stack.push(11);",
+     "a `{` inside brackets starts a rule's block"),
+    ("sheet", "            if mode == 4 || trails(rest) {", "            if mode == 4 {", "whitespace before `;` stays in the value"),
+    ("sheet", "        if is_bang(p) && important(rest) {", "        if is_bang(p) {", "any `!` makes a declaration important"),
+    ("sheet", "    if c == 11 && declares(rest) {", "    if c == 11 {", "a name with no colon starts a declaration"),
+    ("sheet", "        stack.truncate(n - 1);", "        stack.truncate(n);", "a closed bracket stays open"),
 ]
 
 
