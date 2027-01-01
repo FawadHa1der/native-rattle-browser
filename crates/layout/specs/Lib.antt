@@ -12,7 +12,10 @@
 -- content width less the margins and paddings. With a width, a left and right margin of
 -- `auto` share what is left, and a left one alone takes it all. A percentage, also of a
 -- vertical margin or padding, is of the parent's content width. A height of `auto` is what
--- the children take. An element with `display: none` and all inside it give nothing. Any
+-- the children take. With `box-sizing: border-box` a width, a height and their limits are
+-- of the border box. `max-width` and then `min-width` bound the width, and a width that
+-- they change is as one that is given; `max-height` and `min-height` bound the height, and
+-- a block whose height they change keeps its children's last margin inside. An element with `display: none` and all inside it give nothing. Any
 -- other element gives no box of its own, and its children are laid out as its parent's.
 --
 -- Text is set in lines, after CSS Text Level 3, sections 4.1 and 5, and CSS 2.1, section
@@ -36,8 +39,8 @@
 -- `line-height`, `br`, breaks inside a word or after a hyphen, and inline boxes, so an
 -- inline element's margins, paddings and sizes do nothing. An element with `display: none`
 -- in the middle of a word ends the word. A negative margin is zero. A percentage height is
--- `auto`. There are no floats, positioning, tables, flex or grid, and no `min-` or
--- `max-` sizes. A size stops at 4000000000.
+-- `auto`, and a percentage `min-height` or `max-height` is as none. There are no floats,
+-- positioning, tables, flex or grid. A size stops at 4000000000.
 
 pub mod Lemmas
 
@@ -81,27 +84,74 @@ left_in b cw = plus (part b.4.3 cw) b.5.3.2
 abbrev pub is_auto : Length → Bool
 is_auto l = eqb l.0 1
 
+abbrev pub most : ℕ → ℕ → ℕ
+most a b = cond (ltb a b) b a
+
+abbrev pub less : ℕ → ℕ → ℕ
+less a b = cond (ltb a b) a b
+
+-- A size that is given, as a content size: with `box-sizing: border-box`, which is 12, it
+-- is less the paddings and borders `inside`.
+abbrev pub inner : Box → ℕ → ℕ → ℕ
+inner b size inside = cond (eqb b.6.0 12) (minus size inside) size
+
+-- The paddings and borders at the left and right, and at the top and bottom.
+abbrev pub across : Box → ℕ → ℕ
+across b cw = plus (left_in b cw) (right_in b cw)
+
+abbrev pub along : Box → ℕ → ℕ
+along b cw = plus (top_in b cw) (bottom_in b cw)
+
+-- The content width before `min-width` and `max-width`.
+abbrev pub tentative : Box → ℕ → ℕ
+tentative b cw =
+  cond (is_auto b.1)
+    (minus (minus (minus (minus cw (part b.3.3 cw)) (part b.3.1 cw)) (left_in b cw)) (right_in b cw))
+    (inner b (part b.1 cw) (across b cw))
+
+-- Whether a `max-width` is a length or a percentage, and not `none`.
+abbrev pub limited : Length → Bool
+limited l = cond (eqb l.0 2) true (eqb l.0 3)
+
+-- The content width that is used, after CSS 2.1, section 10.4: not above `max-width`, and
+-- then not below `min-width`.
+abbrev pub content_width : Box → ℕ → ℕ
+content_width b cw =
+  most (inner b (part b.6.1 cw) (across b cw))
+    (cond (limited b.6.2) (less (tentative b cw) (inner b (part b.6.2 cw) (across b cw))) (tentative b cw))
+
+-- Whether the width fills what the margins leave: it is `auto` and no limit changed it. A
+-- width that a limit changed is as one that is given.
+abbrev pub fills : Box → ℕ → Bool
+fills b cw = cond (is_auto b.1) (eqb (content_width b cw) (tentative b cw)) false
+
 -- What is left of a width for the margins, beside a content width and the paddings.
 abbrev pub free : Box → ℕ → ℕ
-free b cw = minus (minus (minus cw (part b.1 cw)) (left_in b cw)) (right_in b cw)
+free b cw = minus (minus (minus cw (content_width b cw)) (left_in b cw)) (right_in b cw)
 
 -- The left margin that is used.
 abbrev pub margin_left : Box → ℕ → ℕ
 margin_left b cw =
-  cond (is_auto b.1) (part b.3.3 cw)
+  cond (fills b cw) (part b.3.3 cw)
     (cond (is_auto b.3.3)
       (cond (is_auto b.3.1) (free b cw / 2) (minus (free b cw) (part b.3.1 cw)))
       (part b.3.3 cw))
 
--- The content width that is used.
-abbrev pub content_width : Box → ℕ → ℕ
-content_width b cw =
-  cond (is_auto b.1)
-    (minus (minus (minus (minus cw (part b.3.3 cw)) (part b.3.1 cw)) (left_in b cw)) (right_in b cw))
-    (part b.1 cw)
+-- The least and greatest content heights: a `min-height` and a `max-height` that are
+-- lengths. A percentage is as none, and so is 0 and 4000000000, which no size is above.
+abbrev pub low : Box → ℕ → ℕ
+low b cw = cond (eqb b.6.3.0 2) (inner b b.6.3.2 (along b cw)) 0
+
+abbrev pub high : Box → ℕ → ℕ
+high b cw = cond (eqb b.6.4.0 2) (inner b b.6.4.2 (along b cw)) 4000000000
+
+-- A height between the two, where the least wins.
+abbrev pub bound : ℕ → ℕ → ℕ → ℕ
+bound lo hi v = most lo (less v hi)
 
 -- An element that is open: (kind, id, content x, content width, top, content top, whether
--- the height is given, that height, bottom padding and border, bottom margin, x, width). The kinds are
+-- the height is given, with the least content height and the greatest, that height, bottom
+-- padding and border, bottom margin, x, width). The kinds are
 -- 1 a block, 2 an element with no box of its own, 3 one that gives nothing, 6 a block with
 -- `display: flow-root`, whose margins don't collapse with its children's, and 4 and 5 for
 -- a block and an element with no box whose top isn't known yet: it isn't while margins are
@@ -110,10 +160,10 @@ content_width b cw =
 -- itself among them, in place of a content top, the top that it passes on to its parent, in
 -- place of an id, its block's, and in place of a height, the largest font size of its chain.
 abbrev pub Frame : Type 0
-Frame = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+Frame = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × (ℕ × ℕ × ℕ) × ℕ × ℕ × ℕ × ℕ × ℕ
 
 abbrev pub root : ℕ → Frame
-root view = (1, 0, 0, view, 0, 0, 0, 0, 0, 0, 0, view)
+root view = (1, 0, 0, view, 0, 0, (0, 0, 4000000000), 0, 0, 0, 0, view)
 
 abbrev pub head : ℕ → List Frame → Frame
 head view [] = root view
@@ -125,9 +175,6 @@ parent stack view = cond (eqb (length stack) 0) (root view) (head view (drop (le
 
 abbrev pub blockish : ℕ → Bool
 blockish d = cond (eqb d 2) true (cond (eqb d 5) true (eqb d 20))
-
-abbrev pub most : ℕ → ℕ → ℕ
-most a b = cond (ltb a b) b a
 
 -- The width of a character and the height of its line, in 64ths of a pixel, for a font size
 -- in 64000ths: three quarters of the size, and five quarters.
@@ -168,8 +215,8 @@ block id b p top sort =
     content_width b p.3,
     top,
     plus top (top_in b p.3),
-    cond (eqb b.2.0 2) 1 0,
-    part b.2 0,
+    (cond (eqb b.2.0 2) 1 0, low b p.3, high b p.3),
+    bound (low b p.3) (high b p.3) (inner b (part b.2 0) (along b p.3)),
     bottom_in b p.3,
     part b.3.2 p.3,
     plus p.2 (margin_left b p.3),
@@ -210,13 +257,13 @@ joins pen lift =
 -- chain.
 abbrev pub opened : ℕ → Box → Frame → Pen → ℕ → Frame × Pen
 opened id b p pen lift =
-  cond (cond (eqb p.0 3) true (eqb b.0 1)) ((3, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), pen)
+  cond (cond (eqb p.0 3) true (eqb b.0 1)) ((3, id, 0, 0, 0, 0, (0, 0, 4000000000), 0, 0, 0, 0, 0), pen)
     (cond (blockish b.0)
       (cond (cond (eqb b.0 20) true (ltb 0 (top_in b p.3)))
         (block id b p (plus pen.0 (joined b p pen)) (cond (eqb b.0 20) 6 1),
          (plus (plus pen.0 (joined b p pen)) (top_in b p.3), pen.1, pen.2, pen.3, 0, pen.5, pen.6))
         (block id b p pen.0 4, (pen.0, pen.1, pen.2, pen.3, joined b p pen, pen.5, pen.6)))
-      ((cond (waiting p) 5 2, p.1, p.2, p.3, plus (inl p) 1, 0, 0, lift, 0, 0, 0, 0), joins pen lift))
+      ((cond (waiting p) 5 2, p.1, p.2, p.3, plus (inl p) 1, 0, (0, 0, 4000000000), lift, 0, 0, 0, 0), joins pen lift))
 
 -- An open element once its top is known, if it wasn't.
 abbrev pub settle : Frame → ℕ → Frame
@@ -225,10 +272,13 @@ settle f t =
     (cond (eqb f.0 5) (2, f.1, f.2, f.3, f.4, t, f.6, f.7, f.8, f.9, f.10, f.11) f)
 
 -- Whether a block that ends has nothing between its top and bottom margins, so that they
--- collapse: its top never got known, and it has no height of its own and no bottom padding or border.
+-- collapse: its top never got known, and it has no height of its own, no least height and no
+-- bottom padding or border.
 abbrev pub through : Frame → Bool
 through f =
-  cond (eqb f.0 4) (cond (cond (eqb f.6 1) (ltb 0 f.7) false) false (cond (ltb 0 f.8) false true)) false
+  cond (eqb f.0 4)
+    (cond (cond (eqb f.6.0 1) (ltb 0 f.7) false) false (cond (ltb 0 f.8) false (cond (ltb 0 f.6.1) false true)))
+    false
 
 -- A block that ends, with its top known, and the pen for it: below the margin that waited.
 abbrev pub firm : Frame → Pen → Frame
@@ -241,16 +291,29 @@ firm_pen f pen = cond (waiting f) (plus pen.0 pen.4, pen.1, pen.2, pen.3, 0, pen
 abbrev pub keeps : Frame → Bool
 keeps f = cond (eqb f.0 6) true (ltb 0 f.8)
 
+-- The content height that the children ask of a block whose top is known, with their last
+-- margin if the block keeps it inside.
+abbrev pub natural : Frame → Pen → ℕ
+natural f pen = minus (cond (keeps f) (plus pen.0 pen.4) pen.0) f.5
+
+-- Whether a block's height is held: it is given, or `min-height` or `max-height` changes
+-- what the children ask. Then the children's last margin stays inside and is lost, as
+-- browsers have it.
+abbrev pub held : Frame → Pen → Bool
+held f pen = cond (eqb f.6.0 1) true (cond (eqb (bound f.6.1 f.6.2 (natural f pen)) (natural f pen)) false true)
+
 -- The bottom of a block whose top is known: below a given height, or below the children,
 -- with their last margin if the block keeps it inside.
 abbrev pub bottom : Frame → Pen → ℕ
 bottom f pen =
-  cond (eqb f.6 1) (plus (plus f.5 f.7) f.8) (cond (keeps f) (plus (plus pen.0 pen.4) f.8) pen.0)
+  cond (eqb f.6.0 1) (plus (plus f.5 f.7) f.8)
+    (cond (held f pen) (plus (plus f.5 (bound f.6.1 f.6.2 (natural f pen))) f.8)
+      (cond (keeps f) (plus (plus pen.0 pen.4) f.8) pen.0))
 
 -- The pen below such a block: its bottom margin waits, with the children's last if nothing kept that in.
 abbrev pub below : Frame → Pen → Pen
 below f pen =
-  cond (cond (eqb f.6 1) true (keeps f)) (bottom f pen, pen.1, pen.2, pen.3, f.9, pen.5, pen.6)
+  cond (cond (held f pen) true (keeps f)) (bottom f pen, pen.1, pen.2, pen.3, f.9, pen.5, pen.6)
     (pen.0, pen.1, pen.2, pen.3, most pen.4 f.9, pen.5, pen.6)
 
 abbrev pub Rect : Type 0
@@ -314,7 +377,7 @@ no_length = (0, false, 0)
 abbrev pub first_box : List Box → Box
 first_box [] =
   (0, no_length, no_length, (no_length, no_length, no_length, no_length), (no_length, no_length, no_length, no_length),
-   (no_length, no_length, no_length, no_length))
+   (no_length, no_length, no_length, no_length), (0, no_length, no_length, no_length, no_length))
 first_box (b ∷ _) = b
 
 -- How wide the rest of the word is, in 64000ths of a pixel, from the events after one of its characters, their

@@ -24,7 +24,9 @@
 --
 -- `sizes` takes a tree with its links, the two style sheets, the tree's font sizes and a property's number:
 -- 1 `width`, 2 `height`, 3 `margin-top`, 4 `margin-right`, 5 `margin-bottom`,
--- 6 `margin-left`, 7 `padding-top`, 8 `padding-right`, 9 `padding-bottom`, 10 `padding-left`.
+-- 6 `margin-left`, 7 `padding-top`, 8 `padding-right`, 9 `padding-bottom`, 10 `padding-left`,
+-- 11 to 14 the widths of the borders, 15 `min-width`, 16 `max-width`, 17 `min-height` and
+-- 18 `max-height`, where `none` is written (6, false, 0).
 -- For each event that starts an element it gives the property's computed value as
 -- `values.length` writes one: `auto`, a length or a percentage. A length in em is that many
 -- of the element's font size, and one in rem of the first element's. `inherit` takes the
@@ -336,12 +338,34 @@ border_bottom_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 �
 abbrev pub border_left_style_word : List ℕ
 border_left_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
 
+abbrev pub content_box_word : List ℕ
+content_box_word = (99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 98 ∷ 111 ∷ 120 ∷ [])
+
+abbrev pub border_box_word : List ℕ
+border_box_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 120 ∷ [])
+
+abbrev pub box_sizing_word : List ℕ
+box_sizing_word = (98 ∷ 111 ∷ 120 ∷ 45 ∷ 115 ∷ 105 ∷ 122 ∷ 105 ∷ 110 ∷ 103 ∷ [])
+
+abbrev pub min_width_word : List ℕ
+min_width_word = (109 ∷ 105 ∷ 110 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub max_width_word : List ℕ
+max_width_word = (109 ∷ 97 ∷ 120 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub min_height_word : List ℕ
+min_height_word = (109 ∷ 105 ∷ 110 ∷ 45 ∷ 104 ∷ 101 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub max_height_word : List ℕ
+max_height_word = (109 ∷ 97 ∷ 120 ∷ 45 ∷ 104 ∷ 101 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
 abbrev pub medium_word : List ℕ
 medium_word = (109 ∷ 101 ∷ 100 ∷ 105 ∷ 117 ∷ 109 ∷ [])
 
 -- A `border-style` keyword: 1 `none`, 2 `hidden`, 3 `dotted`, 4 `dashed`, 5 `solid`, 6 `double`,
 -- 7 `groove`, 8 `ridge`, 9 `inset`, 10 `outset`, 30 to 34 the ones that every property takes,
--- and 0 for any other.
+-- and 0 for any other. The keywords of `box-sizing` are read here too: 11 `content-box` and
+-- 12 `border-box`.
 abbrev pub stroke_word : List Node → ℕ
 stroke_word rest =
     (cond (spelled none_word rest) 1
@@ -354,11 +378,13 @@ stroke_word rest =
     (cond (spelled ridge_word rest) 8
     (cond (spelled inset_word rest) 9
     (cond (spelled outset_word rest) 10
+    (cond (spelled content_box_word rest) 11
+    (cond (spelled border_box_word rest) 12
     (cond (spelled inherit_word rest) 30
     (cond (spelled initial_word rest) 31
     (cond (spelled unset_word rest) 32
     (cond (spelled revert_word rest) 33
-    (cond (spelled revert_layer_word rest) 34 0)))))))))))))))
+    (cond (spelled revert_layer_word rest) 34 0)))))))))))))))))
 
 abbrev pub stroked : List Node → ℕ
 stroked [] = 0
@@ -390,9 +416,10 @@ styles rest =
     (cond (names border_right_style_word rest) true
       (cond (names border_bottom_style_word rest) true (names border_left_style_word rest)))
 
--- What a declaration's name asks of a length: 1 `width` and `height`, which can be `auto` and
--- not negative, 2 a margin, which can be both, 3 a padding, which can be neither, 4 a
--- border's width, which can be neither, nor a percentage, 0 another name.
+-- What a declaration's name asks of a length: 1 `width`, `height`, `min-width` and
+-- `min-height`, which can be `auto` and not negative, 2 a margin, which can be both, 3 a
+-- padding, which can be neither, 4 a border's width, which can be neither, nor a percentage,
+-- 5 `max-width` and `max-height`, which are as a padding or `none`, 0 another name.
 abbrev pub group : List Node → ℕ
 group rest =
   (cond (names width_word rest) 1
@@ -408,7 +435,11 @@ group rest =
     (cond (names border_top_width_word rest) 4
     (cond (names border_right_width_word rest) 4
     (cond (names border_bottom_width_word rest) 4
-    (cond (names border_left_width_word rest) 4 0))))))))))))))
+    (cond (names border_left_width_word rest) 4
+    (cond (names min_width_word rest) 1
+    (cond (names min_height_word rest) 1
+    (cond (names max_width_word rest) 5
+    (cond (names max_height_word rest) 5 0))))))))))))))))))
 
 -- Whether a value is a length that the group takes.
 abbrev pub allowed : ℕ → Length → Bool
@@ -516,6 +547,10 @@ tinted rest =
     (cond (names border_right_color_word rest) true
       (cond (names border_bottom_color_word rest) true (names border_left_color_word rest)))
 
+-- Whether a keyword is one that `border-style` takes.
+abbrev pub sound : ℕ → Bool
+sound k = cond (eqb k 0) false (cond (eqb k 11) false (cond (eqb k 12) false true))
+
 -- Whether a declaration can stay: its value is one that its property takes, or the property
 -- is none of these.
 abbrev pub fine : List Node → Bool
@@ -523,9 +558,11 @@ fine rest =
   cond (names display_word rest) (cond (eqb (value rest) 0) false true)
     (cond (names font_size_word rest) (cond (eqb (pitch (past rest)).0 0) false true)
     (cond (cond (names background_word rest) true (cond (names color_word rest) true (tinted rest))) (cond (eqb (tint (past rest)).0 0) false true)
-    (cond (styles rest) (cond (eqb (lined rest) 0) false true)
+    (cond (styles rest) (sound (lined rest))
+    (cond (names box_sizing_word rest) (leb 11 (lined rest))
       (cond (eqb (group rest) 0) true
-        (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest))))))))
+        (cond (eqb (group rest) 5) (cond (eqb (value rest) 1) true (allowed 3 (measure (past rest))))
+          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest))))))))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
 dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
@@ -615,12 +652,21 @@ name_of which =
     (cond (eqb which 11) border_top_width_word
     (cond (eqb which 12) border_right_width_word
     (cond (eqb which 13) border_bottom_width_word
-    (cond (eqb which 14) border_left_width_word []))))))))))))))
+    (cond (eqb which 14) border_left_width_word
+    (cond (eqb which 15) min_width_word
+    (cond (eqb which 16) max_width_word
+    (cond (eqb which 17) min_height_word
+    (cond (eqb which 18) max_height_word []))))))))))))))))))
 
--- What a property is with no declaration: `auto` for `width` and `height`, `medium` for a
--- border's width, and zero.
+-- What a property is with no declaration: `auto` for `width`, `height`, `min-width` and
+-- `min-height`, `none`, which is written (6, false, 0), for `max-width` and `max-height`,
+-- `medium` for a border's width, and zero.
 abbrev pub initial : ℕ → Length
-initial which = cond (leb which 2) (1, false, 0) (cond (leb 11 which) (2, false, 192) (2, false, 0))
+initial which =
+  cond (leb which 2) (1, false, 0)
+    (cond (eqb which 15) (1, false, 0)
+      (cond (eqb which 17) (1, false, 0)
+        (cond (leb 15 which) (6, false, 0) (cond (leb 11 which) (2, false, 192) (2, false, 0)))))
 
 abbrev pub first_length : List Length → Length
 first_length [] = (0, false, 0)
@@ -634,7 +680,9 @@ held which out id = cond (eqb id 0) (initial which) (first_length (drop (id - 1)
 abbrev pub declared : ℕ → List Node → ℕ → Length
 declared which sheet place =
   cond (eqb place 0) (0, false, 0)
-    (cond (leb 11 which) (edge (past (drop place sheet))) (measure (past (drop place sheet))))
+    (cond (leb 15 which)
+      (cond (eqb (value (drop place sheet)) 1) (6, false, 0) (measure (past (drop place sheet))))
+      (cond (leb 11 which) (edge (past (drop place sheet))) (measure (past (drop place sheet)))))
 
 abbrev pub first_number : List ℕ → ℕ
 first_number [] = 0
@@ -711,7 +759,7 @@ fixed l size root =
 
 -- What the user agent's declaration `u` says, or the initial length.
 abbrev pub plain : ℕ → Length → Length
-plain which u = cond (cond (leb 1 u.0) (leb u.0 5) false) u (initial which)
+plain which u = cond (cond (leb 1 u.0) (leb u.0 6) false) u (initial which)
 
 -- An element's length, from the author's declaration `l`, the user agent's `u` and the
 -- parent's length. `initial` and `unset` give the initial length, since none of these
@@ -719,7 +767,7 @@ plain which u = cond (cond (leb 1 u.0) (leb u.0 5) false) u (initial which)
 -- `revert-layer`, the user agent's stands.
 abbrev pub resolve : ℕ → Length → Length → Length → Length
 resolve which l u parent =
-  cond (cond (leb 1 l.0) (leb l.0 5) false) l
+  cond (cond (leb 1 l.0) (leb l.0 6) false) l
     (cond (eqb l.0 30) parent
       (cond (cond (eqb l.0 31) true (eqb l.0 32)) (initial which) (plain which u)))
 
@@ -747,25 +795,28 @@ sizes tree links ua author fonts which =
   sized which (ready ua) (ready author) [] tree links
     (winners tree links (ready author) (name_of which)) (winners tree links (ready ua) (name_of which)) fonts (base tree fonts)
 
--- The name of a side's `border-style`: 1 top, 2 right, 3 bottom, 4 left.
+-- The name of a side's `border-style`: 1 top, 2 right, 3 bottom, 4 left. And 5 is
+-- `box-sizing`, whose keyword goes the same way.
 abbrev pub style_of : ℕ → List ℕ
 style_of side =
   cond (eqb side 1) border_top_style_word
     (cond (eqb side 2) border_right_style_word
       (cond (eqb side 3) border_bottom_style_word
-        (cond (eqb side 4) border_left_style_word [])))
+        (cond (eqb side 4) border_left_style_word
+          (cond (eqb side 5) box_sizing_word []))))
 
 -- The `border-style` keyword of the declaration at a place.
 abbrev pub trim : List Node → ℕ → ℕ
 trim sheet place = cond (eqb place 0) 0 (lined (drop place sheet))
 
 -- A side's `border-style`, from the author's keyword `a`, the user agent's `u` and the
--- parent's: `none` unless one of them says otherwise.
+-- parent's: `none` unless one of them says otherwise. For `box-sizing` that 1 stands for
+-- `content-box`: only 12 is `border-box`.
 abbrev pub stroke : ℕ → ℕ → ℕ → ℕ
 stroke a u parent =
-  cond (cond (leb 1 a) (leb a 10) false) a
+  cond (cond (leb 1 a) (leb a 12) false) a
     (cond (eqb a 30) parent
-      (cond (cond (eqb a 31) true (eqb a 32)) 1 (cond (cond (leb 1 u) (leb u 10) false) u 1)))
+      (cond (cond (eqb a 31) true (eqb a 32)) 1 (cond (cond (leb 1 u) (leb u 12) false) u 1)))
 
 abbrev pub hem : List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
 hem ua author out e links ours us =
@@ -779,7 +830,8 @@ hems ua author out (e ∷ rest) links ours us =
   hem ua author out e links ours us
     ∷ hems ua author (out ++ (hem ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
 
--- For each event of a tree, the `border-style` keyword of a side of the element that starts there, and 0 otherwise.
+-- For each event of a tree, the `border-style` keyword of a side of the element that starts
+-- there, and 0 otherwise. With 5 for the side, the keyword is the element's `box-sizing`.
 abbrev pub lines : List Event → List Link → List Node → List Node → ℕ → List ℕ
 lines tree links ua author side =
   hems (ready ua) (ready author) [] tree links
@@ -812,9 +864,24 @@ edges (t ∷ top) right bottom left =
   (t, first_length right, first_length bottom, first_length left)
     ∷ edges top (drop 1 right) (drop 1 bottom) (drop 1 left)
 
--- What layout needs of an element: (display, width, height, margin, padding, border).
+-- How an element's sizes are bounded: (`box-sizing`, `min-width`, `max-width`, `min-height`,
+-- `max-height`). The first is 12 for `border-box`.
+abbrev pub Limits : Type 0
+Limits = ℕ × Length × Length × Length × Length
+
+abbrev pub bounds : List ℕ → List Length → List Length → List Length → List Length → List Limits
+bounds [] least most low high = []
+bounds (k ∷ kinds) least most low high =
+  (k, first_length least, first_length most, first_length low, first_length high)
+    ∷ bounds kinds (drop 1 least) (drop 1 most) (drop 1 low) (drop 1 high)
+
+abbrev pub first_limits : List Limits → Limits
+first_limits [] = (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0))
+first_limits (l ∷ _) = l
+
+-- What layout needs of an element: (display, width, height, margin, padding, border, limits).
 abbrev pub Box : Type 0
-Box = ℕ × Length × Length × Edges × Edges × Edges
+Box = ℕ × Length × Length × Edges × Edges × Edges × Limits
 
 abbrev pub no_length : Length
 no_length = (0, false, 0)
@@ -823,11 +890,11 @@ abbrev pub first_edges : List Edges → Edges
 first_edges [] = (no_length, no_length, no_length, no_length)
 first_edges (e ∷ _) = e
 
-abbrev pub pack : List ℕ → List Length → List Length → List Edges → List Edges → List Edges → List Box
-pack [] widths heights margins paddings borders = []
-pack (d ∷ shown) widths heights margins paddings borders =
-  (d, first_length widths, first_length heights, first_edges margins, first_edges paddings, first_edges borders)
-    ∷ pack shown (drop 1 widths) (drop 1 heights) (drop 1 margins) (drop 1 paddings) (drop 1 borders)
+abbrev pub pack : List ℕ → List Length → List Length → List Edges → List Edges → List Edges → List Limits → List Box
+pack [] widths heights margins paddings borders limits = []
+pack (d ∷ shown) widths heights margins paddings borders limits =
+  (d, first_length widths, first_length heights, first_edges margins, first_edges paddings, first_edges borders, first_limits limits)
+    ∷ pack shown (drop 1 widths) (drop 1 heights) (drop 1 margins) (drop 1 paddings) (drop 1 borders) (drop 1 limits)
 
 -- For each event of a tree, the display and the box lengths of the element that starts there.
 abbrev pub boxes : List Event → List Link → List Node → List Node → List Box
@@ -837,6 +904,8 @@ boxes tree links ua author =
     (edges (sizes tree links ua author (fonts tree links ua author) 7) (sizes tree links ua author (fonts tree links ua author) 8) (sizes tree links ua author (fonts tree links ua author) 9) (sizes tree links ua author (fonts tree links ua author) 10))
     (edges (rims tree links ua author (fonts tree links ua author) 1) (rims tree links ua author (fonts tree links ua author) 2)
       (rims tree links ua author (fonts tree links ua author) 3) (rims tree links ua author (fonts tree links ua author) 4))
+    (bounds (lines tree links ua author 5) (sizes tree links ua author (fonts tree links ua author) 15) (sizes tree links ua author (fonts tree links ua author) 16)
+      (sizes tree links ua author (fonts tree links ua author) 17) (sizes tree links ua author (fonts tree links ua author) 18))
 
 -- The color of the declaration at a place, as `values.color` gives it, or not one for no place.
 abbrev pub stated : List Node → ℕ → ℕ × ℕ

@@ -292,6 +292,12 @@ fn stroke_word(rest: &[Node]) -> u8
     if spelled(b"outset", rest) {
         return 10;
     }
+    if spelled(b"content-box", rest) {
+        return 11;
+    }
+    if spelled(b"border-box", rest) {
+        return 12;
+    }
     if spelled(b"inherit", rest) {
         return 30;
     }
@@ -429,6 +435,18 @@ fn group(rest: &[Node]) -> u8
     if names(b"border-left-width", rest) {
         return 4;
     }
+    if names(b"min-width", rest) {
+        return 1;
+    }
+    if names(b"min-height", rest) {
+        return 1;
+    }
+    if names(b"max-width", rest) {
+        return 5;
+    }
+    if names(b"max-height", rest) {
+        return 5;
+    }
     0
 }
 
@@ -555,6 +573,18 @@ fn tinted(rest: &[Node]) -> bool
     names(b"border-left-color", rest)
 }
 
+fn sound(k: u8) -> bool
+    ensures { result ≡ specs.sound k }
+{
+    if k == 0 {
+        return false;
+    }
+    if k == 11 {
+        return false;
+    }
+    k != 12
+}
+
 fn fine(rest: &[Node]) -> bool
     ensures { result ≡ specs.fine rest.now }
 {
@@ -568,11 +598,20 @@ fn fine(rest: &[Node]) -> bool
         return values::color(past(rest)).0 != 0;
     }
     if styles(rest) {
-        return lined(rest) != 0;
+        return sound(lined(rest));
+    }
+    if names(b"box-sizing", rest) {
+        return lined(rest) >= 11;
     }
     let g = group(rest);
     if g == 0 {
         return true;
+    }
+    if g == 5 {
+        if value(rest) == 1 {
+            return true;
+        }
+        return allowed(3, values::length(past(rest)));
     }
     if g == 4 {
         return allowed(g, edge(past(rest)));
@@ -814,14 +853,29 @@ fn name_of(which: u8) -> &'static [u8]
     if which == 14 {
         return b"border-left-width";
     }
+    if which == 15 {
+        return b"min-width";
+    }
+    if which == 16 {
+        return b"max-width";
+    }
+    if which == 17 {
+        return b"min-height";
+    }
+    if which == 18 {
+        return b"max-height";
+    }
     b""
 }
 
 fn initial(which: u8) -> Length
     ensures { result ≡ specs.initial which }
 {
-    if which <= 2 {
+    if which <= 2 || which == 15 || which == 17 {
         return (1, false, 0);
+    }
+    if which >= 15 {
+        return (6, false, 0);
     }
     if which >= 11 {
         return (2, false, 192);
@@ -861,6 +915,12 @@ fn declared(which: u8, sheet: &[Node], place: usize) -> Length
 {
     if place == 0 {
         return (0, false, 0);
+    }
+    if which >= 15 {
+        if value(beyond(sheet, place)) == 1 {
+            return (6, false, 0);
+        }
+        return values::length(past(beyond(sheet, place)));
     }
     if which >= 11 {
         return edge(past(beyond(sheet, place)));
@@ -1035,13 +1095,13 @@ fn fixed(l: Length, size: u32, root: u32) -> Length
 fn plain(which: u8, u: Length) -> Length
     ensures { result ≡ specs.plain which u }
 {
-    if u.0 >= 1 && u.0 <= 5 { u } else { initial(which) }
+    if u.0 >= 1 && u.0 <= 6 { u } else { initial(which) }
 }
 
 fn resolve(which: u8, l: Length, u: Length, parent: Length) -> Length
     ensures { result ≡ specs.resolve which l u parent }
 {
-    if l.0 >= 1 && l.0 <= 5 {
+    if l.0 >= 1 && l.0 <= 6 {
         return l;
     }
     if l.0 == 30 {
@@ -1178,6 +1238,9 @@ fn style_of(side: u8) -> &'static [u8]
     if side == 4 {
         return b"border-left-style";
     }
+    if side == 5 {
+        return b"box-sizing";
+    }
     b""
 }
 
@@ -1193,7 +1256,7 @@ fn trim(sheet: &[Node], place: usize) -> u8
 fn stroke(a: u8, u: u8, parent: u8) -> u8
     ensures { result ≡ specs.stroke a u parent }
 {
-    if a >= 1 && a <= 10 {
+    if a >= 1 && a <= 12 {
         return a;
     }
     if a == 30 {
@@ -1202,7 +1265,7 @@ fn stroke(a: u8, u: u8, parent: u8) -> u8
     if a == 31 || a == 32 {
         return 1;
     }
-    if u >= 1 && u <= 10 { u } else { 1 }
+    if u >= 1 && u <= 12 { u } else { 1 }
 }
 
 fn hem(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
@@ -1234,7 +1297,7 @@ fn hems(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &
 }
 
 /// For each event of a tree, the `border-style` keyword of a side of the element that starts there, as
-/// `specs.lines` says. The sides are 1 top, 2 right, 3 bottom and 4 left.
+/// `specs.lines` says. The sides are 1 top, 2 right, 3 bottom and 4 left, and 5 gives `box-sizing`.
 pub fn lines(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], side: u8) -> Vec<u8>
     ensures { result ≡ specs.lines tree.now links.now ua.now author.now side }
 {
@@ -1286,8 +1349,47 @@ pub fn rims(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts:
 /// The four lengths of a margin, a padding or a border: top, right, bottom, left.
 pub type Edges = (Length, Length, Length, Length);
 
-/// What layout needs of an element: (display, width, height, margin, padding, border).
-pub type Box = (u8, Length, Length, Edges, Edges, Edges);
+/// How an element's sizes are bounded: (`box-sizing`, `min-width`, `max-width`, `min-height`, `max-height`).
+pub type Limits = (u8, Length, Length, Length, Length);
+
+/// What layout needs of an element: (display, width, height, margin, padding, border, limits).
+pub type Box = (u8, Length, Length, Edges, Edges, Edges, Limits);
+
+fn bounds(kinds: &[u8], least: &[Length], most: &[Length], low: &[Length], high: &[Length]) -> Vec<Limits>
+    ensures { result ≡ specs.bounds kinds.now least.now most.now low.now high.now }
+{
+    let mut out: Vec<Limits> = Vec::new();
+    let mut leasts = least;
+    let mut mosts = most;
+    let mut lows = low;
+    let mut highs = high;
+    for &k in kinds {
+        out.push((k, first_length(leasts), first_length(mosts), first_length(lows), first_length(highs)));
+        leasts = lengths_from(leasts, 1);
+        mosts = lengths_from(mosts, 1);
+        lows = lengths_from(lows, 1);
+        highs = lengths_from(highs, 1);
+    }
+    out
+}
+
+fn first_limits(all: &[Limits]) -> Limits
+    ensures { result ≡ specs.first_limits all.now }
+{
+    match all.split_first() {
+        Some((&l, _)) => l,
+        None => (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+    }
+}
+
+fn later_limits(all: &[Limits]) -> &[Limits]
+    ensures { result.now ≡ drop 1 all.now }
+{
+    match all.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
 
 fn edges(top: &[Length], right: &[Length], bottom: &[Length], left: &[Length]) -> Vec<Edges>
     ensures { result ≡ specs.edges top.now right.now bottom.now left.now }
@@ -1323,8 +1425,8 @@ fn later_edges(all: &[Edges]) -> &[Edges]
     }
 }
 
-fn pack(shown: &[u8], widths: &[Length], heights: &[Length], margins: &[Edges], paddings: &[Edges], borders: &[Edges]) -> Vec<Box>
-    ensures { result ≡ specs.pack shown.now widths.now heights.now margins.now paddings.now borders.now }
+fn pack(shown: &[u8], widths: &[Length], heights: &[Length], margins: &[Edges], paddings: &[Edges], borders: &[Edges], limits: &[Limits]) -> Vec<Box>
+    ensures { result ≡ specs.pack shown.now widths.now heights.now margins.now paddings.now borders.now limits.now }
 {
     let mut out: Vec<Box> = Vec::new();
     let mut ws = widths;
@@ -1332,8 +1434,10 @@ fn pack(shown: &[u8], widths: &[Length], heights: &[Length], margins: &[Edges], 
     let mut ms = margins;
     let mut ps = paddings;
     let mut bs = borders;
+    let mut ls = limits;
     for &d in shown {
-        out.push((d, first_length(ws), first_length(hs), first_edges(ms), first_edges(ps), first_edges(bs)));
+        out.push((d, first_length(ws), first_length(hs), first_edges(ms), first_edges(ps), first_edges(bs), first_limits(ls)));
+        ls = later_limits(ls);
         bs = later_edges(bs);
         ws = lengths_from(ws, 1);
         hs = lengths_from(hs, 1);
@@ -1367,7 +1471,13 @@ pub fn boxes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Ve
     let k = rims(tree, links, ua, author, fonts, 3);
     let l = rims(tree, links, ua, author, fonts, 4);
     let borders = edges(i.as_slice(), j.as_slice(), k.as_slice(), l.as_slice());
-    pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice(), borders.as_slice())
+    let sizing = lines(tree, links, ua, author, 5);
+    let m = sizes(tree, links, ua, author, fonts, 15);
+    let n = sizes(tree, links, ua, author, fonts, 16);
+    let o = sizes(tree, links, ua, author, fonts, 17);
+    let q = sizes(tree, links, ua, author, fonts, 18);
+    let limits = bounds(sizing.as_slice(), m.as_slice(), n.as_slice(), o.as_slice(), q.as_slice());
+    pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice(), borders.as_slice(), limits.as_slice())
 }
 
 fn color_of(side: u8) -> &'static [u8]

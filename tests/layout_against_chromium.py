@@ -15,7 +15,8 @@ keeps a font size as a floating-point number and the spec in 64000ths of a pixel
 the spec reads, and lengths in em and rem go by them. The spec is given each page inside an `html` element, whose
 font size rem goes by; that element's own box isn't compared, because the spec lays it out as any block.
 
-Borders have widths and styles, and a border with no style has no width.
+Borders have widths and styles, and a border with no style has no width. The sheets also set `box-sizing`,
+`min-width`, `max-width`, `min-height` and `max-height`, the last two never as a percentage.
 
 The cases have top and bottom margins, which collapse: between blocks, into a parent, and through empty blocks and
 empty elements with no box. They stay inside what the spec says it covers: no text, no negative margins, no
@@ -94,9 +95,20 @@ def sheet():
                                   "border-right-width", "border-top-style", "border-top-style", "border-bottom-style", "border-bottom-style",
                                   "border-left-style", "border-right-style", "width", "width", "height", "margin-left", "margin-right", "margin-top", "margin-top", "margin-bottom",
                                   "margin-bottom", "padding-top", "padding-right",
-                                  "padding-bottom", "padding-left", "display", "margin", "padding", "padding"])
+                                  "padding-bottom", "padding-left", "display", "margin", "padding", "padding",
+                                  "box-sizing", "box-sizing", "min-width", "max-width", "max-width", "min-height", "min-height", "max-height"])
             if name.endswith("-style"):
                 value = random.choice(["solid", "solid", "dotted", "double", "none", "hidden", "inherit", "bogus", "initial", "SOLID", "revert"])
+            elif name == "box-sizing":
+                value = random.choice(["border-box", "border-box", "border-box", "content-box", "inherit", "bogus", "initial", "BORDER-BOX"])
+            elif name == "min-width":
+                value = random.choice([length(True), length(True), "none", "-5px"])
+            elif name == "max-width":
+                value = random.choice([length(False), length(False), length(False), "none", "auto", "-5px", "inherit"])
+            elif name == "min-height":
+                value = random.choice([length(True, percent=False), length(True, percent=False), "none", "50px", "inherit"])
+            elif name == "max-height":
+                value = random.choice([length(False, percent=False), length(False, percent=False), "none", "auto", "0", "30px"])
             elif name.startswith("border"):
                 value = random.choice(["thin", "medium", "thick", "1px", "4px", "10px", "0.5em", "2.5px", "0", "inherit", "10%", "auto", "-1px",
                                        "1rem", "initial"])

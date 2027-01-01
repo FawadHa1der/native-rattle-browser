@@ -10,7 +10,7 @@ use tokenizer::Event;
 use values::Length;
 
 /// An element that is open, as `specs.Frame` says.
-pub type Frame = (u8, usize, u32, u32, u32, u32, u8, u32, u32, u32, u32, u32);
+pub type Frame = (u8, usize, u32, u32, u32, u32, (u8, u32, u32), u32, u32, u32, u32, u32);
 
 /// (id, x, y, width, height) of a block, in 64ths of a pixel.
 pub type Rect = (usize, u32, u32, u32, u32);
@@ -78,16 +78,80 @@ fn is_auto(l: Length) -> bool
     l.0 == 1
 }
 
+fn most(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.most a b }
+{
+    if a < b { b } else { a }
+}
+
+fn less(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.less a b }
+{
+    if a < b { a } else { b }
+}
+
+fn inner(b: Box, size: u32, inside: u32) -> u32
+    ensures { result ≡ specs.inner b size inside }
+{
+    if b.6.0 == 12 { minus(size, inside) } else { size }
+}
+
+fn across(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.across b cw }
+{
+    plus(left_in(b, cw), right_in(b, cw))
+}
+
+fn along(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.along b cw }
+{
+    plus(top_in(b, cw), bottom_in(b, cw))
+}
+
+fn tentative(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.tentative b cw }
+{
+    if is_auto(b.1) {
+        return minus(minus(minus(minus(cw, part(b.3.3, cw)), part(b.3.1, cw)), left_in(b, cw)), right_in(b, cw));
+    }
+    inner(b, part(b.1, cw), across(b, cw))
+}
+
+fn limited(l: Length) -> bool
+    ensures { result ≡ specs.limited l }
+{
+    l.0 == 2 || l.0 == 3
+}
+
+fn content_width(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.content_width b cw }
+{
+    let least = inner(b, part(b.6.1, cw), across(b, cw));
+    if limited(b.6.2) {
+        return most(least, less(tentative(b, cw), inner(b, part(b.6.2, cw), across(b, cw))));
+    }
+    most(least, tentative(b, cw))
+}
+
+fn fills(b: Box, cw: u32) -> bool
+    ensures { result ≡ specs.fills b cw }
+{
+    if is_auto(b.1) {
+        return content_width(b, cw) == tentative(b, cw);
+    }
+    false
+}
+
 fn free(b: Box, cw: u32) -> u32
     ensures { result ≡ specs.free b cw }
 {
-    minus(minus(minus(cw, part(b.1, cw)), left_in(b, cw)), right_in(b, cw))
+    minus(minus(minus(cw, content_width(b, cw)), left_in(b, cw)), right_in(b, cw))
 }
 
 fn margin_left(b: Box, cw: u32) -> u32
     ensures { result ≡ specs.margin_left b cw }
 {
-    if is_auto(b.1) {
+    if fills(b, cw) {
         return part(b.3.3, cw);
     }
     if is_auto(b.3.3) {
@@ -99,13 +163,22 @@ fn margin_left(b: Box, cw: u32) -> u32
     part(b.3.3, cw)
 }
 
-fn content_width(b: Box, cw: u32) -> u32
-    ensures { result ≡ specs.content_width b cw }
+fn low(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.low b cw }
 {
-    if is_auto(b.1) {
-        return minus(minus(minus(minus(cw, part(b.3.3, cw)), part(b.3.1, cw)), left_in(b, cw)), right_in(b, cw));
-    }
-    part(b.1, cw)
+    if b.6.3.0 == 2 { inner(b, b.6.3.2, along(b, cw)) } else { 0 }
+}
+
+fn high(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.high b cw }
+{
+    if b.6.4.0 == 2 { inner(b, b.6.4.2, along(b, cw)) } else { 4000000000 }
+}
+
+fn bound(lo: u32, hi: u32, v: u32) -> u32
+    ensures { result ≡ specs.bound lo hi v }
+{
+    most(lo, less(v, hi))
 }
 
 fn head(view: u32, stack: &[Frame]) -> Frame
@@ -113,7 +186,7 @@ fn head(view: u32, stack: &[Frame]) -> Frame
 {
     match stack.split_first() {
         Some((&f, _)) => f,
-        None => (1, 0, 0, view, 0, 0, 0, 0, 0, 0, 0, view),
+        None => (1, 0, 0, view, 0, 0, (0, 0, 4000000000), 0, 0, 0, 0, view),
     }
 }
 
@@ -131,7 +204,7 @@ fn parent(stack: &[Frame], view: u32) -> Frame
 {
     let n = stack.len();
     if n == 0 {
-        return (1, 0, 0, view, 0, 0, 0, 0, 0, 0, 0, view);
+        return (1, 0, 0, view, 0, 0, (0, 0, 4000000000), 0, 0, 0, 0, view);
     }
     head(view, beyond(stack, n - 1))
 }
@@ -140,12 +213,6 @@ fn blockish(d: u8) -> bool
     ensures { result ≡ specs.blockish d }
 {
     d == 2 || d == 5 || d == 20
-}
-
-fn most(a: u32, b: u32) -> u32
-    ensures { result ≡ specs.most a b }
-{
-    if a < b { b } else { a }
 }
 
 /// Where the page goes on, as `specs.Pen` says: (y, width taken, the space that waits, a word goes on, the margin
@@ -196,6 +263,8 @@ fn block(id: usize, b: Box, p: Frame, top: u32, sort: u8) -> Frame
     let left = plus(p.2, margin_left(b, p.3));
     let width = content_width(b, p.3);
     let fixed: u8 = if b.2.0 == 2 { 1 } else { 0 };
+    let lo = low(b, p.3);
+    let hi = high(b, p.3);
     (
         sort,
         id,
@@ -203,8 +272,8 @@ fn block(id: usize, b: Box, p: Frame, top: u32, sort: u8) -> Frame
         width,
         top,
         plus(top, top_in(b, p.3)),
-        fixed,
-        part(b.2, 0),
+        (fixed, lo, hi),
+        bound(lo, hi, inner(b, part(b.2, 0), along(b, p.3))),
         bottom_in(b, p.3),
         part(b.3.2, p.3),
         left,
@@ -270,7 +339,7 @@ fn opened(id: usize, b: Box, p: Frame, pen: Pen, lift: u32) -> (Frame, Pen)
     ensures { result ≡ specs.opened id b p pen lift }
 {
     if p.0 == 3 || b.0 == 1 {
-        return ((3, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), pen);
+        return ((3, id, 0, 0, 0, 0, (0, 0, 4000000000), 0, 0, 0, 0, 0), pen);
     }
     if blockish(b.0) {
         let padding = top_in(b, p.3);
@@ -283,7 +352,7 @@ fn opened(id: usize, b: Box, p: Frame, pen: Pen, lift: u32) -> (Frame, Pen)
         return (block(id, b, p, pen.0, 4), (pen.0, pen.1, pen.2, pen.3, margin, pen.5, pen.6));
     }
     let sort: u8 = if waiting(p) { 5 } else { 2 };
-    ((sort, p.1, p.2, p.3, plus(inl(p), 1), 0, 0, lift, 0, 0, 0, 0), joins(pen, lift))
+    ((sort, p.1, p.2, p.3, plus(inl(p), 1), 0, (0, 0, 4000000000), lift, 0, 0, 0, 0), joins(pen, lift))
 }
 
 fn settle(f: Frame, t: u32) -> Frame
@@ -302,10 +371,13 @@ fn through(f: Frame) -> bool
     ensures { result ≡ specs.through f }
 {
     if f.0 == 4 {
-        if f.6 == 1 && f.7 > 0 {
+        if f.6.0 == 1 && f.7 > 0 {
             return false;
         }
-        return !(f.8 > 0);
+        if f.8 > 0 {
+            return false;
+        }
+        return !(f.6.1 > 0);
     }
     false
 }
@@ -328,11 +400,32 @@ fn keeps(f: Frame) -> bool
     f.0 == 6 || f.8 > 0
 }
 
+fn natural(f: Frame, pen: Pen) -> u32
+    ensures { result ≡ specs.natural f pen }
+{
+    if keeps(f) {
+        return minus(plus(pen.0, pen.4), f.5);
+    }
+    minus(pen.0, f.5)
+}
+
+fn held(f: Frame, pen: Pen) -> bool
+    ensures { result ≡ specs.held f pen }
+{
+    if f.6.0 == 1 {
+        return true;
+    }
+    bound(f.6.1, f.6.2, natural(f, pen)) != natural(f, pen)
+}
+
 fn bottom(f: Frame, pen: Pen) -> u32
     ensures { result ≡ specs.bottom f pen }
 {
-    if f.6 == 1 {
+    if f.6.0 == 1 {
         return plus(plus(f.5, f.7), f.8);
+    }
+    if held(f, pen) {
+        return plus(plus(f.5, bound(f.6.1, f.6.2, natural(f, pen))), f.8);
     }
     if keeps(f) {
         return plus(plus(pen.0, pen.4), f.8);
@@ -343,7 +436,7 @@ fn bottom(f: Frame, pen: Pen) -> u32
 fn below(f: Frame, pen: Pen) -> Pen
     ensures { result ≡ specs.below f pen }
 {
-    if f.6 == 1 || keeps(f) {
+    if held(f, pen) || keeps(f) {
         return (bottom(f, pen), pen.1, pen.2, pen.3, f.9, pen.5, pen.6);
     }
     (pen.0, pen.1, pen.2, pen.3, most(pen.4, f.9), pen.5, pen.6)
@@ -441,6 +534,7 @@ fn first_box(boxes: &[Box]) -> Box
             ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
             ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
             ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+            (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
         ),
     }
 }
