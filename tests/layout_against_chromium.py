@@ -16,11 +16,12 @@ the spec reads, and lengths in em and rem go by them. The spec is given each pag
 font size rem goes by; that element's own box isn't compared, because the spec lays it out as any block.
 
 Borders have widths and styles, and a border with no style has no width. The sheets also set `box-sizing`,
-`min-width`, `max-width`, `min-height` and `max-height`, the last two never as a percentage.
+`min-width`, `max-width`, `min-height` and `max-height`. Heights are in percent too, which count where the parent's
+height is given, and for the `html` element, whose parent is the window, 600px high.
 
 The cases have top and bottom margins, which collapse: between blocks, into a parent, and through empty blocks and
-empty elements with no box. They stay inside what the spec says it covers: no text, no negative margins, no
-percentage heights, and no display but `block`, `inline`, `flow-root` and `none`. One thing is left out on purpose:
+empty elements with no box. They stay inside what the spec says it covers: no text, no negative margins,
+and no display but `block`, `inline`, `flow-root` and `none`. One thing is left out on purpose:
 an empty block whose margins collapse with its parent's top margin. CSS 2.1 puts its top at its parent's, and the
 spec puts it where it would be with a bottom border, so its own rectangle, which has no height, isn't compared.
 
@@ -84,6 +85,18 @@ def sheet():
     if random.random() < 0.3:
         out += f"html {{ font-size: {random.choice(['10px', '20px', '150%', 'larger', '2rem', 'x-small', '1.5em'])} }}\n"
     if random.random() < 0.3:
+        out += f"html {{ {random.choice(['height', 'height', 'min-height', 'max-height'])}: {random.choice(['100%', '100%', '50%', '300px', '10%'])} }}\n"
+    if random.random() < 0.2:
+        out += f"html, body {{ height: {random.choice(['100%', '100%', '50%'])} }}\n"
+    if random.random() < 0.2:
+        out += f"body {{ {random.choice(['height', 'min-height'])}: {random.choice(['100%', '50%', '200px'])} }}\n"
+    if random.random() < 0.4:
+        # A height that is given, and heights in percent that may go by it.
+        out += f"{random.choice(['div', 'div div', '.x', '.y', 'div > div', '[class]'])} {{ height: {random.choice(['100px', '240px', '50%', '10em'])} }}\n"
+        for _ in range(random.randint(1, 2)):
+            out += (f"{random.choice(['div div', 'div > div', '.x', '.y', '.z', 'div div div', 'div:first-child', 'span'])} "
+                    f"{{ {random.choice(['height', 'height', 'min-height', 'max-height'])}: {random.choice(['50%', '100%', '25%', '120%', '33.3%'])} }}\n")
+    if random.random() < 0.3:
         out += "span { display: block; " + random.choice(["", f"width: {length(True)}; ", f"padding-left: {length(False)}; "]) + "}\n"
     for _ in range(random.randint(0, 6)):
         selector = random.choice(["div", "div div", "div > div", ".x", ".y", ".z", "#a", "#b", "#c", "div.x", ".x .y", "div:first-child",
@@ -106,9 +119,9 @@ def sheet():
             elif name == "max-width":
                 value = random.choice([length(False), length(False), length(False), "none", "auto", "-5px", "inherit"])
             elif name == "min-height":
-                value = random.choice([length(True, percent=False), length(True, percent=False), "none", "50px", "inherit"])
+                value = random.choice([length(True), length(True), "none", "50px", "inherit"])
             elif name == "max-height":
-                value = random.choice([length(False, percent=False), length(False, percent=False), "none", "auto", "0", "30px"])
+                value = random.choice([length(False), length(False), "none", "auto", "0", "30px"])
             elif name.startswith("border"):
                 value = random.choice(["thin", "medium", "thick", "1px", "4px", "10px", "0.5em", "2.5px", "0", "inherit", "10%", "auto", "-1px",
                                        "1rem", "initial"])
@@ -126,7 +139,7 @@ def sheet():
             elif name == "display":
                 value = random.choice(["block", "block", "flow-root", "bogus"])
             elif name == "height":
-                value = length(True, percent=False)
+                value = length(True)
             else:
                 value = length(not name.startswith("padding"))
             declarations.append(f"{name}: {value}{random.choice(['', '', ' !important'])}")
@@ -232,7 +245,7 @@ from Spec.Style use boxes, fonts, is_start
 from Spec.Layout use layout, Rect
 
 agent : List Node
-agent = parse (pieces {number((crates / "style/ua.css").read_text() if real else "div{display:block}")})
+agent = parse (pieces {number((crates / "style/ua.css").read_text() if real else "div,html,body{display:block}")})
 
 -- Five numbers for each rectangle that has an id.
 listed : List Rect → List ℕ
@@ -241,7 +254,7 @@ listed (r ∷ rest) = cond (eqb r.0 0) (listed rest) (r.0 ∷ r.1 ∷ r.2 ∷ r.
 
 case : List Event → List ℕ → List ℕ
 case tree css =
-  listed (layout {VIEW * 64} tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
+  listed (layout ({VIEW * 64}, 38400) tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
 
 -- An id and a font size for each event that starts an element.
 starts : ℕ → List Event → List ℕ → List ℕ

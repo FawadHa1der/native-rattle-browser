@@ -252,7 +252,7 @@ listed (r ∷ rest) = r.0 ∷ r.1 ∷ r.2 ∷ r.3 ∷ r.4 ∷ listed rest
 
 case : List Event → List ℕ → List ℕ
 case tree css =
-  listed (layout {VIEW * 64} tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
+  listed (layout ({VIEW * 64}, 38400) tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
 
 pub cases : List (List ℕ)
 cases = [ {", ".join(terms)} ]

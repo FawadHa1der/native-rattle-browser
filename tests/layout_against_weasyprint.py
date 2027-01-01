@@ -182,7 +182,7 @@ listed (r ∷ rest) = cond (eqb r.0 0) (listed rest) (r.0 ∷ r.1 ∷ r.2 ∷ r.
 
 case : List Event → List ℕ → List ℕ
 case tree css =
-  listed (layout {VIEW * 64} tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
+  listed (layout ({VIEW * 64}, 38400) tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
 
 pub cases : List (List ℕ)
 cases = [ {", ".join(terms)} ]

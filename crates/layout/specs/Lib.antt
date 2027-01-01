@@ -1,6 +1,6 @@
 -- Block layout, after CSS 2.1, sections 10.3.3 and 10.6.3: where each block is and how big.
 --
--- `layout` takes the viewport's width, a tree, each event's box from `style::boxes` and each
+-- `layout` takes the viewport's width and height, a tree, each event's box from `style::boxes` and each
 -- event's font size from `style::fonts`. All
 -- sizes are in 64ths of a pixel. For each event that ends an element which is a block, it
 -- gives (id, x, y, width, height): the element's id, which is one more than the index of its
@@ -11,7 +11,9 @@
 -- stacked from the top of their parent's content. A width of `auto` fills the parent's
 -- content width less the margins and paddings. With a width, a left and right margin of
 -- `auto` share what is left, and a left one alone takes it all. A percentage, also of a
--- vertical margin or padding, is of the parent's content width. A height of `auto` is what
+-- vertical margin or padding, is of the parent's content width. A height in percent is of
+-- the parent's content height when that is given, as a length or so itself, and of the
+-- viewport's height at the top. A height of `auto` is what
 -- the children take. With `box-sizing: border-box` a width, a height and their limits are
 -- of the border box. `max-width` and then `min-width` bound the width, and a width that
 -- they change is as one that is given; `max-height` and `min-height` bound the height, and
@@ -39,7 +41,8 @@
 -- `line-height`, `br`, breaks inside a word or after a hyphen, and inline boxes, so an
 -- inline element's margins, paddings and sizes do nothing. An element with `display: none`
 -- in the middle of a word ends the word. A negative margin is zero. A percentage height is
--- `auto`, and a percentage `min-height` or `max-height` is as none. There are no floats,
+-- `auto` unless the parent's height is given, and then a percentage `min-height` or
+-- `max-height` is as none. There are no floats,
 -- positioning, tables, flex or grid. A size stops at 4000000000.
 
 pub mod Lemmas
@@ -137,13 +140,6 @@ margin_left b cw =
       (cond (is_auto b.3.1) (free b cw / 2) (minus (free b cw) (part b.3.1 cw)))
       (part b.3.3 cw))
 
--- The least and greatest content heights: a `min-height` and a `max-height` that are
--- lengths. A percentage is as none, and so is 0 and 4000000000, which no size is above.
-abbrev pub low : Box → ℕ → ℕ
-low b cw = cond (eqb b.6.3.0 2) (inner b b.6.3.2 (along b cw)) 0
-
-abbrev pub high : Box → ℕ → ℕ
-high b cw = cond (eqb b.6.4.0 2) (inner b b.6.4.2 (along b cw)) 4000000000
 
 -- A height between the two, where the least wins.
 abbrev pub bound : ℕ → ℕ → ℕ → ℕ
@@ -158,19 +154,24 @@ bound lo hi v = most lo (less v hi)
 -- still collapsing above the first thing inside. An element with no box has its block's
 -- content x and width, in place of a top, how many of its kind are open inside that block,
 -- itself among them, in place of a content top, the top that it passes on to its parent, in
--- place of an id, its block's, and in place of a height, the largest font size of its chain.
+-- place of an id, its block's, in place of a height, the largest font size of its chain, and
+-- in place of the least height, the height that its block gives percentages.
 abbrev pub Frame : Type 0
 Frame = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × (ℕ × ℕ × ℕ) × ℕ × ℕ × ℕ × ℕ × ℕ
 
-abbrev pub root : ℕ → Frame
-root view = (1, 0, 0, view, 0, 0, (0, 0, 4000000000), 0, 0, 0, 0, view)
+-- The viewport: its width and its height.
+abbrev pub View : Type 0
+View = ℕ × ℕ
 
-abbrev pub head : ℕ → List Frame → Frame
+abbrev pub root : View → Frame
+root view = (1, 0, 0, view.0, 0, 0, (1, 0, 4000000000), view.1, 0, 0, 0, view.0)
+
+abbrev pub head : View → List Frame → Frame
 head view [] = root view
 head view (f ∷ _) = f
 
 -- The innermost open element, or the viewport.
-abbrev pub parent : List Frame → ℕ → Frame
+abbrev pub parent : List Frame → View → Frame
 parent stack view = cond (eqb (length stack) 0) (root view) (head view (drop (length stack - 1) stack))
 
 abbrev pub blockish : ℕ → Bool
@@ -207,6 +208,28 @@ boxless f = cond (eqb f.0 2) true (eqb f.0 5)
 abbrev pub waiting : Frame → Bool
 waiting f = cond (eqb f.0 4) true (eqb f.0 5)
 
+-- Whether an open element gives its children a height that percentages go by: a block whose
+-- height is given, and the viewport. An element with no box passes on its block's.
+abbrev pub definite : Frame → Bool
+definite p = eqb p.6.0 1
+
+-- That height: a block's content height.
+abbrev pub extent : Frame → ℕ
+extent p = cond (boxless p) p.6.1 p.7
+
+-- Whether a height is given: a length, or a percentage of a height that is definite. Any
+-- other percentage is as `auto`, or as no limit.
+abbrev pub tall : Length → Frame → Bool
+tall l p = cond (eqb l.0 2) true (cond (eqb l.0 3) (definite p) false)
+
+-- The least and greatest content heights, from `min-height` and `max-height`. With none
+-- they are 0 and 4000000000, which no size is above.
+abbrev pub low : Box → Frame → ℕ
+low b p = cond (tall b.6.3 p) (inner b (part b.6.3 (extent p)) (along b p.3)) 0
+
+abbrev pub high : Box → Frame → ℕ
+high b p = cond (tall b.6.4 p) (inner b (part b.6.4 (extent p)) (along b p.3)) 4000000000
+
 -- A block that starts, with its kind and its top.
 abbrev pub block : ℕ → Box → Frame → ℕ → ℕ → Frame
 block id b p top sort =
@@ -215,8 +238,8 @@ block id b p top sort =
     content_width b p.3,
     top,
     plus top (top_in b p.3),
-    (cond (eqb b.2.0 2) 1 0, low b p.3, high b p.3),
-    bound (low b p.3) (high b p.3) (inner b (part b.2 0) (along b p.3)),
+    (cond (tall b.2 p) 1 0, low b p, high b p),
+    bound (low b p) (high b p) (inner b (part b.2 (extent p)) (along b p.3)),
     bottom_in b p.3,
     part b.3.2 p.3,
     plus p.2 (margin_left b p.3),
@@ -263,7 +286,7 @@ opened id b p pen lift =
         (block id b p (plus pen.0 (joined b p pen)) (cond (eqb b.0 20) 6 1),
          (plus (plus pen.0 (joined b p pen)) (top_in b p.3), pen.1, pen.2, pen.3, 0, pen.5, pen.6))
         (block id b p pen.0 4, (pen.0, pen.1, pen.2, pen.3, joined b p pen, pen.5, pen.6)))
-      ((cond (waiting p) 5 2, p.1, p.2, p.3, plus (inl p) 1, 0, (0, 0, 4000000000), lift, 0, 0, 0, 0), joins pen lift))
+      ((cond (waiting p) 5 2, p.1, p.2, p.3, plus (inl p) 1, 0, (cond (definite p) 1 0, extent p, 4000000000), lift, 0, 0, 0, 0), joins pen lift))
 
 -- An open element once its top is known, if it wasn't.
 abbrev pub settle : Frame → ℕ → Frame
@@ -349,7 +372,7 @@ abbrev pub pop : List Frame → List Frame
 pop stack = take (length stack - 1) stack
 
 -- The open elements with the innermost one's top made known, if that is asked for.
-abbrev pub relay : List Frame → ℕ → Bool → ℕ → List Frame
+abbrev pub relay : List Frame → View → Bool → ℕ → List Frame
 relay stack view flag t =
   cond (cond flag (ltb 0 (length stack)) false) (pop stack ++ (settle (parent stack view) t ∷ [])) stack
 
@@ -482,7 +505,7 @@ char _ = 0
 abbrev pub Moved : Type 0
 Moved = (List Frame × Pen) × (Rect × ℕ)
 
-abbrev pub step : ℕ → ℕ → Event → Box → List Event → List Box → List ℕ → ℕ → List ℕ → List Frame → Pen → Moved
+abbrev pub step : View → ℕ → Event → Box → List Event → List Box → List ℕ → ℕ → List ℕ → List Frame → Pen → Moved
 step view id e b rest boxes fonts size all stack pen =
   cond (is_start e)
     ((stack ++ ((opened id b (parent stack view) (before (parent stack view) b pen) (most (chain all (parent stack view)) size)).0 ∷ []),
@@ -502,7 +525,7 @@ step view id e b rest boxes fonts size all stack pen =
         ((stack, pen), (nothing, 0))))
 
 -- After the last event comes one more entry, which ends the line that may still be open.
-abbrev pub run : ℕ → ℕ → List Frame → Pen → List Event → List Box → List ℕ → List ℕ → List (Rect × ℕ)
+abbrev pub run : View → ℕ → List Frame → Pen → List Event → List Box → List ℕ → List ℕ → List (Rect × ℕ)
 run view id stack pen [] boxes fonts all = (nothing, shut pen) ∷ []
 run view id stack pen (e ∷ rest) boxes fonts all =
   (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (first_size fonts) all stack pen).1
@@ -511,8 +534,8 @@ run view id stack pen (e ∷ rest) boxes fonts all =
         rest (drop 1 boxes) (drop 1 fonts) all
 
 -- The blocks, and the characters at the tops of their lines.
-abbrev pub flow : ℕ → List Event → List Box → List ℕ → List (Rect × ℕ)
-flow view tree boxes fonts = run view 0 [] (0, 0, 0, false, 0, 0, false) tree boxes fonts fonts
+abbrev pub flow : ℕ → ℕ → List Event → List Box → List ℕ → List (Rect × ℕ)
+flow width height tree boxes fonts = run (width, height) 0 [] (0, 0, 0, false, 0, 0, false) tree boxes fonts fonts
 
 -- The largest font size of the line that is open after an entry: the next line's end tells it.
 abbrev pub ahead : List (Rect × ℕ) → ℕ
@@ -531,5 +554,5 @@ align (x ∷ rest) fonts = raised x.0 (ahead rest) (first_size fonts) ∷ align 
 
 -- For each event of a tree, the rectangle of the block that ends there, the cell of the
 -- character that is set there, or zeros. `fonts` are the tree's font sizes, from `style.fonts`.
-abbrev pub layout : ℕ → List Event → List Box → List ℕ → List Rect
-layout view tree boxes fonts = take (length tree) (align (flow view tree boxes fonts) fonts)
+abbrev pub layout : View → List Event → List Box → List ℕ → List Rect
+layout view tree boxes fonts = take (length tree) (align (flow view.0 view.1 tree boxes fonts) fonts)
