@@ -110,6 +110,12 @@ BUGS = [
     ("layout", "        plus(plus(width, part(b.4.3, p.3)), part(b.4.1, p.3)),", "        plus(width, part(b.4.3, p.3)),", "the right padding is left out of the width"),
     ("layout", "    ((2, id, p.2, p.3, 0, 0, 0, 0, 0, 0, 0, 0), y)", "    ((2, id, 0, p.3, 0, 0, 0, 0, 0, 0, 0, 0), y)",
      "a block inside an inline element starts at the viewport's edge"),
+    ("values", "        return (1, narrow(v * 256 + 255));", "        return (1, narrow(v * 256));", "`#rrggbb` is transparent"),
+    ("values", "        return (v / 256) * 17 * 16777216 + ((v / 16) % 16) * 17 * 65536 + (v % 16) * 17 * 256 + 255;",
+     "        return (v / 256) * 16 * 16777216 + ((v / 16) % 16) * 16 * 65536 + (v % 16) * 16 * 256 + 255;", "`#fff` is not quite white"),
+    ("values", "        if h == 16 {\n            ok = false;\n        }\n", "", "`#ggg` is a color"),
+    ("values", "    if d.0 && ended(12, after_chars(rest)) {", "    if d.0 {", "`#fff red` is read as `#fff`"),
+    ("values", "    if c >= 65 && c <= 70 {\n        return c - 55;", "    if c >= 65 && c <= 70 {\n        return c - 65;", "`A` is the digit zero"),
 ]
 
 

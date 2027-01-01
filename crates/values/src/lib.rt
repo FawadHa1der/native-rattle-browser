@@ -1,6 +1,7 @@
-//! Reading a declaration's value as a length.
+//! Reading a declaration's value as a length or as a color.
 //!
-//! `length` is proved equal to `specs.length`, which says what the numbers are and what isn't covered.
+//! `length` and `color` are proved equal to `specs.length` and `specs.color`, which say what the
+//! numbers are and what isn't covered.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -31,6 +32,9 @@ fn pkind(p: Piece) -> u8
         Piece::PercentEnd => 8,
         Piece::UnitStart => 9,
         Piece::DimensionEnd => 10,
+        Piece::Hash => 11,
+        Piece::HashId => 11,
+        Piece::HashEnd => 12,
         _ => 0,
     }
 }
@@ -347,6 +351,591 @@ pub fn length(value: &[Node]) -> Length
     ensures { result ≡ specs.length value.now }
 {
     read(unspace(value))
+}
+
+/// (kind, rgba), as `specs.color` says.
+pub type Color = (u8, u32);
+
+fn named(rest: &[Node]) -> Color
+    ensures { result ≡ specs.named rest.now }
+{
+    if spelled(4, b"aliceblue", rest) {
+        return (1, 4042850303);
+    }
+    if spelled(4, b"antiquewhite", rest) {
+        return (1, 4209760255);
+    }
+    if spelled(4, b"aqua", rest) {
+        return (1, 16777215);
+    }
+    if spelled(4, b"aquamarine", rest) {
+        return (1, 2147472639);
+    }
+    if spelled(4, b"azure", rest) {
+        return (1, 4043309055);
+    }
+    if spelled(4, b"beige", rest) {
+        return (1, 4126530815);
+    }
+    if spelled(4, b"bisque", rest) {
+        return (1, 4293182719);
+    }
+    if spelled(4, b"black", rest) {
+        return (1, 255);
+    }
+    if spelled(4, b"blanchedalmond", rest) {
+        return (1, 4293643775);
+    }
+    if spelled(4, b"blue", rest) {
+        return (1, 65535);
+    }
+    if spelled(4, b"blueviolet", rest) {
+        return (1, 2318131967);
+    }
+    if spelled(4, b"brown", rest) {
+        return (1, 2771004159);
+    }
+    if spelled(4, b"burlywood", rest) {
+        return (1, 3736635391);
+    }
+    if spelled(4, b"cadetblue", rest) {
+        return (1, 1604231423);
+    }
+    if spelled(4, b"chartreuse", rest) {
+        return (1, 2147418367);
+    }
+    if spelled(4, b"chocolate", rest) {
+        return (1, 3530104575);
+    }
+    if spelled(4, b"coral", rest) {
+        return (1, 4286533887);
+    }
+    if spelled(4, b"cornflowerblue", rest) {
+        return (1, 1687547391);
+    }
+    if spelled(4, b"cornsilk", rest) {
+        return (1, 4294499583);
+    }
+    if spelled(4, b"crimson", rest) {
+        return (1, 3692313855);
+    }
+    if spelled(4, b"cyan", rest) {
+        return (1, 16777215);
+    }
+    if spelled(4, b"darkblue", rest) {
+        return (1, 35839);
+    }
+    if spelled(4, b"darkcyan", rest) {
+        return (1, 9145343);
+    }
+    if spelled(4, b"darkgoldenrod", rest) {
+        return (1, 3095792639);
+    }
+    if spelled(4, b"darkgray", rest) {
+        return (1, 2846468607);
+    }
+    if spelled(4, b"darkgreen", rest) {
+        return (1, 6553855);
+    }
+    if spelled(4, b"darkgrey", rest) {
+        return (1, 2846468607);
+    }
+    if spelled(4, b"darkkhaki", rest) {
+        return (1, 3182914559);
+    }
+    if spelled(4, b"darkmagenta", rest) {
+        return (1, 2332068863);
+    }
+    if spelled(4, b"darkolivegreen", rest) {
+        return (1, 1433087999);
+    }
+    if spelled(4, b"darkorange", rest) {
+        return (1, 4287365375);
+    }
+    if spelled(4, b"darkorchid", rest) {
+        return (1, 2570243327);
+    }
+    if spelled(4, b"darkred", rest) {
+        return (1, 2332033279);
+    }
+    if spelled(4, b"darksalmon", rest) {
+        return (1, 3918953215);
+    }
+    if spelled(4, b"darkseagreen", rest) {
+        return (1, 2411499519);
+    }
+    if spelled(4, b"darkslateblue", rest) {
+        return (1, 1211993087);
+    }
+    if spelled(4, b"darkslategray", rest) {
+        return (1, 793726975);
+    }
+    if spelled(4, b"darkslategrey", rest) {
+        return (1, 793726975);
+    }
+    if spelled(4, b"darkturquoise", rest) {
+        return (1, 13554175);
+    }
+    if spelled(4, b"darkviolet", rest) {
+        return (1, 2483082239);
+    }
+    if spelled(4, b"deeppink", rest) {
+        return (1, 4279538687);
+    }
+    if spelled(4, b"deepskyblue", rest) {
+        return (1, 12582911);
+    }
+    if spelled(4, b"dimgray", rest) {
+        return (1, 1768516095);
+    }
+    if spelled(4, b"dimgrey", rest) {
+        return (1, 1768516095);
+    }
+    if spelled(4, b"dodgerblue", rest) {
+        return (1, 512819199);
+    }
+    if spelled(4, b"firebrick", rest) {
+        return (1, 2988581631);
+    }
+    if spelled(4, b"floralwhite", rest) {
+        return (1, 4294635775);
+    }
+    if spelled(4, b"forestgreen", rest) {
+        return (1, 579543807);
+    }
+    if spelled(4, b"fuchsia", rest) {
+        return (1, 4278255615);
+    }
+    if spelled(4, b"gainsboro", rest) {
+        return (1, 3705462015);
+    }
+    if spelled(4, b"ghostwhite", rest) {
+        return (1, 4177068031);
+    }
+    if spelled(4, b"gold", rest) {
+        return (1, 4292280575);
+    }
+    if spelled(4, b"goldenrod", rest) {
+        return (1, 3668254975);
+    }
+    if spelled(4, b"gray", rest) {
+        return (1, 2155905279);
+    }
+    if spelled(4, b"green", rest) {
+        return (1, 8388863);
+    }
+    if spelled(4, b"greenyellow", rest) {
+        return (1, 2919182335);
+    }
+    if spelled(4, b"grey", rest) {
+        return (1, 2155905279);
+    }
+    if spelled(4, b"honeydew", rest) {
+        return (1, 4043305215);
+    }
+    if spelled(4, b"hotpink", rest) {
+        return (1, 4285117695);
+    }
+    if spelled(4, b"indianred", rest) {
+        return (1, 3445382399);
+    }
+    if spelled(4, b"indigo", rest) {
+        return (1, 1258324735);
+    }
+    if spelled(4, b"ivory", rest) {
+        return (1, 4294963455);
+    }
+    if spelled(4, b"khaki", rest) {
+        return (1, 4041641215);
+    }
+    if spelled(4, b"lavender", rest) {
+        return (1, 3873897215);
+    }
+    if spelled(4, b"lavenderblush", rest) {
+        return (1, 4293981695);
+    }
+    if spelled(4, b"lawngreen", rest) {
+        return (1, 2096890111);
+    }
+    if spelled(4, b"lemonchiffon", rest) {
+        return (1, 4294626815);
+    }
+    if spelled(4, b"lightblue", rest) {
+        return (1, 2916673279);
+    }
+    if spelled(4, b"lightcoral", rest) {
+        return (1, 4034953471);
+    }
+    if spelled(4, b"lightcyan", rest) {
+        return (1, 3774873599);
+    }
+    if spelled(4, b"lightgoldenrodyellow", rest) {
+        return (1, 4210742015);
+    }
+    if spelled(4, b"lightgray", rest) {
+        return (1, 3553874943);
+    }
+    if spelled(4, b"lightgreen", rest) {
+        return (1, 2431553791);
+    }
+    if spelled(4, b"lightgrey", rest) {
+        return (1, 3553874943);
+    }
+    if spelled(4, b"lightpink", rest) {
+        return (1, 4290167295);
+    }
+    if spelled(4, b"lightsalmon", rest) {
+        return (1, 4288707327);
+    }
+    if spelled(4, b"lightseagreen", rest) {
+        return (1, 548580095);
+    }
+    if spelled(4, b"lightskyblue", rest) {
+        return (1, 2278488831);
+    }
+    if spelled(4, b"lightslategray", rest) {
+        return (1, 2005441023);
+    }
+    if spelled(4, b"lightslategrey", rest) {
+        return (1, 2005441023);
+    }
+    if spelled(4, b"lightsteelblue", rest) {
+        return (1, 2965692159);
+    }
+    if spelled(4, b"lightyellow", rest) {
+        return (1, 4294959359);
+    }
+    if spelled(4, b"lime", rest) {
+        return (1, 16711935);
+    }
+    if spelled(4, b"limegreen", rest) {
+        return (1, 852308735);
+    }
+    if spelled(4, b"linen", rest) {
+        return (1, 4210091775);
+    }
+    if spelled(4, b"magenta", rest) {
+        return (1, 4278255615);
+    }
+    if spelled(4, b"maroon", rest) {
+        return (1, 2147483903);
+    }
+    if spelled(4, b"mediumaquamarine", rest) {
+        return (1, 1724754687);
+    }
+    if spelled(4, b"mediumblue", rest) {
+        return (1, 52735);
+    }
+    if spelled(4, b"mediumorchid", rest) {
+        return (1, 3126187007);
+    }
+    if spelled(4, b"mediumpurple", rest) {
+        return (1, 2473647103);
+    }
+    if spelled(4, b"mediumseagreen", rest) {
+        return (1, 1018393087);
+    }
+    if spelled(4, b"mediumslateblue", rest) {
+        return (1, 2070474495);
+    }
+    if spelled(4, b"mediumspringgreen", rest) {
+        return (1, 16423679);
+    }
+    if spelled(4, b"mediumturquoise", rest) {
+        return (1, 1221709055);
+    }
+    if spelled(4, b"mediumvioletred", rest) {
+        return (1, 3340076543);
+    }
+    if spelled(4, b"midnightblue", rest) {
+        return (1, 421097727);
+    }
+    if spelled(4, b"mintcream", rest) {
+        return (1, 4127193855);
+    }
+    if spelled(4, b"mistyrose", rest) {
+        return (1, 4293190143);
+    }
+    if spelled(4, b"moccasin", rest) {
+        return (1, 4293178879);
+    }
+    if spelled(4, b"navajowhite", rest) {
+        return (1, 4292783615);
+    }
+    if spelled(4, b"navy", rest) {
+        return (1, 33023);
+    }
+    if spelled(4, b"oldlace", rest) {
+        return (1, 4260751103);
+    }
+    if spelled(4, b"olive", rest) {
+        return (1, 2155872511);
+    }
+    if spelled(4, b"olivedrab", rest) {
+        return (1, 1804477439);
+    }
+    if spelled(4, b"orange", rest) {
+        return (1, 4289003775);
+    }
+    if spelled(4, b"orangered", rest) {
+        return (1, 4282712319);
+    }
+    if spelled(4, b"orchid", rest) {
+        return (1, 3664828159);
+    }
+    if spelled(4, b"palegoldenrod", rest) {
+        return (1, 4008225535);
+    }
+    if spelled(4, b"palegreen", rest) {
+        return (1, 2566625535);
+    }
+    if spelled(4, b"paleturquoise", rest) {
+        return (1, 2951671551);
+    }
+    if spelled(4, b"palevioletred", rest) {
+        return (1, 3681588223);
+    }
+    if spelled(4, b"papayawhip", rest) {
+        return (1, 4293907967);
+    }
+    if spelled(4, b"peachpuff", rest) {
+        return (1, 4292524543);
+    }
+    if spelled(4, b"peru", rest) {
+        return (1, 3448061951);
+    }
+    if spelled(4, b"pink", rest) {
+        return (1, 4290825215);
+    }
+    if spelled(4, b"plum", rest) {
+        return (1, 3718307327);
+    }
+    if spelled(4, b"powderblue", rest) {
+        return (1, 2967529215);
+    }
+    if spelled(4, b"purple", rest) {
+        return (1, 2147516671);
+    }
+    if spelled(4, b"red", rest) {
+        return (1, 4278190335);
+    }
+    if spelled(4, b"rosybrown", rest) {
+        return (1, 3163525119);
+    }
+    if spelled(4, b"royalblue", rest) {
+        return (1, 1097458175);
+    }
+    if spelled(4, b"saddlebrown", rest) {
+        return (1, 2336560127);
+    }
+    if spelled(4, b"salmon", rest) {
+        return (1, 4202722047);
+    }
+    if spelled(4, b"sandybrown", rest) {
+        return (1, 4104413439);
+    }
+    if spelled(4, b"seagreen", rest) {
+        return (1, 780883967);
+    }
+    if spelled(4, b"seashell", rest) {
+        return (1, 4294307583);
+    }
+    if spelled(4, b"sienna", rest) {
+        return (1, 2689740287);
+    }
+    if spelled(4, b"silver", rest) {
+        return (1, 3233857791);
+    }
+    if spelled(4, b"skyblue", rest) {
+        return (1, 2278484991);
+    }
+    if spelled(4, b"slateblue", rest) {
+        return (1, 1784335871);
+    }
+    if spelled(4, b"slategray", rest) {
+        return (1, 1887473919);
+    }
+    if spelled(4, b"slategrey", rest) {
+        return (1, 1887473919);
+    }
+    if spelled(4, b"snow", rest) {
+        return (1, 4294638335);
+    }
+    if spelled(4, b"springgreen", rest) {
+        return (1, 16744447);
+    }
+    if spelled(4, b"steelblue", rest) {
+        return (1, 1182971135);
+    }
+    if spelled(4, b"tan", rest) {
+        return (1, 3535047935);
+    }
+    if spelled(4, b"teal", rest) {
+        return (1, 8421631);
+    }
+    if spelled(4, b"thistle", rest) {
+        return (1, 3636451583);
+    }
+    if spelled(4, b"tomato", rest) {
+        return (1, 4284696575);
+    }
+    if spelled(4, b"turquoise", rest) {
+        return (1, 1088475391);
+    }
+    if spelled(4, b"violet", rest) {
+        return (1, 4001558271);
+    }
+    if spelled(4, b"wheat", rest) {
+        return (1, 4125012991);
+    }
+    if spelled(4, b"white", rest) {
+        return (1, 4294967295);
+    }
+    if spelled(4, b"whitesmoke", rest) {
+        return (1, 4126537215);
+    }
+    if spelled(4, b"yellow", rest) {
+        return (1, 4294902015);
+    }
+    if spelled(4, b"yellowgreen", rest) {
+        return (1, 2597139199);
+    }
+    (0, 0)
+}
+
+fn hexit(c: u32) -> u32
+    ensures { result ≡ specs.hexit c }
+{
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55;
+    }
+    16
+}
+
+fn digits(rest: &[Node]) -> (bool, u8, u64)
+    ensures { result ≡ specs.digits true 0 0 rest.now }
+{
+    let mut ok = true;
+    let mut n: u8 = 0;
+    let mut sum: u64 = 0;
+    for &d in rest {
+        if kind(d) != 3 {
+            return (ok, n, sum);
+        }
+        let h = hexit(char(d));
+        if h == 16 {
+            ok = false;
+        }
+        if n < 9 {
+            n = n + 1;
+        }
+        if sum < 4294967296 && h < 16 {
+            sum = sum * 16 + h as u64;
+        }
+    }
+    (ok, n, sum)
+}
+
+fn after_chars(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.after_chars rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 3 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn short(n: u8, v: u64) -> u64
+    requires { v < 65536 }
+    ensures { result ≡ specs.short n v }
+{
+    if n == 3 {
+        return (v / 256) * 17 * 16777216 + ((v / 16) % 16) * 17 * 65536 + (v % 16) * 17 * 256 + 255;
+    }
+    (v / 4096) * 17 * 16777216 + ((v / 256) % 16) * 17 * 65536 + ((v / 16) % 16) * 17 * 256 + (v % 16) * 17
+}
+
+fn narrow(v: u64) -> u32
+    ensures { result ≡ cond (ltb 4294967295 v) 4294967295 v }
+{
+    if v > 4294967295 { 4294967295 } else { v as u32 }
+}
+
+fn hex_value(n: u8, v: u64) -> Color
+    ensures { result ≡ specs.hex_value n v }
+{
+    if n == 3 && v < 4096 {
+        return (1, narrow(short(3, v)));
+    }
+    if n == 4 && v < 65536 {
+        return (1, narrow(short(4, v)));
+    }
+    if n == 6 && v < 16777216 {
+        return (1, narrow(v * 256 + 255));
+    }
+    if n == 8 && v < 4294967296 {
+        return (1, narrow(v));
+    }
+    (0, 0)
+}
+
+fn hex(rest: &[Node]) -> Color
+    ensures { result ≡ specs.hex rest.now }
+{
+    let d = digits(rest);
+    if d.0 && ended(12, after_chars(rest)) {
+        return hex_value(d.1, d.2);
+    }
+    (0, 0)
+}
+
+fn word_color(rest: &[Node]) -> Color
+    ensures { result ≡ specs.word_color rest.now }
+{
+    let k = keyword(rest);
+    if k >= 30 {
+        return (k, 0);
+    }
+    if spelled(4, b"transparent", rest) {
+        return (1, 0);
+    }
+    if spelled(4, b"currentcolor", rest) {
+        return (2, 0);
+    }
+    if spelled(4, b"rebeccapurple", rest) {
+        return (1, 1714657791);
+    }
+    named(rest)
+}
+
+fn paint(value: &[Node]) -> Color
+    ensures { result ≡ specs.paint value.now }
+{
+    let Some((&n, rest)) = value.split_first() else { return (0, 0) };
+    if kind(n) == 2 {
+        return word_color(rest);
+    }
+    if kind(n) == 11 {
+        return hex(rest);
+    }
+    (0, 0)
+}
+
+/// A declaration's value as a color. `value` is the declaration's nodes after its name's letters.
+pub fn color(value: &[Node]) -> Color
+    ensures { result ≡ specs.color value.now }
+{
+    paint(unspace(value))
 }
 
 #[test]

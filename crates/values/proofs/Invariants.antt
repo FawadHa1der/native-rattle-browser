@@ -1,10 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.values.crate.given use closes-given, number-given, past-given, spelled-given, unspace-given
+from Rattle.values.crate.given use after_chars-given, closes-given, digits-given, number-given, past-given, spelled-given, unspace-given
 from Rattle.values.specs use
-    closes as closed, count, number as numbered, past as passed, spelled as spelt, unspace as unspaced
-from RattleGenerated.Prelude use length, ◌≡◌
+    after_chars as chars_passed, closes as closed, count, digits as digits_of, number as numbered, past as passed, spelled as spelt, unspace as unspaced
+from RattleGenerated.Prelude use length, true, ◌≡◌
 
 abbrev pub closes {𝓁} : closes-given {𝓁, _}
 closes = record {
@@ -31,5 +31,16 @@ past = record {
 abbrev pub unspace {𝓁} : unspace-given {𝓁, _}
 unspace = record {
   scan = λ now. unspaced now.left.now ≡ unspaced now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub digits {𝓁} : digits-given {𝓁, _}
+digits = record {
+  loop-d = λ now. digits_of now.ok now.n now.sum now.d-iterator ≡ digits_of true 0 0 now.args.rest.now;
+}
+
+abbrev pub after_chars {𝓁} : after_chars-given {𝓁, _}
+after_chars = record {
+  scan = λ now. chars_passed now.left.now ≡ chars_passed now.args.rest.now;
   scan-measure = λ now. length now.left;
 }
