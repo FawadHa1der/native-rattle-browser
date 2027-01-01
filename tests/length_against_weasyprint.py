@@ -20,7 +20,7 @@ crates = pathlib.Path(__file__).resolve().parent.parent / "crates"
 random.seed(1883)
 # The table is a dictionary of numbers, so it is read without loading the rest of WeasyPrint.
 PIXELS = eval(re.search(r"LENGTHS_TO_PIXELS = (\{.*?\})", units.read_text(), re.S)[1], {})
-PIXELS = {unit.lower(): size for unit, size in PIXELS.items()} | {"em": 16, "rem": 16}
+PIXELS = {unit.lower(): size for unit, size in PIXELS.items()}
 GLOBAL = {"inherit": 30, "initial": 31, "unset": 32, "revert": 33, "revert-layer": 34}
 
 
@@ -49,6 +49,10 @@ def expected(text):
         return (3, negative and int(size) != 0, size)
     if token.type == "number":
         return (2, False, 0) if token.value == 0 else (0, False, 0)
+    if token.type == "dimension" and token.lower_unit in ("em", "rem"):
+        # A font size settles these later: they stay as thousandths of the unit.
+        size = min(abs(token.value), 1000000) * 1000
+        return (4 if token.lower_unit == "em" else 5, negative and int(size) != 0, size)
     if token.type == "dimension" and token.lower_unit in PIXELS:
         size = min(abs(token.value), 1000000) * PIXELS[token.lower_unit] * 64
         return (2, negative and int(size) != 0, size)
@@ -112,7 +116,7 @@ wrong, lengths = 0, 0
 for number, text in enumerate(inputs):
     kind, negative, size = found[3 * number : 3 * number + 3]
     want = expected(text)
-    lengths += want[0] in (2, 3)
+    lengths += want[0] in (2, 3, 4, 5)
     if kind != want[0] or abs(size - min(want[2], 4000000000)) > 1 or (size > 1 and bool(negative) != want[1]):
         wrong += 1
         print(f"{text!r}\n  spec    {(kind, bool(negative), size)}\n  python  {want}")

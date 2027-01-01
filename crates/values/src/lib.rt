@@ -187,10 +187,10 @@ fn scaled(n: u32, unit: u8) -> u32
         return cap(wide * 64 / 1000);
     }
     if unit == 2 {
-        return cap(wide * 1024 / 1000);
+        return cap(wide);
     }
     if unit == 3 {
-        return cap(wide * 1024 / 1000);
+        return cap(wide);
     }
     if unit == 4 {
         return cap(wide * 256 / 3000);
@@ -291,6 +291,18 @@ fn sized(k: u8, neg: bool, size: u32) -> Length
     (k, neg, size)
 }
 
+fn sort(unit: u8) -> u8
+    ensures { result ≡ specs.sort unit }
+{
+    if unit == 2 {
+        return 4;
+    }
+    if unit == 3 {
+        return 5;
+    }
+    2
+}
+
 fn measure(c: (bool, bool, u32), tail: &[Node]) -> Length
     ensures { result ≡ specs.measure c tail.now }
 {
@@ -315,7 +327,7 @@ fn measure(c: (bool, bool, u32), tail: &[Node]) -> Length
         if u == 0 {
             return (0, false, 0);
         }
-        return sized(2, c.1, scaled(c.2, u));
+        return sized(sort(u), c.1, scaled(c.2, u));
     }
     (0, false, 0)
 }

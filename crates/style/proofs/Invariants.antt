@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.style.crate.given use
-    closes-given, edges-given, tones-given, grounds-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
+    closes-given, edges-given, tones-given, faces-given, base-given, grounds-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
 from Rattle.style.specs use
-    closes as closed, edges as edged, tones as toned, grounds as grounded, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
+    closes as closed, edges as edged, tones as toned, faces as faced, base as based, grounds as grounded, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
     unspace as unspaced
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
@@ -55,8 +55,8 @@ shown = record {
 abbrev pub sized {𝓁} : sized-given {𝓁, _}
 sized = record {
   loop-left = λ now.
-    now.out ++ sizing now.args.which now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
-      ≡ sizing now.args.which now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+    now.out ++ sizing now.args.which now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now now.faces.now now.args.root
+      ≡ sizing now.args.which now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now now.args.fonts.now now.args.root;
   loop-left-measure = λ now. length now.left;
 }
 
@@ -88,4 +88,18 @@ tones = record {
     now.out ++ toned now.args.author.now now.out now.left.now now.joins.now now.ours.now
       ≡ toned now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now;
   loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub faces {𝓁} : faces-given {𝓁, _}
+faces = record {
+  loop-left = λ now.
+    now.out ++ faced now.args.ua.now now.args.author.now now.args.tree.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ faced now.args.ua.now now.args.author.now now.args.tree.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub base {𝓁} : base-given {𝓁, _}
+base = record {
+  scan = λ now. based now.left.now now.sizes.now ≡ based now.args.tree.now now.args.out.now;
+  scan-measure = λ now. length now.left;
 }

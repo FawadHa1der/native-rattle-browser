@@ -16,13 +16,21 @@
 -- `inline` at the top, `initial` and `unset` give `inline`, and `revert` gives what the
 -- user-agent's sheet says.
 --
--- `sizes` takes a tree with its links, the author's style sheet and a property's number:
+-- `fonts` gives for each event the `font-size` of the element that starts there, or that
+-- the event is inside, in 64000ths of a pixel. It reads lengths, percentages, em and rem,
+-- the keywords from `xx-small` to `xxx-large`, with the sizes browsers give them, and
+-- `smaller` and `larger`, which go by 1.2. The property is inherited, and it is 16px at the
+-- top. The author's declaration says which, then the user agent's.
+--
+-- `sizes` takes a tree with its links, the two style sheets, the tree's font sizes and a property's number:
 -- 1 `width`, 2 `height`, 3 `margin-top`, 4 `margin-right`, 5 `margin-bottom`,
 -- 6 `margin-left`, 7 `padding-top`, 8 `padding-right`, 9 `padding-bottom`, 10 `padding-left`.
 -- For each event that starts an element it gives the property's computed value as
--- `values.length` writes one: `auto`, a length or a percentage. `inherit` takes the parent's.
--- With no declaration, and for `initial`, `unset` and `revert`, `width` and `height` are
--- `auto` and the rest are zero. `keep` also drops the declarations of these properties that
+-- `values.length` writes one: `auto`, a length or a percentage. A length in em is that many
+-- of the element's font size, and one in rem of the first element's. `inherit` takes the
+-- parent's. With no declaration of the author's, and for `revert`, the user agent's stands.
+-- With neither, and for `initial` and `unset`, `width` and `height` are `auto` and the rest
+-- are zero. `keep` also drops the declarations of these properties that
 -- aren't a length, a negative `width`, `height` or padding, and a padding of `auto`.
 --
 -- `backgrounds` gives each element's `background-color` as red, green, blue and alpha in the
@@ -37,14 +45,15 @@
 -- The shorthands `margin`, `padding` and `background` in the author's sheet are written out
 -- first, as the `shorthand` crate says.
 --
--- What isn't here: the user-agent's margins, such as a paragraph's, every other property, values of two keywords, such as `inline flow`, `!important` in the
+-- What isn't here: a minimum font size, `math` and the font-relative keywords of other
+-- properties, every other property, values of two keywords, such as `inline flow`, `!important` in the
 -- user-agent's sheet, and the changes that floating, positioning and a flex or grid parent
 -- make to the computed value.
 
 pub mod Lemmas
 
-from Prim.Native.Nat use ℕ, ◌-◌
-from native.Bool use eqb, leb
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
 from native.List use drop
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -289,6 +298,81 @@ allowed g l =
       (cond (eqb l.0 1) (cond (eqb g 3) false true)
         (cond l.1 (eqb g 2) true)))
 
+abbrev pub xx_small_word : List ℕ
+xx_small_word = (120 ∷ 120 ∷ 45 ∷ 115 ∷ 109 ∷ 97 ∷ 108 ∷ 108 ∷ [])
+
+abbrev pub x_small_word : List ℕ
+x_small_word = (120 ∷ 45 ∷ 115 ∷ 109 ∷ 97 ∷ 108 ∷ 108 ∷ [])
+
+abbrev pub small_word : List ℕ
+small_word = (115 ∷ 109 ∷ 97 ∷ 108 ∷ 108 ∷ [])
+
+abbrev pub medium_word : List ℕ
+medium_word = (109 ∷ 101 ∷ 100 ∷ 105 ∷ 117 ∷ 109 ∷ [])
+
+abbrev pub large_word : List ℕ
+large_word = (108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub x_large_word : List ℕ
+x_large_word = (120 ∷ 45 ∷ 108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub xx_large_word : List ℕ
+xx_large_word = (120 ∷ 120 ∷ 45 ∷ 108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub xxx_large_word : List ℕ
+xxx_large_word = (120 ∷ 120 ∷ 120 ∷ 45 ∷ 108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub smaller_word : List ℕ
+smaller_word = (115 ∷ 109 ∷ 97 ∷ 108 ∷ 108 ∷ 101 ∷ 114 ∷ [])
+
+abbrev pub larger_word : List ℕ
+larger_word = (108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ 114 ∷ [])
+
+abbrev pub font_size_word : List ℕ
+font_size_word = (102 ∷ 111 ∷ 110 ∷ 116 ∷ 45 ∷ 115 ∷ 105 ∷ 122 ∷ 101 ∷ [])
+
+-- A `font-size`: (kind, size). The kinds are 0 not one, 1 a size in 64000ths of a pixel, 2 a
+-- number of em, in thousandths, 3 a percentage, in 64ths of a percent, 5 a number of rem, in
+-- thousandths, 18 `smaller`, 19 `larger`, and 30 to 34 as for a length.
+abbrev pub Pitch : Type 0
+Pitch = ℕ × ℕ
+
+-- The keyword that the characters spell, with the sizes that browsers give the absolute ones
+-- when `medium` is 16px.
+abbrev pub font_word : List Node → Pitch
+font_word rest =
+    (cond (spelled xx_small_word rest) (1, 576000)
+    (cond (spelled x_small_word rest) (1, 640000)
+    (cond (spelled small_word rest) (1, 832000)
+    (cond (spelled medium_word rest) (1, 1024000)
+    (cond (spelled large_word rest) (1, 1152000)
+    (cond (spelled x_large_word rest) (1, 1536000)
+    (cond (spelled xx_large_word rest) (1, 2048000)
+    (cond (spelled xxx_large_word rest) (1, 3072000)
+    (cond (spelled smaller_word rest) (18, 0)
+    (cond (spelled larger_word rest) (19, 0) (0, 0)))))))))))
+
+abbrev pub keyed : List Node → Pitch
+keyed [] = (0, 0)
+keyed (n ∷ rest) = cond (eqb (kind n) 2) (font_word rest) (0, 0)
+
+abbrev pub most : ℕ → ℕ
+most v = cond (ltb 4000000000 v) 4000000000 v
+
+-- A length as a `font-size`, which can't be negative or `auto`.
+abbrev pub lengthy : Length → Pitch
+lengthy l =
+  cond l.1 (0, 0)
+    (cond (eqb l.0 2) (1, most (l.2 * 1000))
+      (cond (eqb l.0 3) (3, l.2)
+        (cond (eqb l.0 4) (2, l.2)
+          (cond (eqb l.0 5) (5, l.2)
+            (cond (leb 30 l.0) (l.0, 0) (0, 0))))))
+
+-- A declaration's value as a `font-size`.
+abbrev pub pitch : List Node → Pitch
+pitch value = cond (eqb (keyed (unspace value)).0 0) (lengthy (measure value)) (keyed (unspace value))
+
 abbrev pub background_word : List ℕ
 background_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
 
@@ -300,8 +384,9 @@ color_word = (99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
 abbrev pub fine : List Node → Bool
 fine rest =
   cond (names display_word rest) (cond (eqb (value rest) 0) false true)
+    (cond (names font_size_word rest) (cond (eqb (pitch (past rest)).0 0) false true)
     (cond (cond (names background_word rest) true (names color_word rest)) (cond (eqb (tint (past rest)).0 0) false true)
-      (cond (eqb (group rest) 0) true (allowed (group rest) (measure (past rest)))))
+      (cond (eqb (group rest) 0) true (allowed (group rest) (measure (past rest))))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
 dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
@@ -405,9 +490,82 @@ held which out id = cond (eqb id 0) (initial which) (first_length (drop (id - 1)
 abbrev pub declared : List Node → ℕ → Length
 declared sheet place = cond (eqb place 0) (0, false, 0) (measure (past (drop place sheet)))
 
+abbrev pub first_number : List ℕ → ℕ
+first_number [] = 0
+first_number (x ∷ _) = x
+
+-- `a` times `n` thousandths.
+abbrev pub thousandths : ℕ → ℕ → ℕ
+thousandths a n = most (a * n / 1000)
+
+-- `a` times `n` 64ths of a percent.
+abbrev pub percent : ℕ → ℕ → ℕ
+percent a n = most (a * n / 6400)
+
+-- A font size in 64000ths of a pixel, which is fine enough for a size such as 19.2px, from a `font-size`, the parent's size and the root
+-- element's. `smaller` and `larger` go by 1.2, as browsers do. Whatever isn't a size takes
+-- the parent's: the property is inherited.
+abbrev pub font : Pitch → ℕ → ℕ → ℕ
+font c parent root =
+  cond (eqb c.0 1) c.1
+    (cond (eqb c.0 2) (thousandths parent c.1)
+      (cond (eqb c.0 3) (percent parent c.1)
+        (cond (eqb c.0 5) (thousandths root c.1)
+          (cond (eqb c.0 18) (most (parent * 5 / 6))
+            (cond (eqb c.0 19) (most (parent * 6 / 5))
+              (cond (eqb c.0 31) 1024000 parent))))))
+
+-- The author's `font-size`, or the user agent's when the author has none or says `revert`.
+abbrev pub chosen : Pitch → Pitch → Pitch
+chosen a u = cond (cond (eqb a.0 0) true (leb 33 a.0)) u a
+
+-- The `font-size` of the declaration at a place, or not one for no place.
+abbrev pub pitched : List Node → ℕ → Pitch
+pitched sheet place = cond (eqb place 0) (0, 0) (pitch (past (drop place sheet)))
+
+-- The font size of the element with an id, or 16px for none.
+abbrev pub over : List ℕ → ℕ → ℕ
+over out id = cond (eqb id 0) 1024000 (first_number (drop (id - 1) out))
+
+-- The font size of the first element of a tree, among the sizes found so far, or 16px when
+-- it isn't there yet: what rem goes by.
+abbrev pub base : List Event → List ℕ → ℕ
+base [] out = 1024000
+base (e ∷ tree) [] = 1024000
+base (e ∷ tree) (f ∷ out) = cond (is_start e) f (base tree out)
+
+abbrev pub face : List Node → List Node → List Event → List ℕ → Event → List Link → List Best → List Best → ℕ
+face ua author tree out e links ours us =
+  cond (is_start e)
+    (font (chosen (pitched author (first_best ours).2) (pitched ua (first_best us).2)) (over out (first_link links).0) (base tree out))
+    (over out (first_link links).0)
+
+abbrev pub faces : List Node → List Node → List Event → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+faces ua author tree out [] links ours us = []
+faces ua author tree out (e ∷ rest) links ours us =
+  face ua author tree out e links ours us
+    ∷ faces ua author tree (out ++ (face ua author tree out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, the font size, in 64000ths of a pixel, of the element that starts
+-- there or that the event is inside.
+abbrev pub fonts : List Event → List Link → List Node → List Node → List ℕ
+fonts tree links ua author =
+  faces (ready ua) (ready author) tree [] tree links
+    (winners tree links (ready author) font_size_word) (winners tree links (ready ua) font_size_word)
+
+-- Thousandths of a font size, as 64ths of a pixel.
+abbrev pub ems : ℕ → ℕ → ℕ
+ems size n = most (size * n / 1000000)
+
+-- A length in em or rem as one in pixels, with the element's font size and the root's.
+abbrev pub fixed : Length → ℕ → ℕ → Length
+fixed l size root =
+  cond (eqb l.0 4) (2, cond (eqb (ems size l.2) 0) false l.1, ems size l.2)
+    (cond (eqb l.0 5) (2, cond (eqb (ems root l.2) 0) false l.1, ems root l.2) l)
+
 -- What the user agent's declaration `u` says, or the initial length.
 abbrev pub plain : ℕ → Length → Length
-plain which u = cond (cond (leb 1 u.0) (leb u.0 3) false) u (initial which)
+plain which u = cond (cond (leb 1 u.0) (leb u.0 5) false) u (initial which)
 
 -- An element's length, from the author's declaration `l`, the user agent's `u` and the
 -- parent's length. `initial` and `unset` give the initial length, since none of these
@@ -415,28 +573,33 @@ plain which u = cond (cond (leb 1 u.0) (leb u.0 3) false) u (initial which)
 -- `revert-layer`, the user agent's stands.
 abbrev pub resolve : ℕ → Length → Length → Length → Length
 resolve which l u parent =
-  cond (cond (leb 1 l.0) (leb l.0 3) false) l
+  cond (cond (leb 1 l.0) (leb l.0 5) false) l
     (cond (eqb l.0 30) parent
       (cond (cond (eqb l.0 31) true (eqb l.0 32)) (initial which) (plain which u)))
 
-abbrev pub size : ℕ → List Node → List Node → List Length → Event → List Link → List Best → List Best → Length
-size which ua author out e links ours us =
+-- `font` is the element's font size and `root` the root element's, for em and rem.
+abbrev pub size : ℕ → List Node → List Node → List Length → Event → List Link → List Best → List Best → ℕ → ℕ → Length
+size which ua author out e links ours us font root =
   cond (is_start e)
-    (resolve which (declared author (first_best ours).2) (declared ua (first_best us).2) (held which out (first_link links).0))
+    (fixed (resolve which (declared author (first_best ours).2) (declared ua (first_best us).2) (held which out (first_link links).0))
+      font root)
     (0, false, 0)
 
-abbrev pub sized : ℕ → List Node → List Node → List Length → List Event → List Link → List Best → List Best → List Length
-sized which ua author out [] links ours us = []
-sized which ua author out (e ∷ rest) links ours us =
-  size which ua author out e links ours us
-    ∷ sized which ua author (out ++ (size which ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+abbrev pub sized : ℕ → List Node → List Node → List Length → List Event → List Link → List Best → List Best → List ℕ → ℕ → List Length
+sized which ua author out [] links ours us fonts root = []
+sized which ua author out (e ∷ rest) links ours us fonts root =
+  size which ua author out e links ours us (first_number fonts) root
+    ∷ sized which ua author (out ++ (size which ua author out e links ours us (first_number fonts) root ∷ [])) rest
+        (drop 1 links) (drop 1 ours) (drop 1 us) (drop 1 fonts) root
 
 -- For each event of a tree, a length of the box of the element that starts there, from
--- the user agent's style sheet and the author's.
-abbrev pub sizes : List Event → List Link → List Node → List Node → ℕ → List Length
-sizes tree links ua author which =
+-- the user agent's style sheet and the author's. `fonts` are the tree's font sizes, as
+-- `fonts` gives them: a length in em goes by its element's, and one in rem by the first
+-- element's.
+abbrev pub sizes : List Event → List Link → List Node → List Node → List ℕ → ℕ → List Length
+sizes tree links ua author fonts which =
   sized which (ready ua) (ready author) [] tree links
-    (winners tree links (ready author) (name_of which)) (winners tree links (ready ua) (name_of which))
+    (winners tree links (ready author) (name_of which)) (winners tree links (ready ua) (name_of which)) fonts (base tree fonts)
 
 -- The four lengths of a margin or a padding: top, right, bottom, left.
 abbrev pub Edges : Type 0
@@ -468,13 +631,9 @@ pack (d ∷ shown) widths heights margins paddings =
 -- For each event of a tree, the display and the box lengths of the element that starts there.
 abbrev pub boxes : List Event → List Link → List Node → List Node → List Box
 boxes tree links ua author =
-  pack (display tree links ua author) (sizes tree links ua author 1) (sizes tree links ua author 2)
-    (edges (sizes tree links ua author 3) (sizes tree links ua author 4) (sizes tree links ua author 5) (sizes tree links ua author 6))
-    (edges (sizes tree links ua author 7) (sizes tree links ua author 8) (sizes tree links ua author 9) (sizes tree links ua author 10))
-
-abbrev pub first_number : List ℕ → ℕ
-first_number [] = 0
-first_number (x ∷ _) = x
+  pack (display tree links ua author) (sizes tree links ua author (fonts tree links ua author) 1) (sizes tree links ua author (fonts tree links ua author) 2)
+    (edges (sizes tree links ua author (fonts tree links ua author) 3) (sizes tree links ua author (fonts tree links ua author) 4) (sizes tree links ua author (fonts tree links ua author) 5) (sizes tree links ua author (fonts tree links ua author) 6))
+    (edges (sizes tree links ua author (fonts tree links ua author) 7) (sizes tree links ua author (fonts tree links ua author) 8) (sizes tree links ua author (fonts tree links ua author) 9) (sizes tree links ua author (fonts tree links ua author) 10))
 
 -- The background of the element with an id, or transparent for none.
 abbrev pub behind : List ℕ → ℕ → ℕ

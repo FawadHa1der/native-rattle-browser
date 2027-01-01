@@ -3,13 +3,14 @@
 --
 -- `length` takes the nodes of a declaration after its name's letters, and gives
 -- (kind, negative, size). The kinds are 0 not a length, 1 `auto`, 2 a length, whose size is in
--- 64ths of a pixel, 3 a percentage, whose size is in 64ths of a percent, and 30 `inherit`,
--- 31 `initial`, 32 `unset`, 33 `revert`, 34 `revert-layer`.
+-- 64ths of a pixel, 3 a percentage, whose size is in 64ths of a percent, 4 a length in em and
+-- 5 one in rem, whose sizes are in thousandths of the unit, and 30 `inherit`, 31 `initial`,
+-- 32 `unset`, 33 `revert`, 34 `revert-layer`.
 --
 -- A number is read to three decimal places, and the rest are cut. From a million on it stays
 -- a million, and a size stops at 4000000000. The units are px, pt, pc, in, cm, mm and Q, and
--- em and rem, which are 16px here because `font-size` isn't read yet. A number without a unit
--- is a length only when it is zero.
+-- em and rem, which stay as they are, for a font size to settle. A number without a unit is a
+-- length only when it is zero.
 --
 -- What isn't here: numbers with an exponent, the units that go by a font or the viewport,
 -- such as ex, ch, vw and vh, and functions such as `calc()`. All of these give 0, not a length.
@@ -155,13 +156,14 @@ keyword rest =
 abbrev pub cap : ℕ → ℕ
 cap v = cond (ltb 4000000000 v) 4000000000 v
 
--- Thousandths of a unit, as 64ths of a pixel. The unit 0 is a percent, as 64ths of one.
+-- Thousandths of a unit, as 64ths of a pixel. The unit 0 is a percent, as 64ths of one, and
+-- em and rem stay in thousandths.
 abbrev pub scaled : ℕ → ℕ → ℕ
 scaled n unit =
   (cond (eqb unit 0) (cap (n * 64 / 1000))
     (cond (eqb unit 1) (cap (n * 64 / 1000))
-    (cond (eqb unit 2) (cap (n * 1024 / 1000))
-    (cond (eqb unit 3) (cap (n * 1024 / 1000))
+    (cond (eqb unit 2) (cap n)
+    (cond (eqb unit 3) (cap n)
     (cond (eqb unit 4) (cap (n * 256 / 3000))
     (cond (eqb unit 5) (cap (n * 1024 / 1000))
     (cond (eqb unit 6) (cap (n * 6144 / 1000))
@@ -210,6 +212,10 @@ nothing = (0, false, 0)
 abbrev pub sized : ℕ → Bool → ℕ → Length
 sized k neg size = (k, cond (eqb size 0) false neg, size)
 
+-- The kind of a length with a unit.
+abbrev pub sort : ℕ → ℕ
+sort unit = cond (eqb unit 2) 4 (cond (eqb unit 3) 5 2)
+
 -- A number with what comes after its digits.
 abbrev pub measure : Count → List Node → Length
 measure c [] = nothing
@@ -217,7 +223,7 @@ measure c (n ∷ rest) =
   cond c.0 nothing
     (cond (eqb (kind n) 7) (cond (cond (eqb c.2 0) (closes rest) false) (2, false, 0) nothing)
       (cond (eqb (kind n) 8) (cond (closes rest) (sized 3 c.1 (scaled c.2 0)) nothing)
-        (cond (eqb (kind n) 9) (cond (eqb (unit rest) 0) nothing (sized 2 c.1 (scaled c.2 (unit rest)))) nothing)))
+        (cond (eqb (kind n) 9) (cond (eqb (unit rest) 0) nothing (sized (sort (unit rest)) c.1 (scaled c.2 (unit rest)))) nothing)))
 
 abbrev pub unspace : List Node → List Node
 unspace [] = []

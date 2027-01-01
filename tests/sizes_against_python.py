@@ -9,7 +9,8 @@ gives the property's computed value for each element. On the other side tinycss2
 WeasyPrint's table gives the units, Soup Sieve matches the selectors, cssselect weighs them, and a few lines here
 drop the values a property doesn't take, give each side its value of a `margin` or a `padding`, pick the winner in
 each sheet and settle `inherit` and the like: with no declaration of the author's, and with `revert`, the user
-agent's length stands. The user agent's sheets here have lengths and `auto` only, as a real one does.
+agent's length stands. The user agent's sheets here have lengths and `auto` only, as a real one does. No sheet
+sets a font size, so an em is 16px: layout_against_chromium.py covers the rest.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 import bs4, cssselect, soupsieve, tinycss2
@@ -183,7 +184,7 @@ from Spec.Dom use links
 from Spec.Css use tokenize as pieces
 from Spec.Sheet use parse
 from Spec.Values use Length
-from Spec.Style use is_start, sizes
+from Spec.Style use fonts, is_start, sizes
 
 -- Three numbers for each event that starts an element.
 picks : List Event → List Length → List ℕ
@@ -192,7 +193,8 @@ picks (e ∷ rest) [] = []
 picks (e ∷ rest) (l ∷ found) = cond (is_start e) (l.0 ∷ cond l.1 1 0 ∷ l.2 ∷ picks rest found) (picks rest found)
 
 sizing : List Event → List ℕ → List ℕ → ℕ → List ℕ
-sizing tree ua css which = picks tree (sizes tree (links tree) (parse (pieces ua)) (parse (pieces css)) which)
+sizing tree ua css which =
+  picks tree (sizes tree (links tree) (parse (pieces ua)) (parse (pieces css)) (fonts tree (links tree) (parse (pieces ua)) (parse (pieces css))) which)
 
 case : List ℕ → List ℕ → List ℕ → ℕ → List ℕ
 case html ua css which = sizing (build (tokenize html)) ua css which

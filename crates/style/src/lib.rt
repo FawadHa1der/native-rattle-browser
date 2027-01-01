@@ -313,11 +313,101 @@ fn allowed(g: u8, l: Length) -> bool
     true
 }
 
+/// (kind, size), as `specs.Pitch` says.
+pub type Pitch = (u8, u32);
+
+fn font_word(rest: &[Node]) -> Pitch
+    ensures { result ≡ specs.font_word rest.now }
+{
+    if spelled(b"xx-small", rest) {
+        return (1, 576000);
+    }
+    if spelled(b"x-small", rest) {
+        return (1, 640000);
+    }
+    if spelled(b"small", rest) {
+        return (1, 832000);
+    }
+    if spelled(b"medium", rest) {
+        return (1, 1024000);
+    }
+    if spelled(b"large", rest) {
+        return (1, 1152000);
+    }
+    if spelled(b"x-large", rest) {
+        return (1, 1536000);
+    }
+    if spelled(b"xx-large", rest) {
+        return (1, 2048000);
+    }
+    if spelled(b"xxx-large", rest) {
+        return (1, 3072000);
+    }
+    if spelled(b"smaller", rest) {
+        return (18, 0);
+    }
+    if spelled(b"larger", rest) {
+        return (19, 0);
+    }
+    (0, 0)
+}
+
+fn keyed(rest: &[Node]) -> Pitch
+    ensures { result ≡ specs.keyed rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return font_word(others);
+            }
+            (0, 0)
+        }
+        None => (0, 0),
+    }
+}
+
+fn lengthy(l: Length) -> Pitch
+    ensures { result ≡ specs.lengthy l }
+{
+    if l.1 {
+        return (0, 0);
+    }
+    if l.0 == 2 {
+        return (1, most(l.2 as u64 * 1000));
+    }
+    if l.0 == 3 {
+        return (3, l.2);
+    }
+    if l.0 == 4 {
+        return (2, l.2);
+    }
+    if l.0 == 5 {
+        return (5, l.2);
+    }
+    if l.0 >= 30 {
+        return (l.0, 0);
+    }
+    (0, 0)
+}
+
+fn pitch(value: &[Node]) -> Pitch
+    ensures { result ≡ specs.pitch value.now }
+{
+    let k = keyed(unspace(value));
+    if k.0 == 0 {
+        return lengthy(values::length(value));
+    }
+    k
+}
+
 fn fine(rest: &[Node]) -> bool
     ensures { result ≡ specs.fine rest.now }
 {
     if names(b"display", rest) {
         return value(rest) != 0;
+    }
+    if names(b"font-size", rest) {
+        return pitch(past(rest)).0 != 0;
     }
     if names(b"background-color", rest) || names(b"color", rest) {
         return values::color(past(rest)).0 != 0;
@@ -596,69 +686,6 @@ fn declared(sheet: &[Node], place: usize) -> Length
     values::length(past(beyond(sheet, place)))
 }
 
-fn plain(which: u8, u: Length) -> Length
-    ensures { result ≡ specs.plain which u }
-{
-    if u.0 >= 1 && u.0 <= 3 { u } else { initial(which) }
-}
-
-fn resolve(which: u8, l: Length, u: Length, parent: Length) -> Length
-    ensures { result ≡ specs.resolve which l u parent }
-{
-    if l.0 >= 1 && l.0 <= 3 {
-        return l;
-    }
-    if l.0 == 30 {
-        return parent;
-    }
-    if l.0 == 31 || l.0 == 32 {
-        return initial(which);
-    }
-    plain(which, u)
-}
-
-fn size(which: u8, ua: &[Node], author: &[Node], out: &[Length], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> Length
-    ensures { result ≡ specs.size which ua.now author.now out.now e links.now ours.now us.now }
-{
-    if is_start(e) {
-        return resolve(which, declared(author, first_best(ours).2), declared(ua, first_best(us).2), held(which, out, first_link(links).0));
-    }
-    (0, false, 0)
-}
-
-fn sized(which: u8, ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<Length>
-    ensures { result ≡ specs.sized which ua.now author.now [] tree.now links.now authors.now agents.now }
-{
-    let mut out: Vec<Length> = Vec::new();
-    let mut left = tree;
-    let mut joins = links;
-    let mut ours = authors;
-    let mut theirs = agents;
-    while let Some((&e, rest)) = left.split_first() {
-        let l = size(which, ua, author, out.as_slice(), e, joins, ours, theirs);
-        out.push(l);
-        joins = later_links(joins);
-        ours = later_best(ours);
-        theirs = later_best(theirs);
-        left = rest;
-    }
-    out
-}
-
-/// For each event of a tree, a length of the box of the element that starts there.
-///
-/// `ua` and `author` are style sheets from `sheet::parse`, and `which` is the property's number, as
-/// `specs.sizes` gives them.
-pub fn sizes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], which: u8) -> Vec<Length>
-    ensures { result ≡ specs.sizes tree.now links.now ua.now author.now which }
-{
-    let ours = ready(author);
-    let theirs = ready(ua);
-    let authors = cascade::winners(tree, links, ours.as_slice(), name_of(which));
-    let agents = cascade::winners(tree, links, theirs.as_slice(), name_of(which));
-    sized(which, theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
-}
-
 fn first_number(out: &[u32]) -> u32
     ensures { result ≡ specs.first_number out.now }
 {
@@ -675,6 +702,217 @@ fn numbers_from(out: &[u32], keep: usize) -> &[u32]
         Some(part) => part,
         None => &[],
     }
+}
+
+fn most(v: u64) -> u32
+    ensures { result ≡ specs.most v }
+{
+    if v > 4000000000 { 4000000000 } else { v as u32 }
+}
+
+fn thousandths(a: u32, n: u32) -> u32
+    ensures { result ≡ specs.thousandths a n }
+{
+    most(a as u64 * n as u64 / 1000)
+}
+
+fn percent(a: u32, n: u32) -> u32
+    ensures { result ≡ specs.percent a n }
+{
+    most(a as u64 * n as u64 / 6400)
+}
+
+fn font(c: Pitch, parent: u32, root: u32) -> u32
+    ensures { result ≡ specs.font c parent root }
+{
+    if c.0 == 1 {
+        return c.1;
+    }
+    if c.0 == 2 {
+        return thousandths(parent, c.1);
+    }
+    if c.0 == 3 {
+        return percent(parent, c.1);
+    }
+    if c.0 == 5 {
+        return thousandths(root, c.1);
+    }
+    if c.0 == 18 {
+        return most(parent as u64 * 5 / 6);
+    }
+    if c.0 == 19 {
+        return most(parent as u64 * 6 / 5);
+    }
+    if c.0 == 31 {
+        return 1024000;
+    }
+    parent
+}
+
+fn chosen(a: Pitch, u: Pitch) -> Pitch
+    ensures { result ≡ specs.chosen a u }
+{
+    if a.0 == 0 || a.0 >= 33 { u } else { a }
+}
+
+fn pitched(sheet: &[Node], place: usize) -> Pitch
+    ensures { result ≡ specs.pitched sheet.now place }
+{
+    if place == 0 {
+        return (0, 0);
+    }
+    pitch(past(beyond(sheet, place)))
+}
+
+fn over(out: &[u32], id: usize) -> u32
+    ensures { result ≡ specs.over out.now id }
+{
+    if id == 0 {
+        return 1024000;
+    }
+    first_number(numbers_from(out, id - 1))
+}
+
+fn base(tree: &[Event], out: &[u32]) -> u32
+    ensures { result ≡ specs.base tree.now out.now }
+{
+    let mut left = tree;
+    let mut sizes = out;
+    'scan: loop {
+        let Some((&e, rest)) = left.split_first() else { return 1024000 };
+        let Some((&f, others)) = sizes.split_first() else { return 1024000 };
+        if is_start(e) {
+            return f;
+        }
+        left = rest;
+        sizes = others;
+    }
+}
+
+fn face(ua: &[Node], author: &[Node], tree: &[Event], out: &[u32], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u32
+    ensures { result ≡ specs.face ua.now author.now tree.now out.now e links.now ours.now us.now }
+{
+    let parent = over(out, first_link(links).0);
+    if is_start(e) {
+        return font(chosen(pitched(author, first_best(ours).2), pitched(ua, first_best(us).2)), parent, base(tree, out));
+    }
+    parent
+}
+
+fn faces(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u32>
+    ensures { result ≡ specs.faces ua.now author.now tree.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let f = face(ua, author, tree, out.as_slice(), e, joins, ours, theirs);
+        out.push(f);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the font size, in 64000ths of a pixel, of the element that starts there or that the
+/// event is inside, as `specs.fonts` says.
+pub fn fonts(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u32>
+    ensures { result ≡ specs.fonts tree.now links.now ua.now author.now }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"font-size");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"font-size");
+    faces(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+fn ems(size: u32, n: u32) -> u32
+    ensures { result ≡ specs.ems size n }
+{
+    most(size as u64 * n as u64 / 1000000)
+}
+
+fn fixed(l: Length, size: u32, root: u32) -> Length
+    ensures { result ≡ specs.fixed l size root }
+{
+    if l.0 == 4 {
+        let v = ems(size, l.2);
+        return (2, if v == 0 { false } else { l.1 }, v);
+    }
+    if l.0 == 5 {
+        let v = ems(root, l.2);
+        return (2, if v == 0 { false } else { l.1 }, v);
+    }
+    l
+}
+
+fn plain(which: u8, u: Length) -> Length
+    ensures { result ≡ specs.plain which u }
+{
+    if u.0 >= 1 && u.0 <= 5 { u } else { initial(which) }
+}
+
+fn resolve(which: u8, l: Length, u: Length, parent: Length) -> Length
+    ensures { result ≡ specs.resolve which l u parent }
+{
+    if l.0 >= 1 && l.0 <= 5 {
+        return l;
+    }
+    if l.0 == 30 {
+        return parent;
+    }
+    if l.0 == 31 || l.0 == 32 {
+        return initial(which);
+    }
+    plain(which, u)
+}
+
+fn size(which: u8, ua: &[Node], author: &[Node], out: &[Length], e: Event, links: &[Link], ours: &[Best], us: &[Best], font: u32, root: u32) -> Length
+    ensures { result ≡ specs.size which ua.now author.now out.now e links.now ours.now us.now font root }
+{
+    if is_start(e) {
+        return fixed(resolve(which, declared(author, first_best(ours).2), declared(ua, first_best(us).2), held(which, out, first_link(links).0)), font, root);
+    }
+    (0, false, 0)
+}
+
+fn sized(which: u8, ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best], fonts: &[u32], root: u32) -> Vec<Length>
+    ensures { result ≡ specs.sized which ua.now author.now [] tree.now links.now authors.now agents.now fonts.now root }
+{
+    let mut out: Vec<Length> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    let mut faces = fonts;
+    while let Some((&e, rest)) = left.split_first() {
+        let l = size(which, ua, author, out.as_slice(), e, joins, ours, theirs, first_number(faces), root);
+        out.push(l);
+        faces = numbers_from(faces, 1);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, a length of the box of the element that starts there.
+///
+/// `ua` and `author` are style sheets from `sheet::parse`, `fonts` are the tree's font sizes from `fonts`, and
+/// `which` is the property's number, as `specs.sizes` gives them.
+pub fn sizes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts: &[u32], which: u8) -> Vec<Length>
+    ensures { result ≡ specs.sizes tree.now links.now ua.now author.now fonts.now which }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), name_of(which));
+    let agents = cascade::winners(tree, links, theirs.as_slice(), name_of(which));
+    sized(which, theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice(), fonts, base(tree, fonts))
 }
 
 fn behind(out: &[u32], id: usize) -> u32
@@ -865,17 +1103,19 @@ pub fn boxes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Ve
     ensures { result ≡ specs.boxes tree.now links.now ua.now author.now }
 {
     let shown = display(tree, links, ua, author);
-    let widths = sizes(tree, links, ua, author, 1);
-    let heights = sizes(tree, links, ua, author, 2);
-    let a = sizes(tree, links, ua, author, 3);
-    let b = sizes(tree, links, ua, author, 4);
-    let c = sizes(tree, links, ua, author, 5);
-    let d = sizes(tree, links, ua, author, 6);
+    let faces = fonts(tree, links, ua, author);
+    let fonts = faces.as_slice();
+    let widths = sizes(tree, links, ua, author, fonts, 1);
+    let heights = sizes(tree, links, ua, author, fonts, 2);
+    let a = sizes(tree, links, ua, author, fonts, 3);
+    let b = sizes(tree, links, ua, author, fonts, 4);
+    let c = sizes(tree, links, ua, author, fonts, 5);
+    let d = sizes(tree, links, ua, author, fonts, 6);
     let margins = edges(a.as_slice(), b.as_slice(), c.as_slice(), d.as_slice());
-    let e = sizes(tree, links, ua, author, 7);
-    let f = sizes(tree, links, ua, author, 8);
-    let g = sizes(tree, links, ua, author, 9);
-    let h = sizes(tree, links, ua, author, 10);
+    let e = sizes(tree, links, ua, author, fonts, 7);
+    let f = sizes(tree, links, ua, author, fonts, 8);
+    let g = sizes(tree, links, ua, author, fonts, 9);
+    let h = sizes(tree, links, ua, author, fonts, 10);
     let paddings = edges(e.as_slice(), f.as_slice(), g.as_slice(), h.as_slice());
     pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice())
 }
@@ -906,10 +1146,11 @@ fn a_negative_width_is_ignored() {
     let links = dom::links(tree.as_slice());
     let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 119, 105, 100, 116, 104, 58, 50, 112, 120, 59, 119, 105, 100, 116, 104, 58, 45, 49, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 45, 49, 112, 120, 125, 32, 98, 123, 119, 105, 100, 116, 104, 58, 105, 110, 104, 101, 114, 105, 116, 59, 112, 97, 100, 100, 105, 110, 103, 45, 116, 111, 112, 58, 97, 117, 116, 111, 125]).as_slice());
     let ua = sheet::parse(css::tokenize(&[98, 123, 109, 97, 114, 103, 105, 110, 58, 56, 112, 120, 125]).as_slice());
-    let width = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), 1);
-    let margin = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), 6);
-    let padding = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), 7);
-    let height = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), 2);
+    let fonts = fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let width = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice(), 1);
+    let margin = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice(), 6);
+    let padding = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice(), 7);
+    let height = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice(), 2);
     // The elements start at events 0 and 5.
     assert!(width[0].0 == 2 && width[0].2 == 128 && width[5].0 == 2 && width[5].2 == 128);
     assert!(margin[0].0 == 2 && margin[0].1 && margin[0].2 == 64 && margin[5].2 == 512);
