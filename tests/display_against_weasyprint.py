@@ -159,14 +159,15 @@ with tempfile.TemporaryDirectory() as folder:
     (source / "Parts.antt").write_text(types("selector", ["Part"]))
     (source / "Nodes.antt").write_text(types("sheet", ["Node"], "from Spec.Pieces use Piece"))
     for crate, module in (("ascii", "Ascii"), ("dom", "Dom"), ("css", "Css"), ("sheet", "Sheet"), ("selector", "Selector"),
-                          ("cascade", "Cascade"), ("style", "Style")):
+                          ("cascade", "Cascade"), ("values", "Values"), ("shorthand", "Shorthand"), ("style", "Style")):
         spec = (crates / crate / "specs/Lib.antt").read_text().replace("pub mod Lemmas\n", "")
         for old, new in (("Rattle.ascii.specs", "Spec.Ascii"), ("Rattle.tokenizer.types", "Spec.Types"), ("Rattle.css.types", "Spec.Pieces"),
                          ("Rattle.selector.types", "Spec.Parts"), ("Rattle.sheet.types", "Spec.Nodes"),
-                         ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.cascade.specs", "Spec.Cascade")):
+                         ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.cascade.specs", "Spec.Cascade"),
+                         ("Rattle.values.specs", "Spec.Values"), ("Rattle.shorthand.specs", "Spec.Shorthand")):
             spec = spec.replace(old, new)
         (source / f"{module}.antt").write_text(spec)
-    modules = ("Types", "Pieces", "Parts", "Nodes", "Ascii", "Dom", "Css", "Sheet", "Selector", "Cascade", "Style", "Cases")
+    modules = ("Types", "Pieces", "Parts", "Nodes", "Ascii", "Dom", "Css", "Sheet", "Selector", "Cascade", "Values", "Shorthand", "Style", "Cases")
     (source / "Lib.antt").write_text("".join(f"pub mod {m}\n" for m in modules))
     number = lambda text: "(" + "".join(f"{ord(c)} ∷ " for c in text) + "[])"
     ours = (crates / "style/ua.css").read_text()

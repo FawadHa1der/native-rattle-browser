@@ -10,6 +10,7 @@ rattle_library(
         "//crates/dom",
         "//crates/selector",
         "//crates/sheet",
+        "//crates/shorthand",
         "//crates/tokenizer",
         "//crates/tree",
         "//crates/values",

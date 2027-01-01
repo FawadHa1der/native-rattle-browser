@@ -126,6 +126,17 @@ BUGS = [
     ("paint", "        out.push(low((c / 256) % 256));\n        out.push(low(c % 256));", "        out.push(low(c % 256));\n        out.push(low((c / 256) % 256));",
      "green and blue change places"),
     ("paint", "        if r.0 == id {\n            return r;", "        if r.0 >= id {\n            return r;", "a block takes a later block's rectangle"),
+    ("shorthand", "    if n >= 2 { next(a) } else { a }", "    if n >= 3 { next(a) } else { a }", "two values give all four sides the first"),
+    ("shorthand", "    if n == 4 { next(next(next(a))) } else { second(n, a) }", "    if n == 4 { next(next(next(a))) } else { a }",
+     "with three values the left side takes the top's"),
+    ("shorthand", "    if l.0 >= 30 {\n        return !many;\n    }", "    if l.0 >= 30 {\n        return true;\n    }", "`inherit` is taken beside another value"),
+    ("shorthand", "    if n == 5 {\n        return;\n    }\n", "", "a fifth value is ignored"),
+    ("shorthand", "    if heavy {\n        out.push(Node::Important);\n    }\n", "", "`!important` is lost"),
+    ("shorthand", "    if l.1 {\n        return g == 2;\n    }", "    if l.1 {\n        return true;\n    }", "a negative padding is taken"),
+    ("shorthand", "        if values::color(piece(a).as_slice()).0 != 0 {\n            one(b\"background-color\", a, weighty(value), out);\n        }",
+     "        one(b\"background-color\", a, weighty(value), out);", "a background that isn't a color is written out"),
+    ("shorthand", "        if kind(n) == 11 {\n            skipping = false;\n        }\n", "", "what follows a shorthand is left out"),
+    ("style", "    keep(shorthand::expand(author).as_slice())", "    keep(author)", "shorthands aren't written out"),
 ]
 
 

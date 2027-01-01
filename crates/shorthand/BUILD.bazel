@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "shorthand",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/ascii",
+        "//crates/css",
+        "//crates/sheet",
+        "//crates/values",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "shorthand_test",
+    crate = ":shorthand",
+)

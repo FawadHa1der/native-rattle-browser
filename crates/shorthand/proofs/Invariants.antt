@@ -1,0 +1,55 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.shorthand.crate.given use
+    expand-given, letters-given, names-given, past-given, piece-given, skip-given, unspace-given, weighty-given
+from Rattle.shorthand.specs use
+    expand as expands, expanded, letters as lettered, names as named_as, past as passed, piece as pieced, skip as skipped,
+    unspace as unspaced, weighty as weighs
+from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
+
+abbrev pub names {𝓁} : names-given {𝓁, _}
+names = record {
+  scan = λ now. named_as now.word.now now.left.now ≡ named_as now.args.property.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub past {𝓁} : past-given {𝓁, _}
+past = record {
+  scan = λ now. passed now.left.now ≡ passed now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub unspace {𝓁} : unspace-given {𝓁, _}
+unspace = record {
+  scan = λ now. unspaced now.left.now ≡ unspaced now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub skip {𝓁} : skip-given {𝓁, _}
+skip = record {
+  scan = λ now. skipped now.left.now ≡ skipped now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub piece {𝓁} : piece-given {𝓁, _}
+piece = record {
+  loop-left = λ now. now.out ++ pieced now.left.now ≡ pieced now.args.rest.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub weighty {𝓁} : weighty-given {𝓁, _}
+weighty = record {
+  loop-n = λ now. weighs now.n-iterator ≡ weighs now.args.rest.now;
+}
+
+abbrev pub letters {𝓁} : letters-given {𝓁, _}
+letters = record {
+  loop-c = λ now. now.out.old ++ lettered now.c-iterator ≡ now.args.out.old ++ lettered now.args.name.now;
+}
+
+abbrev pub expand {𝓁} : expand-given {𝓁, _}
+expand = record {
+  loop-left = λ now. now.out ++ expanded now.skipping now.left.now ≡ expands now.args.sheet.now;
+  loop-left-measure = λ now. length now.left;
+}

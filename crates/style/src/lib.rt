@@ -358,6 +358,14 @@ pub fn keep(sheet: &[Node]) -> Vec<Node>
     out
 }
 
+/// The author's style sheet as the cascade takes it: shorthands written out, and without the
+/// declarations that aren't valid.
+pub fn ready(author: &[Node]) -> Vec<Node>
+    ensures { result ≡ specs.ready author.now }
+{
+    keep(shorthand::expand(author).as_slice())
+}
+
 fn beyond(sheet: &[Node], keep: usize) -> &[Node]
     ensures { result.now ≡ drop keep sheet.now }
 {
@@ -503,7 +511,7 @@ fn shown(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: 
 pub fn display(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
     ensures { result ≡ specs.display tree.now links.now ua.now author.now }
 {
-    let ours = keep(author);
+    let ours = ready(author);
     let theirs = keep(ua);
     let authors = cascade::winners(tree, links, ours.as_slice(), b"display");
     let agents = cascade::winners(tree, links, theirs.as_slice(), b"display");
@@ -632,7 +640,7 @@ fn sized(which: u8, author: &[Node], tree: &[Event], links: &[Link], authors: &[
 pub fn sizes(tree: &[Event], links: &[Link], author: &[Node], which: u8) -> Vec<Length>
     ensures { result ≡ specs.sizes tree.now links.now author.now which }
 {
-    let ours = keep(author);
+    let ours = ready(author);
     let authors = cascade::winners(tree, links, ours.as_slice(), name_of(which));
     sized(which, ours.as_slice(), tree, links, authors.as_slice())
 }
@@ -718,7 +726,7 @@ fn grounds(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best]) ->
 pub fn backgrounds(tree: &[Event], links: &[Link], author: &[Node]) -> Vec<u32>
     ensures { result ≡ specs.backgrounds tree.now links.now author.now }
 {
-    let ours = keep(author);
+    let ours = ready(author);
     let authors = cascade::winners(tree, links, ours.as_slice(), b"background-color");
     grounds(ours.as_slice(), tree, links, authors.as_slice())
 }

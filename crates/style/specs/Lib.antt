@@ -29,8 +29,10 @@
 -- four bytes of a number. It is transparent, which is 0, unless a declaration says otherwise,
 -- `inherit` takes the parent's, and `currentcolor` is black, because `color` isn't read yet.
 --
--- What isn't here: the user-agent's margins, such as a paragraph's, the shorthands `margin`
--- and `padding`, every other property, values of two keywords, such as `inline flow`, `!important` in the
+-- The shorthands `margin`, `padding` and `background` in the author's sheet are written out
+-- first, as the `shorthand` crate says.
+--
+-- What isn't here: the user-agent's margins, such as a paragraph's, every other property, values of two keywords, such as `inline flow`, `!important` in the
 -- user-agent's sheet, and the changes that floating, positioning and a flex or grid parent
 -- make to the computed value.
 
@@ -46,6 +48,7 @@ from Rattle.css.types use Name, Char, IdentEnd, Space, Piece
 from Rattle.tokenizer.types use StartTag, Event
 from Rattle.selector.specs use Link
 from Rattle.cascade.specs use winners, Best
+from Rattle.shorthand.specs use expand
 from Rattle.values.specs use color as tint, length as measure, Length
 from Rattle.sheet.types use
     Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
@@ -305,6 +308,11 @@ kept dropping (n ∷ rest) =
 abbrev pub keep : List Node → List Node
 keep = kept false
 
+-- The author's style sheet as the cascade takes it: shorthands written out, and without the
+-- declarations that aren't valid.
+abbrev pub ready : List Node → List Node
+ready author = keep (expand author)
+
 -- The keyword of the declaration at a place, which is one more than the index of its `Decl`.
 abbrev pub pick : List Node → ℕ → ℕ
 pick sheet place = cond (eqb place 0) 0 (value (drop place sheet))
@@ -356,8 +364,8 @@ shown ua author out (e ∷ rest) links ours us =
 -- For each event of a tree, the display of the element that starts there, and 0 otherwise.
 abbrev pub display : List Event → List Link → List Node → List Node → List ℕ
 display tree links ua author =
-  shown (keep ua) (keep author) [] tree links
-    (winners tree links (keep author) display_word) (winners tree links (keep ua) display_word)
+  shown (keep ua) (ready author) [] tree links
+    (winners tree links (ready author) display_word) (winners tree links (keep ua) display_word)
 
 -- The name of the property with a number.
 abbrev pub name_of : ℕ → List ℕ
@@ -408,7 +416,7 @@ sized which author out (e ∷ rest) links ours =
 -- For each event of a tree, a length of the box of the element that starts there.
 abbrev pub sizes : List Event → List Link → List Node → ℕ → List Length
 sizes tree links author which =
-  sized which (keep author) [] tree links (winners tree links (keep author) (name_of which))
+  sized which (ready author) [] tree links (winners tree links (ready author) (name_of which))
 
 -- The four lengths of a margin or a padding: top, right, bottom, left.
 abbrev pub Edges : Type 0
@@ -472,4 +480,4 @@ grounds author out (e ∷ rest) links ours =
 -- For each event of a tree, the background color of the element that starts there.
 abbrev pub backgrounds : List Event → List Link → List Node → List ℕ
 backgrounds tree links author =
-  grounds (keep author) [] tree links (winners tree links (keep author) background_word)
+  grounds (ready author) [] tree links (winners tree links (ready author) background_word)

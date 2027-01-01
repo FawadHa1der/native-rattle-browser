@@ -11,7 +11,7 @@ the page: the boxes must agree to 0.03px for each element of the page, and to a 
 
 The cases stay inside what the spec says it covers: no text, no vertical margins, which WeasyPrint collapses, no
 negative margins, no percentage heights, and no display but `block`, `inline`, `flow-root` and `none`: a `list-item` has a marker, which is text.
-Lengths are only put on elements that are blocks.
+Lengths are only put on elements that are blocks. Some are written with the shorthands `margin` and `padding`.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 import weasyprint
@@ -61,8 +61,13 @@ def sheet():
         declarations = []
         for _ in range(random.randint(1, 3)):
             name = random.choice(["width", "width", "height", "margin-left", "margin-right", "padding-top", "padding-right",
-                                  "padding-bottom", "padding-left", "display"])
-            if name == "display":
+                                  "padding-bottom", "padding-left", "display", "margin", "padding", "padding"])
+            if name == "margin":
+                # Only the sides: top and bottom stay zero, as WeasyPrint collapses vertical margins.
+                value = random.choice([f"0 {length(True)}", f"0 {length(True)} 0", f"0 {length(True)} 0 {length(True)}", "0", "0 bogus"])
+            elif name == "padding":
+                value = " ".join(length(False) for _ in range(random.randint(1, 4)))
+            elif name == "display":
                 value = random.choice(["block", "block", "flow-root", "bogus"])
             elif name == "height":
                 value = length(True, percent=False)
@@ -132,15 +137,17 @@ with tempfile.TemporaryDirectory() as folder:
     (source / "Parts.antt").write_text(types("selector", ["Part"]))
     (source / "Nodes.antt").write_text(types("sheet", ["Node"], "from Spec.Pieces use Piece"))
     for crate, module in (("ascii", "Ascii"), ("dom", "Dom"), ("css", "Css"), ("sheet", "Sheet"), ("selector", "Selector"),
-                          ("cascade", "Cascade"), ("values", "Values"), ("style", "Style"), ("layout", "Layout")):
+                          ("cascade", "Cascade"), ("values", "Values"), ("shorthand", "Shorthand"), ("style", "Style"),
+                          ("layout", "Layout")):
         spec = (crates / crate / "specs/Lib.antt").read_text().replace("pub mod Lemmas\n", "")
         for old, new in (("Rattle.ascii.specs", "Spec.Ascii"), ("Rattle.tokenizer.types", "Spec.Types"), ("Rattle.css.types", "Spec.Pieces"),
                          ("Rattle.selector.types", "Spec.Parts"), ("Rattle.sheet.types", "Spec.Nodes"),
                          ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.cascade.specs", "Spec.Cascade"),
-                         ("Rattle.values.specs", "Spec.Values"), ("Rattle.style.specs", "Spec.Style")):
+                         ("Rattle.values.specs", "Spec.Values"), ("Rattle.shorthand.specs", "Spec.Shorthand"),
+                         ("Rattle.style.specs", "Spec.Style")):
             spec = spec.replace(old, new)
         (source / f"{module}.antt").write_text(spec)
-    modules = ("Types", "Pieces", "Parts", "Nodes", "Ascii", "Dom", "Css", "Sheet", "Selector", "Cascade", "Values", "Style",
+    modules = ("Types", "Pieces", "Parts", "Nodes", "Ascii", "Dom", "Css", "Sheet", "Selector", "Cascade", "Values", "Shorthand", "Style",
                "Layout", "Cases")
     (source / "Lib.antt").write_text("".join(f"pub mod {m}\n" for m in modules))
     number = lambda text: "(" + "".join(f"{ord(c)} ∷ " for c in text) + "[])"

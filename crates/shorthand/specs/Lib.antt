@@ -1,0 +1,228 @@
+-- The shorthand properties `margin`, `padding` and `background`, written out as the
+-- properties that they stand for.
+--
+-- `expand` takes a style sheet as `sheet.parse` gives it and gives the same sheet with each
+-- declaration of a shorthand replaced. `margin` and `padding` take one to four values, as
+-- CSS Box Level 3 says: one value is for all four sides, two are for top and bottom, then right
+-- and left, three are for top, then right and left, then bottom, and four are for top, right,
+-- bottom and left. In their place come `margin-top`, `margin-right`, `margin-bottom` and
+-- `margin-left`, or the paddings, in that order, each with its value and with `!important`
+-- if the shorthand had it. A shorthand with a value that isn't valid for its sides, with no
+-- value or more than four, or with `inherit` or the like beside another value, is left out
+-- whole, as a declaration that isn't valid must be ignored.
+--
+-- `background` with one value that is a color becomes `background-color`.
+--
+-- What isn't here: every other `background`, which is left out and so doesn't reset the
+-- color, and every other shorthand.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use lower
+from Rattle.css.types use Space, Piece
+from Rattle.values.specs use color as tint, length as measure, Length
+from Rattle.sheet.types use
+    Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
+
+abbrev pub pkind : Piece → ℕ
+pkind Space = 1
+pkind _ = 0
+
+-- What a node is here: 1 whitespace, 0 another piece, 9 a letter of the declaration's name,
+-- 10 `!important`, 11 the declaration's end, 13 its start and 12 anything else.
+abbrev pub kind : Node → ℕ
+kind (Tok p) = pkind p
+kind (Letter _) = 9
+kind Important = 10
+kind DeclEnd = 11
+kind Decl = 13
+kind _ = 12
+
+abbrev pub char : Node → ℕ
+char (Letter c) = c
+char _ = 0
+
+-- Whether a declaration's name, which its letters give, is the property's.
+abbrev pub names : List ℕ → List Node → Bool
+names [] [] = true
+names [] (n ∷ _) = cond (eqb (kind n) 9) false true
+names (w ∷ word) [] = false
+names (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 9) (cond (eqb (lower (char n)) w) (names word rest) false) false
+
+abbrev pub past : List Node → List Node
+past [] = []
+past (n ∷ rest) = cond (eqb (kind n) 9) (past rest) (n ∷ rest)
+
+abbrev pub unspace : List Node → List Node
+unspace [] = []
+unspace (n ∷ rest) = cond (eqb (kind n) 1) (unspace rest) (n ∷ rest)
+
+-- Whether a node of this kind ends a value: whitespace, `!important` or the declaration's end.
+abbrev pub stops : ℕ → Bool
+stops k = cond (eqb k 1) true (cond (eqb k 10) true (eqb k 11))
+
+-- The nodes from the end of the value that starts them.
+abbrev pub skip : List Node → List Node
+skip [] = []
+skip (n ∷ rest) = cond (stops (kind n)) (n ∷ rest) (skip rest)
+
+-- The value that starts the nodes.
+abbrev pub piece : List Node → List Node
+piece [] = []
+piece (n ∷ rest) = cond (stops (kind n)) [] (n ∷ piece rest)
+
+-- Whether a value starts the nodes.
+abbrev pub there : List Node → Bool
+there [] = false
+there (n ∷ _) = cond (eqb (kind n) 10) false (cond (eqb (kind n) 11) false true)
+
+-- The nodes from the next value on.
+abbrev pub next : List Node → List Node
+next rest = unspace (skip rest)
+
+-- How many values there are from the first on, with 5 for more than four.
+abbrev pub count : List Node → ℕ
+count a =
+  cond (there a)
+    (cond (there (next a))
+      (cond (there (next (next a)))
+        (cond (there (next (next (next a))))
+          (cond (there (next (next (next (next a))))) 5 4)
+          3)
+        2)
+      1)
+    0
+
+-- Whether the declaration, from somewhere in its value, has `!important`.
+abbrev pub weighty : List Node → Bool
+weighty [] = false
+weighty (n ∷ rest) = cond (eqb (kind n) 11) false (cond (eqb (kind n) 10) true (weighty rest))
+
+-- Whether a length is valid for a group's sides, 2 the margins and 3 the paddings: `auto` and
+-- a negative length only for a margin, and `inherit` and the like only alone.
+abbrev pub valid : ℕ → Bool → Length → Bool
+valid g many l =
+  cond (eqb l.0 0) false
+    (cond (leb 30 l.0) (cond many false true)
+      (cond (eqb l.0 1) (eqb g 2)
+        (cond l.1 (eqb g 2) true)))
+
+abbrev pub ok : ℕ → Bool → List Node → Bool
+ok g many rest = valid g many (measure (piece rest))
+
+abbrev pub letters : List ℕ → List Node
+letters [] = []
+letters (c ∷ word) = Letter c ∷ letters word
+
+-- A declaration of a property with the value that starts the nodes.
+abbrev pub one : List ℕ → List Node → Bool → List Node
+one name rest heavy = (Decl ∷ letters name) ++ piece rest ++ cond heavy (Important ∷ []) [] ++ (DeclEnd ∷ [])
+
+abbrev pub margin_top_word : List ℕ
+margin_top_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub margin_right_word : List ℕ
+margin_right_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub margin_bottom_word : List ℕ
+margin_bottom_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub margin_left_word : List ℕ
+margin_left_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub padding_top_word : List ℕ
+padding_top_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub padding_right_word : List ℕ
+padding_right_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub padding_bottom_word : List ℕ
+padding_bottom_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub padding_left_word : List ℕ
+padding_left_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub margin_word : List ℕ
+margin_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ [])
+
+abbrev pub padding_word : List ℕ
+padding_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ [])
+
+abbrev pub background_word : List ℕ
+background_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ [])
+
+abbrev pub color_word : List ℕ
+color_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+-- The name of a group's side: 0 top, 1 right, 2 bottom, and left.
+abbrev pub side : ℕ → ℕ → List ℕ
+side g i =
+  cond (eqb g 2)
+    (cond (eqb i 0) margin_top_word (cond (eqb i 1) margin_right_word (cond (eqb i 2) margin_bottom_word margin_left_word)))
+    (cond (eqb i 0) padding_top_word (cond (eqb i 1) padding_right_word (cond (eqb i 2) padding_bottom_word padding_left_word)))
+
+abbrev pub second : ℕ → List Node → List Node
+second n a = cond (leb 2 n) (next a) a
+
+abbrev pub third : ℕ → List Node → List Node
+third n a = cond (leb 3 n) (next (next a)) a
+
+abbrev pub fourth : ℕ → List Node → List Node
+fourth n a = cond (eqb n 4) (next (next (next a))) (second n a)
+
+abbrev pub sound : ℕ → ℕ → List Node → Bool
+sound g n a =
+  cond (ok g (leb 2 n) a) (cond (ok g (leb 2 n) (second n a)) (cond (ok g (leb 2 n) (third n a)) (ok g (leb 2 n) (fourth n a)) false) false) false
+
+abbrev pub sides : ℕ → ℕ → List Node → Bool → List Node
+sides g n a heavy =
+  one (side g 0) a heavy ++ one (side g 1) (second n a) heavy ++ one (side g 2) (third n a) heavy
+    ++ one (side g 3) (fourth n a) heavy
+
+-- The four declarations for a `margin` or a `padding` whose value the nodes start.
+abbrev pub four : ℕ → List Node → List Node
+four g value =
+  cond (eqb (count (unspace value)) 0) []
+    (cond (eqb (count (unspace value)) 5) []
+      (cond (sound g (count (unspace value)) (unspace value))
+        (sides g (count (unspace value)) (unspace value) (weighty value))
+        []))
+
+-- The declaration for a `background` whose value the nodes start.
+abbrev pub ground : List Node → List Node
+ground value =
+  cond (eqb (count (unspace value)) 1)
+    (cond (eqb (tint (piece (unspace value))).0 0) [] (one color_word (unspace value) (weighty value)))
+    []
+
+-- Which shorthand a declaration is, from its name's letters: 2 `margin`, 3 `padding`,
+-- 4 `background`, or 0.
+abbrev pub short : List Node → ℕ
+short rest = cond (names margin_word rest) 2 (cond (names padding_word rest) 3 (cond (names background_word rest) 4 0))
+
+abbrev pub spread : ℕ → List Node → List Node
+spread s value = cond (eqb s 4) (ground value) (four s value)
+
+-- What a node brings before itself: for the start of a shorthand, the declarations it stands for.
+abbrev pub emitted : Node → List Node → List Node
+emitted n rest =
+  cond (eqb (kind n) 13) (cond (eqb (short rest) 0) [] (spread (short rest) (past rest))) []
+
+-- Whether a node is left out, as one inside a shorthand.
+abbrev pub skips : Bool → Node → List Node → Bool
+skips skipping n rest = cond (eqb (kind n) 13) (cond (eqb (short rest) 0) skipping true) skipping
+
+abbrev pub expanded : Bool → List Node → List Node
+expanded skipping [] = []
+expanded skipping (n ∷ rest) =
+  emitted n rest ++ cond (skips skipping n rest) [] (n ∷ [])
+    ++ expanded (cond (eqb (kind n) 11) false (skips skipping n rest)) rest
+
+-- A style sheet with its shorthands written out.
+abbrev pub expand : List Node → List Node
+expand sheet = expanded false sheet

@@ -1,0 +1,402 @@
+//! The shorthand properties `margin`, `padding` and `background`, written out as the
+//! properties that they stand for.
+//!
+//! `expand` is proved equal to `specs.expand`, which says what comes in a shorthand's place.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use css::Piece;
+use sheet::Node;
+use values::Length;
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn pkind(p: Piece) -> u8
+    ensures { result ≡ specs.pkind p }
+{
+    match p {
+        Piece::Space => 1,
+        _ => 0,
+    }
+}
+
+fn kind(n: Node) -> u8
+    ensures { result ≡ specs.kind n }
+{
+    match n {
+        Node::Tok(p) => pkind(p),
+        Node::Letter(_) => 9,
+        Node::Important => 10,
+        Node::DeclEnd => 11,
+        Node::Decl => 13,
+        _ => 12,
+    }
+}
+
+fn char(n: Node) -> u32
+    ensures { result ≡ specs.char n }
+{
+    match n {
+        Node::Letter(c) => c,
+        _ => 0,
+    }
+}
+
+fn names(property: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.names property.now rest.now }
+{
+    let mut word = property;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else {
+            let Some((&n, _)) = left.split_first() else { return true };
+            return kind(n) != 9;
+        };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 9 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn past(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.past rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 9 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn unspace(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.unspace rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 1 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn stops(k: u8) -> bool
+    ensures { result ≡ specs.stops k }
+{
+    k == 1 || k == 10 || k == 11
+}
+
+fn skip(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.skip rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if stops(kind(n)) {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn piece(rest: &[Node]) -> Vec<Node>
+    ensures { result ≡ specs.piece rest.now }
+{
+    let mut out = Vec::new();
+    let mut left = rest;
+    while let Some((&n, others)) = left.split_first() {
+        if stops(kind(n)) {
+            return out;
+        }
+        out.push(n);
+        left = others;
+    }
+    out
+}
+
+fn there(rest: &[Node]) -> bool
+    ensures { result ≡ specs.there rest.now }
+{
+    match rest.split_first() {
+        Some((&n, _)) => kind(n) != 10 && kind(n) != 11,
+        None => false,
+    }
+}
+
+fn next(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.next rest.now }
+{
+    unspace(skip(rest))
+}
+
+fn count(a: &[Node]) -> u8
+    ensures { result ≡ specs.count a.now }
+{
+    if !there(a) {
+        return 0;
+    }
+    let b = next(a);
+    if !there(b) {
+        return 1;
+    }
+    let c = next(b);
+    if !there(c) {
+        return 2;
+    }
+    let d = next(c);
+    if !there(d) {
+        return 3;
+    }
+    if !there(next(d)) {
+        return 4;
+    }
+    5
+}
+
+fn weighty(rest: &[Node]) -> bool
+    ensures { result ≡ specs.weighty rest.now }
+{
+    for &n in rest {
+        if kind(n) == 11 {
+            return false;
+        }
+        if kind(n) == 10 {
+            return true;
+        }
+    }
+    false
+}
+
+fn valid(g: u8, many: bool, l: Length) -> bool
+    ensures { result ≡ specs.valid g many l }
+{
+    if l.0 == 0 {
+        return false;
+    }
+    if l.0 >= 30 {
+        return !many;
+    }
+    if l.0 == 1 {
+        return g == 2;
+    }
+    if l.1 {
+        return g == 2;
+    }
+    true
+}
+
+fn ok(g: u8, many: bool, rest: &[Node]) -> bool
+    ensures { result ≡ specs.ok g many rest.now }
+{
+    valid(g, many, values::length(piece(rest).as_slice()))
+}
+
+fn letters(name: &[u8], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.letters name.now }
+{
+    for &c in name {
+        out.push(Node::Letter(c as u32));
+    }
+}
+
+fn one(name: &[u8], rest: &[Node], heavy: bool, out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.one name.now rest.now heavy }
+{
+    out.push(Node::Decl);
+    letters(name, out);
+    out.extend_from_slice(piece(rest).as_slice());
+    if heavy {
+        out.push(Node::Important);
+    }
+    out.push(Node::DeclEnd);
+}
+
+fn side(g: u8, i: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.side g i }
+{
+    if g == 2 {
+        if i == 0 {
+            return b"margin-top";
+        }
+        if i == 1 {
+            return b"margin-right";
+        }
+        if i == 2 {
+            return b"margin-bottom";
+        }
+        return b"margin-left";
+    }
+    if i == 0 {
+        return b"padding-top";
+    }
+    if i == 1 {
+        return b"padding-right";
+    }
+    if i == 2 {
+        return b"padding-bottom";
+    }
+    b"padding-left"
+}
+
+fn second(n: u8, a: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.second n a.now }
+{
+    if n >= 2 { next(a) } else { a }
+}
+
+fn third(n: u8, a: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.third n a.now }
+{
+    if n >= 3 { next(next(a)) } else { a }
+}
+
+fn fourth(n: u8, a: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.fourth n a.now }
+{
+    if n == 4 { next(next(next(a))) } else { second(n, a) }
+}
+
+fn sound(g: u8, n: u8, a: &[Node]) -> bool
+    ensures { result ≡ specs.sound g n a.now }
+{
+    let many = n >= 2;
+    ok(g, many, a) && ok(g, many, second(n, a)) && ok(g, many, third(n, a)) && ok(g, many, fourth(n, a))
+}
+
+fn sides(g: u8, n: u8, a: &[Node], heavy: bool, out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.sides g n a.now heavy }
+{
+    one(side(g, 0), a, heavy, out);
+    one(side(g, 1), second(n, a), heavy, out);
+    one(side(g, 2), third(n, a), heavy, out);
+    one(side(g, 3), fourth(n, a), heavy, out);
+}
+
+fn four(g: u8, value: &[Node], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.four g value.now }
+{
+    let a = unspace(value);
+    let n = count(a);
+    if n == 0 {
+        return;
+    }
+    if n == 5 {
+        return;
+    }
+    if sound(g, n, a) {
+        sides(g, n, a, weighty(value), out);
+    }
+}
+
+fn ground(value: &[Node], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.ground value.now }
+{
+    let a = unspace(value);
+    if count(a) == 1 {
+        if values::color(piece(a).as_slice()).0 != 0 {
+            one(b"background-color", a, weighty(value), out);
+        }
+    }
+}
+
+fn short(rest: &[Node]) -> u8
+    ensures { result ≡ specs.short rest.now }
+{
+    if names(b"margin", rest) {
+        return 2;
+    }
+    if names(b"padding", rest) {
+        return 3;
+    }
+    if names(b"background", rest) {
+        return 4;
+    }
+    0
+}
+
+fn spread(s: u8, value: &[Node], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.spread s value.now }
+{
+    if s == 4 {
+        ground(value, out);
+    } else {
+        four(s, value, out);
+    }
+}
+
+fn emit(n: Node, rest: &[Node], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.emitted n rest.now }
+{
+    if kind(n) == 13 {
+        let s = short(rest);
+        if s != 0 {
+            spread(s, past(rest), out);
+        }
+    }
+}
+
+fn skips(skipping: bool, n: Node, rest: &[Node]) -> bool
+    ensures { result ≡ specs.skips skipping n rest.now }
+{
+    if kind(n) == 13 {
+        if short(rest) != 0 {
+            return true;
+        }
+    }
+    skipping
+}
+
+/// A style sheet with its shorthands written out.
+pub fn expand(sheet: &[Node]) -> Vec<Node>
+    ensures { result ≡ specs.expand sheet.now }
+{
+    let mut out = Vec::new();
+    let mut skipping = false;
+    let mut left = sheet;
+    while let Some((&n, rest)) = left.split_first() {
+        emit(n, rest, &mut out);
+        skipping = skips(skipping, n, rest);
+        if !skipping {
+            out.push(n);
+        }
+        if kind(n) == 11 {
+            skipping = false;
+        }
+        left = rest;
+    }
+    out
+}
+
+#[cfg(test)]
+const SHORT: [u32; 70] = [97, 123, 109, 97, 114, 103, 105, 110, 58, 49, 112, 120, 32, 50, 112, 120, 33, 105, 109, 112, 111, 114, 116, 97, 110, 116, 59, 99, 111, 108, 111, 114, 58, 114, 101, 100, 59, 112, 97, 100, 100, 105, 110, 103, 58, 49, 112, 120, 32, 45, 50, 112, 120, 59, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 58, 35, 102, 102, 102, 125];
+
+#[cfg(test)]
+const LONG: [u32; 140] = [97, 123, 109, 97, 114, 103, 105, 110, 45, 116, 111, 112, 58, 49, 112, 120, 33, 105, 109, 112, 111, 114, 116, 97, 110, 116, 59, 109, 97, 114, 103, 105, 110, 45, 114, 105, 103, 104, 116, 58, 50, 112, 120, 33, 105, 109, 112, 111, 114, 116, 97, 110, 116, 59, 109, 97, 114, 103, 105, 110, 45, 98, 111, 116, 116, 111, 109, 58, 49, 112, 120, 33, 105, 109, 112, 111, 114, 116, 97, 110, 116, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 50, 112, 120, 33, 105, 109, 112, 111, 114, 116, 97, 110, 116, 59, 99, 111, 108, 111, 114, 58, 114, 101, 100, 59, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 35, 102, 102, 102, 125];
+
+/// `a{margin:1px 2px!important;color:red;padding:1px -2px;background:#fff}` is as long, written out, as
+/// `a{margin-top:1px!important;margin-right:2px!important;margin-bottom:1px!important;margin-left:2px!important;color:red;background-color:#fff}`: the padding has a negative value and is left out.
+#[test]
+#[partial]
+fn a_margin_is_written_out() {
+    let short = sheet::parse(css::tokenize(&SHORT).as_slice());
+    let long = sheet::parse(css::tokenize(&LONG).as_slice());
+    let out = expand(short.as_slice());
+    assert!(out.len() == long.len());
+    assert!(expand(long.as_slice()).len() == long.len());
+    assert!(short.len() < long.len());
+}

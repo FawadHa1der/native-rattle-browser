@@ -7,7 +7,8 @@ installed. UNITS_PY is weasyprint/css/units.py from WeasyPrint's wheel, as for l
 Each case is a page, a style sheet and one of `width`, `height`, the four margins and the four paddings. The spec
 gives the property's computed value for each element. On the other side tinycss2 reads the rules and the numbers,
 WeasyPrint's table gives the units, Soup Sieve matches the selectors, cssselect weighs them, and a few lines here
-drop the values a property doesn't take, pick the winner and settle `inherit` and the like.
+drop the values a property doesn't take, give each side its value of a `margin` or a `padding`, pick the winner and
+settle `inherit` and the like.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 import bs4, cssselect, soupsieve, tinycss2
@@ -33,9 +34,9 @@ def sheet(name):
         declarations = []
         for _ in range(random.randint(1, 2)):
             value = random.choice(["auto", "inherit", "initial", "unset", "revert", "bogus", "0", "-0", "3", "1px", "-1px", "2.5em",
-                                   "-2.5em", "50%", "-50%", "10pt", "1in", "-1cm", "4vw", "1px 2px", "", ".5px", "100PX", "INHERIT",
+                                   "-2.5em", "50%", "-50%", "10pt", "1in", "-1cm", "4vw", "1px 2px", "1px 2px 3%", "0 auto", "4px 3px 2px 1px", "1px inherit", "", ".5px", "100PX", "INHERIT",
                                    f"{random.randint(0, 999)}px", f"-{random.randint(1, 99)}.{random.randint(0, 99)}pt"])
-            other = random.choice([name] * 6 + PROPERTIES + ["margin", name.upper()])
+            other = random.choice([name] * 6 + PROPERTIES + ["margin", "margin", "padding", "padding", name.upper()])
             declarations.append(f"{other}:{random.choice(['', ' '])}{value}{random.choice(['', '', ' ', ' !important'])}")
         out += f"{selector} {{ {'; '.join(declarations)} }}\n"
     return out
@@ -66,6 +67,18 @@ def read(tokens, name):
     return (kind, negative, size)
 
 
+def side(tokens, name):
+    """What a `margin` or a `padding` gives one side, or None when the shorthand isn't valid: CSS Box Level 3."""
+    if "-" not in name:
+        return None
+    parts = [token for token in tokens if token.type != "whitespace"]
+    values = [read([part], name) for part in parts]
+    if not 1 <= len(parts) <= 4 or None in values or (len(parts) > 1 and any(value[0] in GLOBAL for value in values)):
+        return None
+    which = {"top": [0, 0, 0, 0], "right": [0, 1, 1, 1], "bottom": [0, 0, 2, 2], "left": [0, 1, 1, 3]}[name.split("-")[1]]
+    return values[which[len(parts) - 1]]
+
+
 def expected(html, css, name):
     soup = bs4.BeautifulSoup(html, "html.parser")
     best = {}
@@ -75,8 +88,8 @@ def expected(html, css, name):
             for element in soupsieve.select(text, soup):
                 weights[id(element)] = max(weights.get(id(element), (0, 0, 0)), cssselect.parse(text)[0].specificity())
         for declaration in tinycss2.parse_declaration_list(rule.content, skip_comments=True, skip_whitespace=True):
-            if declaration.type == "declaration" and declaration.lower_name == name:
-                value = read(declaration.value, name)
+            if declaration.type == "declaration" and declaration.lower_name in (name, name.split("-")[0]):
+                value = read(declaration.value, name) if declaration.lower_name == name else side(declaration.value, name)
                 if value is not None:
                     for key, weight in weights.items():
                         if key not in best or (declaration.important, weight) >= best[key][0]:
@@ -123,7 +136,7 @@ with tempfile.TemporaryDirectory() as folder:
     for crate, file, module in (("ascii", "Lib", "Ascii"), ("tokenizer", "Entities", "Entities"), ("tokenizer", "Lib", "Tokenizer"),
                                 ("tree", "Lib", "Tree"), ("dom", "Lib", "Dom"), ("css", "Lib", "Css"), ("sheet", "Lib", "Sheet"),
                                 ("selector", "Lib", "Selector"), ("cascade", "Lib", "Cascade"), ("values", "Lib", "Values"),
-                                ("style", "Lib", "Style")):
+                                ("shorthand", "Lib", "Shorthand"), ("style", "Lib", "Style")):
         spec = (crates / crate / "specs" / f"{file}.antt").read_text()
         for line in ("pub mod Lemmas\n", "pub mod Entities\n"):
             spec = spec.replace(line, "")
@@ -131,11 +144,11 @@ with tempfile.TemporaryDirectory() as folder:
                          ("Rattle.tokenizer.types", "Spec.Types"), ("Rattle.css.types", "Spec.Pieces"),
                          ("Rattle.selector.types", "Spec.Parts"), ("Rattle.sheet.types", "Spec.Nodes"),
                          ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.cascade.specs", "Spec.Cascade"),
-                         ("Rattle.values.specs", "Spec.Values")):
+                         ("Rattle.values.specs", "Spec.Values"), ("Rattle.shorthand.specs", "Spec.Shorthand")):
             spec = spec.replace(old, new)
         (source / f"{module}.antt").write_text(spec)
     modules = ("Types", "Pieces", "Parts", "Nodes", "Ascii", "Entities", "Tokenizer", "Tree", "Dom", "Css", "Sheet", "Selector",
-               "Cascade", "Values", "Style", "Cases")
+               "Cascade", "Values", "Shorthand", "Style", "Cases")
     (source / "Lib.antt").write_text("".join(f"pub mod {m}\n" for m in modules))
     number = lambda text: "(" + "".join(f"{ord(c)} ∷ " for c in text) + "[])"
     for first in range(0, count, 25):
