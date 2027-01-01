@@ -596,8 +596,14 @@ fn declared(sheet: &[Node], place: usize) -> Length
     values::length(past(beyond(sheet, place)))
 }
 
-fn resolve(which: u8, l: Length, parent: Length) -> Length
-    ensures { result ≡ specs.resolve which l parent }
+fn plain(which: u8, u: Length) -> Length
+    ensures { result ≡ specs.plain which u }
+{
+    if u.0 >= 1 && u.0 <= 3 { u } else { initial(which) }
+}
+
+fn resolve(which: u8, l: Length, u: Length, parent: Length) -> Length
+    ensures { result ≡ specs.resolve which l u parent }
 {
     if l.0 >= 1 && l.0 <= 3 {
         return l;
@@ -605,30 +611,35 @@ fn resolve(which: u8, l: Length, parent: Length) -> Length
     if l.0 == 30 {
         return parent;
     }
-    initial(which)
+    if l.0 == 31 || l.0 == 32 {
+        return initial(which);
+    }
+    plain(which, u)
 }
 
-fn size(which: u8, author: &[Node], out: &[Length], e: Event, links: &[Link], ours: &[Best]) -> Length
-    ensures { result ≡ specs.size which author.now out.now e links.now ours.now }
+fn size(which: u8, ua: &[Node], author: &[Node], out: &[Length], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> Length
+    ensures { result ≡ specs.size which ua.now author.now out.now e links.now ours.now us.now }
 {
     if is_start(e) {
-        return resolve(which, declared(author, first_best(ours).2), held(which, out, first_link(links).0));
+        return resolve(which, declared(author, first_best(ours).2), declared(ua, first_best(us).2), held(which, out, first_link(links).0));
     }
     (0, false, 0)
 }
 
-fn sized(which: u8, author: &[Node], tree: &[Event], links: &[Link], authors: &[Best]) -> Vec<Length>
-    ensures { result ≡ specs.sized which author.now [] tree.now links.now authors.now }
+fn sized(which: u8, ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<Length>
+    ensures { result ≡ specs.sized which ua.now author.now [] tree.now links.now authors.now agents.now }
 {
     let mut out: Vec<Length> = Vec::new();
     let mut left = tree;
     let mut joins = links;
     let mut ours = authors;
+    let mut theirs = agents;
     while let Some((&e, rest)) = left.split_first() {
-        let l = size(which, author, out.as_slice(), e, joins, ours);
+        let l = size(which, ua, author, out.as_slice(), e, joins, ours, theirs);
         out.push(l);
         joins = later_links(joins);
         ours = later_best(ours);
+        theirs = later_best(theirs);
         left = rest;
     }
     out
@@ -636,13 +647,16 @@ fn sized(which: u8, author: &[Node], tree: &[Event], links: &[Link], authors: &[
 
 /// For each event of a tree, a length of the box of the element that starts there.
 ///
-/// `which` is the property's number, as `specs.sizes` gives them.
-pub fn sizes(tree: &[Event], links: &[Link], author: &[Node], which: u8) -> Vec<Length>
-    ensures { result ≡ specs.sizes tree.now links.now author.now which }
+/// `ua` and `author` are style sheets from `sheet::parse`, and `which` is the property's number, as
+/// `specs.sizes` gives them.
+pub fn sizes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], which: u8) -> Vec<Length>
+    ensures { result ≡ specs.sizes tree.now links.now ua.now author.now which }
 {
     let ours = ready(author);
+    let theirs = ready(ua);
     let authors = cascade::winners(tree, links, ours.as_slice(), name_of(which));
-    sized(which, ours.as_slice(), tree, links, authors.as_slice())
+    let agents = cascade::winners(tree, links, theirs.as_slice(), name_of(which));
+    sized(which, theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
 }
 
 fn first_number(out: &[u32]) -> u32
@@ -851,17 +865,17 @@ pub fn boxes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Ve
     ensures { result ≡ specs.boxes tree.now links.now ua.now author.now }
 {
     let shown = display(tree, links, ua, author);
-    let widths = sizes(tree, links, author, 1);
-    let heights = sizes(tree, links, author, 2);
-    let a = sizes(tree, links, author, 3);
-    let b = sizes(tree, links, author, 4);
-    let c = sizes(tree, links, author, 5);
-    let d = sizes(tree, links, author, 6);
+    let widths = sizes(tree, links, ua, author, 1);
+    let heights = sizes(tree, links, ua, author, 2);
+    let a = sizes(tree, links, ua, author, 3);
+    let b = sizes(tree, links, ua, author, 4);
+    let c = sizes(tree, links, ua, author, 5);
+    let d = sizes(tree, links, ua, author, 6);
     let margins = edges(a.as_slice(), b.as_slice(), c.as_slice(), d.as_slice());
-    let e = sizes(tree, links, author, 7);
-    let f = sizes(tree, links, author, 8);
-    let g = sizes(tree, links, author, 9);
-    let h = sizes(tree, links, author, 10);
+    let e = sizes(tree, links, ua, author, 7);
+    let f = sizes(tree, links, ua, author, 8);
+    let g = sizes(tree, links, ua, author, 9);
+    let h = sizes(tree, links, ua, author, 10);
     let paddings = edges(e.as_slice(), f.as_slice(), g.as_slice(), h.as_slice());
     pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice())
 }
@@ -886,17 +900,19 @@ fn a_wrong_value_is_ignored() {
 #[test]
 #[partial]
 fn a_negative_width_is_ignored() {
-    // `<div><b>` with `div{width:2px;width:-1px;margin-left:-1px} b{width:inherit;padding-top:auto}`.
+    // `<div><b>` with `div{width:2px;width:-1px;margin-left:-1px} b{width:inherit;padding-top:auto}`, and
+    // `b{margin:8px}` for the user agent.
     let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62]).as_slice());
     let links = dom::links(tree.as_slice());
     let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 119, 105, 100, 116, 104, 58, 50, 112, 120, 59, 119, 105, 100, 116, 104, 58, 45, 49, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 45, 49, 112, 120, 125, 32, 98, 123, 119, 105, 100, 116, 104, 58, 105, 110, 104, 101, 114, 105, 116, 59, 112, 97, 100, 100, 105, 110, 103, 45, 116, 111, 112, 58, 97, 117, 116, 111, 125]).as_slice());
-    let width = sizes(tree.as_slice(), links.as_slice(), author.as_slice(), 1);
-    let margin = sizes(tree.as_slice(), links.as_slice(), author.as_slice(), 6);
-    let padding = sizes(tree.as_slice(), links.as_slice(), author.as_slice(), 7);
-    let height = sizes(tree.as_slice(), links.as_slice(), author.as_slice(), 2);
+    let ua = sheet::parse(css::tokenize(&[98, 123, 109, 97, 114, 103, 105, 110, 58, 56, 112, 120, 125]).as_slice());
+    let width = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), 1);
+    let margin = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), 6);
+    let padding = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), 7);
+    let height = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), 2);
     // The elements start at events 0 and 5.
     assert!(width[0].0 == 2 && width[0].2 == 128 && width[5].0 == 2 && width[5].2 == 128);
-    assert!(margin[0].0 == 2 && margin[0].1 && margin[0].2 == 64 && margin[5].2 == 0);
+    assert!(margin[0].0 == 2 && margin[0].1 && margin[0].2 == 64 && margin[5].2 == 512);
     assert!(padding[5].0 == 2 && padding[5].2 == 0);
     assert!(height[0].0 == 1 && height[5].0 == 1);
 }

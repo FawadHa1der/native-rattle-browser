@@ -4,11 +4,12 @@
 Usage: sizes_against_python.py RATTLE_REPOSITORY ANTT_BINARY UNITS_PY [COUNT], with beautifulsoup4, cssselect and tinycss2
 installed. UNITS_PY is weasyprint/css/units.py from WeasyPrint's wheel, as for length_against_weasyprint.py.
 
-Each case is a page, a style sheet and one of `width`, `height`, the four margins and the four paddings. The spec
+Each case is a page, a style sheet for the user agent, one for the author, and one of `width`, `height`, the four margins and the four paddings. The spec
 gives the property's computed value for each element. On the other side tinycss2 reads the rules and the numbers,
 WeasyPrint's table gives the units, Soup Sieve matches the selectors, cssselect weighs them, and a few lines here
-drop the values a property doesn't take, give each side its value of a `margin` or a `padding`, pick the winner and
-settle `inherit` and the like.
+drop the values a property doesn't take, give each side its value of a `margin` or a `padding`, pick the winner in
+each sheet and settle `inherit` and the like: with no declaration of the author's, and with `revert`, the user
+agent's length stands. The user agent's sheets here have lengths and `auto` only, as a real one does.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 import bs4, cssselect, soupsieve, tinycss2
@@ -24,6 +25,16 @@ PROPERTIES = ["width", "height", "margin-top", "margin-right", "margin-bottom", 
 PIXELS = eval(re.search(r"LENGTHS_TO_PIXELS = (\{.*?\})", units.read_text(), re.S)[1], {})
 PIXELS = {unit.lower(): size for unit, size in PIXELS.items()} | {"em": 16, "rem": 16}
 GLOBAL = ["inherit", "initial", "unset", "revert", "revert-layer"]
+
+
+def agent(name):
+    out = ""
+    for _ in range(random.randint(0, 3)):
+        selector = random.choice(["div", "span", "b", "em", "*", "div b", "div > span", "div, span", "[lang]"])
+        value = random.choice(["auto", "0", "8px", "1em", "40px", "1em 0", "0 40px", "2%", "bogus", "-3px", "1px 2px 3px 4px"])
+        other = random.choice([name] * 4 + ["margin", "padding", "width"])
+        out += f"{selector} {{ {other}: {value} }}\n"
+    return out
 
 
 def sheet(name):
@@ -79,8 +90,8 @@ def side(tokens, name):
     return values[which[len(parts) - 1]]
 
 
-def expected(html, css, name):
-    soup = bs4.BeautifulSoup(html, "html.parser")
+def winners(soup, css, name):
+    """The value of the declaration that wins for each element of a page, by the element's `id()`."""
     best = {}
     for rule in tinycss2.parse_stylesheet(css, skip_comments=True, skip_whitespace=True):
         weights = {}
@@ -94,12 +105,20 @@ def expected(html, css, name):
                     for key, weight in weights.items():
                         if key not in best or (declaration.important, weight) >= best[key][0]:
                             best[key] = ((declaration.important, weight), value)
+    return {key: value for key, (_, value) in best.items()}
+
+
+def expected(html, ua, css, name):
+    soup = bs4.BeautifulSoup(html, "html.parser")
+    ours, theirs = winners(soup, css, name), winners(soup, ua, name)
     initial = (1, False, 0) if name in ("width", "height") else (2, False, 0)
     out = []
     for element in soup.find_all(True):
-        value = best.get(id(element), (None, ("initial", False, 0)))[1]
+        value = ours.get(id(element), ("revert", False, 0))
         if value[0] == "inherit":
             value = element.parent.computed if isinstance(element.parent, bs4.Tag) and element.parent.name != "[document]" else initial
+        elif value[0] in ("revert", "revert-layer"):
+            value = theirs.get(id(element), initial)
         elif value[0] in GLOBAL:
             value = initial
         element.computed = value
@@ -110,7 +129,7 @@ def expected(html, css, name):
 inputs = []
 for _ in range(count):
     name = random.choice(PROPERTIES)
-    inputs.append((page(), sheet(name), name))
+    inputs.append((page(), agent(name), sheet(name), name))
 output = ""
 with tempfile.TemporaryDirectory() as folder:
     source = pathlib.Path(folder, "src")
@@ -153,7 +172,7 @@ with tempfile.TemporaryDirectory() as folder:
     number = lambda text: "(" + "".join(f"{ord(c)} ∷ " for c in text) + "[])"
     for first in range(0, count, 25):
         # The 7 in front keeps an empty result from printing as a bare `[]`.
-        terms = ", ".join(f"(7 ∷ case {number(html)} {number(css)} {PROPERTIES.index(name) + 1})" for html, css, name in inputs[first:first + 25])
+        terms = ", ".join(f"(7 ∷ case {number(html)} {number(ua)} {number(css)} {PROPERTIES.index(name) + 1})" for html, ua, css, name in inputs[first:first + 25])
         (source / "Cases.antt").write_text(f"""from Prim.Native.Nat use ℕ
 from std.Bool use Bool, cond
 from std.List use List, [], ◌∷◌
@@ -172,11 +191,11 @@ picks [] found = []
 picks (e ∷ rest) [] = []
 picks (e ∷ rest) (l ∷ found) = cond (is_start e) (l.0 ∷ cond l.1 1 0 ∷ l.2 ∷ picks rest found) (picks rest found)
 
-sizing : List Event → List ℕ → ℕ → List ℕ
-sizing tree css which = picks tree (sizes tree (links tree) (parse (pieces css)) which)
+sizing : List Event → List ℕ → List ℕ → ℕ → List ℕ
+sizing tree ua css which = picks tree (sizes tree (links tree) (parse (pieces ua)) (parse (pieces css)) which)
 
-case : List ℕ → List ℕ → ℕ → List ℕ
-case html css which = sizing (build (tokenize html)) css which
+case : List ℕ → List ℕ → List ℕ → ℕ → List ℕ
+case html ua css which = sizing (build (tokenize html)) ua css which
 
 pub cases : List (List ℕ)
 cases = [ {terms} ]
@@ -198,16 +217,16 @@ for position, char in enumerate(output):
         if depth == 0:
             lists.append(output[at + 1 : position])
 wrong, elements, styled = 0, 0, 0
-for (html, css, name), printed in zip(inputs, lists, strict=True):
+for (html, ua, css, name), printed in zip(inputs, lists, strict=True):
     numbers = [int(word) for word in re.findall(r"\d+", printed)][1:]
     found = [(numbers[i], bool(numbers[i + 1]), numbers[i + 2]) for i in range(0, len(numbers), 3)]
-    want = expected(html, css, name)
+    want = expected(html, ua, css, name)
     elements += len(want)
     styled += sum(1 for value in want if value[2])
     alike = len(found) == len(want) and all(
         f[0] == w[0] and abs(f[2] - w[2]) <= 1 and (f[2] <= 1 or f[1] == w[1]) for f, w in zip(found, want))
     if not alike:
         wrong += 1
-        print(f"{html}\n  {name}: {css!r}\n  spec    {found}\n  python  {want}")
+        print(f"{html}\n  user agent {ua!r}\n  {name}: {css!r}\n  spec    {found}\n  python  {want}")
 sys.exit(f"{wrong} of {count} cases differ") if wrong else print(
     f"{count} cases give the same lengths: {elements} elements, {styled} of them with a size that isn't zero")

@@ -405,26 +405,38 @@ held which out id = cond (eqb id 0) (initial which) (first_length (drop (id - 1)
 abbrev pub declared : List Node → ℕ → Length
 declared sheet place = cond (eqb place 0) (0, false, 0) (measure (past (drop place sheet)))
 
-abbrev pub resolve : ℕ → Length → Length → Length
-resolve which l parent =
-  cond (cond (leb 1 l.0) (leb l.0 3) false) l (cond (eqb l.0 30) parent (initial which))
+-- What the user agent's declaration `u` says, or the initial length.
+abbrev pub plain : ℕ → Length → Length
+plain which u = cond (cond (leb 1 u.0) (leb u.0 3) false) u (initial which)
 
-abbrev pub size : ℕ → List Node → List Length → Event → List Link → List Best → Length
-size which author out e links ours =
+-- An element's length, from the author's declaration `l`, the user agent's `u` and the
+-- parent's length. `initial` and `unset` give the initial length, since none of these
+-- properties is inherited. With no declaration of the author's, and with `revert` and
+-- `revert-layer`, the user agent's stands.
+abbrev pub resolve : ℕ → Length → Length → Length → Length
+resolve which l u parent =
+  cond (cond (leb 1 l.0) (leb l.0 3) false) l
+    (cond (eqb l.0 30) parent
+      (cond (cond (eqb l.0 31) true (eqb l.0 32)) (initial which) (plain which u)))
+
+abbrev pub size : ℕ → List Node → List Node → List Length → Event → List Link → List Best → List Best → Length
+size which ua author out e links ours us =
   cond (is_start e)
-    (resolve which (declared author (first_best ours).2) (held which out (first_link links).0))
+    (resolve which (declared author (first_best ours).2) (declared ua (first_best us).2) (held which out (first_link links).0))
     (0, false, 0)
 
-abbrev pub sized : ℕ → List Node → List Length → List Event → List Link → List Best → List Length
-sized which author out [] links ours = []
-sized which author out (e ∷ rest) links ours =
-  size which author out e links ours
-    ∷ sized which author (out ++ (size which author out e links ours ∷ [])) rest (drop 1 links) (drop 1 ours)
+abbrev pub sized : ℕ → List Node → List Node → List Length → List Event → List Link → List Best → List Best → List Length
+sized which ua author out [] links ours us = []
+sized which ua author out (e ∷ rest) links ours us =
+  size which ua author out e links ours us
+    ∷ sized which ua author (out ++ (size which ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
 
--- For each event of a tree, a length of the box of the element that starts there.
-abbrev pub sizes : List Event → List Link → List Node → ℕ → List Length
-sizes tree links author which =
-  sized which (ready author) [] tree links (winners tree links (ready author) (name_of which))
+-- For each event of a tree, a length of the box of the element that starts there, from
+-- the user agent's style sheet and the author's.
+abbrev pub sizes : List Event → List Link → List Node → List Node → ℕ → List Length
+sizes tree links ua author which =
+  sized which (ready ua) (ready author) [] tree links
+    (winners tree links (ready author) (name_of which)) (winners tree links (ready ua) (name_of which))
 
 -- The four lengths of a margin or a padding: top, right, bottom, left.
 abbrev pub Edges : Type 0
@@ -456,9 +468,9 @@ pack (d ∷ shown) widths heights margins paddings =
 -- For each event of a tree, the display and the box lengths of the element that starts there.
 abbrev pub boxes : List Event → List Link → List Node → List Node → List Box
 boxes tree links ua author =
-  pack (display tree links ua author) (sizes tree links author 1) (sizes tree links author 2)
-    (edges (sizes tree links author 3) (sizes tree links author 4) (sizes tree links author 5) (sizes tree links author 6))
-    (edges (sizes tree links author 7) (sizes tree links author 8) (sizes tree links author 9) (sizes tree links author 10))
+  pack (display tree links ua author) (sizes tree links ua author 1) (sizes tree links ua author 2)
+    (edges (sizes tree links ua author 3) (sizes tree links ua author 4) (sizes tree links ua author 5) (sizes tree links ua author 6))
+    (edges (sizes tree links ua author 7) (sizes tree links ua author 8) (sizes tree links ua author 9) (sizes tree links ua author 10))
 
 abbrev pub first_number : List ℕ → ℕ
 first_number [] = 0

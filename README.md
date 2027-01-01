@@ -17,7 +17,7 @@ lays out its blocks and its text, and paints background colors and the text into
 | `crates/selector` | WebCore `CSSSelectorParser`, `SelectorChecker` | Reading a selector list, and marking the elements that it matches: types, `*`, ids, classes, the seven attribute tests, the four combinators, `:root` and `:first-child`. Not yet: the other pseudo-classes, pseudo-elements, namespaces |
 | `crates/cascade` | WebCore `StyleResolver`, `ElementRuleCollector` | Which declaration of a property wins for each element: `!important`, then specificity, then order. Not yet: rules inside `@media` and other at-rules, a user-agent sheet, the `style` attribute |
 | `crates/shorthand` | WebCore `CSSPropertyParser` shorthands | `margin`, `padding` and a `background` that is one color, written out as the properties they stand for. Not yet: every other shorthand |
-| `crates/style` | WebCore `StyleBuilder`, `html.css` | Each element's computed `display`, from `ua.css` for HTML's elements and the author's sheet, its `width`, `height`, margins and paddings, its `background-color` and its `color`, with `inherit`, `initial`, `unset` and `revert`. Declarations that aren't valid are dropped before the cascade. Not yet: the user agent's margins, every other property |
+| `crates/style` | WebCore `StyleBuilder`, `html.css` | Each element's computed `display`, from `ua.css` for HTML's elements and the author's sheet, its `width`, `height`, margins and paddings, its `background-color` and its `color`, with `inherit`, `initial`, `unset` and `revert`. Declarations that aren't valid are dropped before the cascade. The margins and paddings that `ua.css` gives `body`, `p`, `blockquote`, `figure` and the lists stand where the author says nothing. Not yet: the user agent's margins for headings and `pre`, which wait for `font-size`, every other property |
 | `crates/layout` | WebCore `RenderBlockFlow`, line layout | Where each block is and how big: widths that fill or are given, `auto` margins, percentages, heights from the children. Top and bottom margins collapse: between blocks, into a parent, and through empty blocks; not around a `flow-root`. Text in lines: spaces collapse, and a line breaks at a space. Not yet: negative margins, the exact top of an empty block whose margins collapse with its parent's, fonts, so every character is 12px by 20px, inline boxes, `white-space`, `text-align`, `br`, borders, floats, positioning, tables, flex, grid |
 | `crates/glyphs` | none: WebKit uses the system's fonts | One font, five dots by seven, for the characters from `!` to `~`, drawn in `tools/glyphs.py` |
 | `crates/paint` | WebCore `GraphicsContext`, display lists | A display list of the blocks' background colors and of the characters, and its pixels, with alpha. Not yet: everything else that is painted, clipping, smooth edges |
@@ -50,7 +50,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 131 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 135 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -68,6 +68,7 @@ python3 tests/length_against_weasyprint.py ../rattle ../rattle/rattle/build/carg
 python3 tests/sizes_against_python.py ../rattle ../rattle/rattle/build/cargo/release/antt units.py               # see the file
 python3 tests/layout_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                       # needs weasyprint
 python3 tests/layout_against_chromium.py ../rattle ../rattle/rattle/build/cargo/release/antt                         # needs Node's playwright
+python3 tests/layout_against_chromium.py ../rattle ../rattle/rattle/build/cargo/release/antt 300 html                # HTML's elements
 python3 tests/color_against_tinycss2.py ../rattle ../rattle/rattle/build/cargo/release/antt                          # needs tinycss2
 python3 tests/shorthand_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                   # needs weasyprint
 python3 tests/colors_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt                       # needs weasyprint

@@ -55,8 +55,8 @@ shown = record {
 abbrev pub sized {𝓁} : sized-given {𝓁, _}
 sized = record {
   loop-left = λ now.
-    now.out ++ sizing now.args.which now.args.author.now now.out now.left.now now.joins.now now.ours.now
-      ≡ sizing now.args.which now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now;
+    now.out ++ sizing now.args.which now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ sizing now.args.which now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
   loop-left-measure = λ now. length now.left;
 }
 

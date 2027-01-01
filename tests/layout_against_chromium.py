@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks specs/ of layout, after the specs of style and what it builds on, against Chromium's layout.
 
-Usage: layout_against_chromium.py RATTLE_REPOSITORY ANTT_BINARY [COUNT], with Node and its `playwright` package, which
-brings Chromium.
+Usage: layout_against_chromium.py RATTLE_REPOSITORY ANTT_BINARY [COUNT [html]], with Node and its `playwright` package,
+which brings Chromium.
 
 Each case is a tree of `div` and `span` elements and a style sheet. The spec's `layout` gives each block's border
 box in a viewport 800px wide. Chromium lays out the same page in a window 800px wide, and its blocks must be in the
@@ -15,26 +15,38 @@ empty elements with no box. They stay inside what the spec says it covers: no te
 percentage heights, and no display but `block`, `inline`, `flow-root` and `none`. One thing is left out on purpose:
 an empty block whose margins collapse with its parent's top margin. CSS 2.1 puts its top at its parent's, and the
 spec puts it where it would be with a bottom border, so its own rectangle, which has no height, isn't compared.
+
+With `html` after the count, the pages are a `body` with HTML's elements in it, such as `p`, `blockquote` and `ul`,
+the spec is given crates/style/ua.css for the user agent, and Chromium uses its own style sheet: this compares the
+margins and paddings that HTML's elements start with. A `p` and a `dd` have no children there, because an HTML
+parser closes them when certain elements start, and the pages are given to the spec as trees. No rule there gives
+a `span` a margin or a padding while it is inline: an inline element with those makes a line even when it is empty,
+and the spec has no inline boxes yet.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 
 rattle, antt = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 200
 crates = pathlib.Path(__file__).resolve().parent.parent / "crates"
-random.seed(1891)
+real = len(sys.argv) > 4 and sys.argv[4] == "html"
+random.seed(1892 if real else 1891)
 VIEW = 800
+INSIDE = ["div", "div", "p", "p", "blockquote", "figure", "ul", "ul", "ol", "dl", "dd", "menu", "dir", "section"]
 
 
 def tree(counter, depth=0):
     counter[0] += 1
     name = "span" if depth and random.random() < 0.15 else "div"
+    if real and name == "div":
+        name = random.choice(INSIDE) if depth else "body"
     attributes = {"data-n": str(counter[0])}
-    if name == "div":
+    if name != "span" and (depth or not real):
         if random.random() < 0.5:
             attributes["class"] = random.choice(["x", "y", "z", "x y", "hid"])
         if random.random() < 0.3:
             attributes["id"] = random.choice(["a", "b", "c"])
-    children = [tree(counter, depth + 1) for _ in range(random.randint(1 if depth < 1 else 0, 3 if depth < 3 else 0))]
+    most = 0 if name in ("p", "dd") else 3 if depth < 3 else 0
+    children = [tree(counter, depth + 1) for _ in range(random.randint(1 if depth < 1 else 0, most))]
     return (name, attributes, children)
 
 
@@ -63,7 +75,8 @@ def sheet():
         out += "span { display: block; " + random.choice(["", f"width: {length(True)}; ", f"padding-left: {length(False)}; "]) + "}\n"
     for _ in range(random.randint(0, 6)):
         selector = random.choice(["div", "div div", "div > div", ".x", ".y", ".z", "#a", "#b", "#c", "div.x", ".x .y", "div:first-child",
-                                  "div + div", ".x, .z", "div div div", "[class]"])
+                                  "div + div", ".x, .z", "div div div", "[class]"]
+                                 + (["p", "ul", "body", "blockquote", "dd", "ul ul", "body > [class]", "p + p", "ol, dl"] if real else []))
         declarations = []
         for _ in range(random.randint(1, 3)):
             name = random.choice(["width", "width", "height", "margin-left", "margin-right", "margin-top", "margin-top", "margin-bottom",
@@ -107,8 +120,11 @@ def flatten(node, out, ids):
 
 def expected(cases):
     """Chromium's boxes for each case, by `data-n`."""
-    pages = [f"<!DOCTYPE html><html><head><style>html, body {{ margin: 0; padding: 0 }}\ndiv {{ display: block }}\n{css}</style></head>"
-             f"<body>{html(node)}</body></html>" for node, css in cases]
+    if real:
+        pages = [f"<!DOCTYPE html><html><head><style>{css}</style></head>{html(node)}</html>" for node, css in cases]
+    else:
+        pages = [f"<!DOCTYPE html><html><head><style>html, body {{ margin: 0; padding: 0 }}\ndiv {{ display: block }}\n{css}</style></head>"
+                 f"<body>{html(node)}</body></html>" for node, css in cases]
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder, "cases.json")
         path.write_text(json.dumps(pages))
@@ -178,7 +194,7 @@ from Spec.Style use boxes
 from Spec.Layout use layout, Rect
 
 agent : List Node
-agent = parse (pieces {number("div{display:block}")})
+agent = parse (pieces {number((crates / "style/ua.css").read_text() if real else "div{display:block}")})
 
 -- Five numbers for each rectangle that has an id.
 listed : List Rect → List ℕ
