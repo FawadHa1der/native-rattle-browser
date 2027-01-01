@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.values.crate.given use closes-given, number-given, past-given, spelled-given, unspace-given
+from Rattle.values.specs use
+    closes as closed, count, number as numbered, past as passed, spelled as spelt, unspace as unspaced
+from RattleGenerated.Prelude use length, ◌≡◌
+
+abbrev pub closes {𝓁} : closes-given {𝓁, _}
+closes = record {
+  loop-n = λ now. closed now.n-iterator ≡ closed now.args.rest.now;
+}
+
+abbrev pub spelled {𝓁} : spelled-given {𝓁, _}
+spelled = record {
+  scan = λ now. spelt now.args.end now.word.now now.left.now ≡ spelt now.args.end now.args.word.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub number {𝓁} : number-given {𝓁, _}
+number = record {
+  loop-d = λ now. count now.bad now.neg now.n now.places now.dot now.d-iterator ≡ numbered now.args.rest.now;
+}
+
+abbrev pub past {𝓁} : past-given {𝓁, _}
+past = record {
+  scan = λ now. passed now.left.now ≡ passed now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub unspace {𝓁} : unspace-given {𝓁, _}
+unspace = record {
+  scan = λ now. unspaced now.left.now ≡ unspaced now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}

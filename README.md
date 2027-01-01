@@ -17,6 +17,7 @@ and draws nothing.
 | `crates/selector` | WebCore `CSSSelectorParser`, `SelectorChecker` | Reading a selector list, and marking the elements that it matches: types, `*`, ids, classes, the seven attribute tests, the four combinators, `:root` and `:first-child`. Not yet: the other pseudo-classes, pseudo-elements, namespaces |
 | `crates/cascade` | WebCore `StyleResolver`, `ElementRuleCollector` | Which declaration of a property wins for each element: `!important`, then specificity, then order. Not yet: rules inside `@media` and other at-rules, a user-agent sheet, the `style` attribute |
 | `crates/style` | WebCore `StyleBuilder`, `html.css` | Each element's computed `display`, from `ua.css` for HTML's elements and the author's sheet, with `inherit`, `initial`, `unset` and `revert`. Declarations that aren't valid are dropped before the cascade. Not yet: every other property |
+| `crates/values` | WebCore `CSSPropertyParser`, `CSSPrimitiveValue` | A declaration's value as a length or a percentage, in 64ths of a pixel as WebKit's `LayoutUnit` is, with `auto` and the keywords every property takes. Not yet: exponents, units that go by a font or the viewport, `calc()` |
 | `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
 | `crates/origin` | WebCore `SecurityOrigin` | The same-origin check |
@@ -29,7 +30,7 @@ in `lemmas/`, and hold for every input:
 - `markup`: escaped text holds no `<`, `>` or `"`.
 - `tokenizer`: text that went through `markup::escape` comes out of the tokenizer as that same text, character for
   character, with no tag, comment or DOCTYPE. So escaped text can't inject markup, and loses nothing.
-- `css`, `sheet`, `dom`, `selector`, `cascade`, `style`: no theorem yet.
+- `css`, `sheet`, `dom`, `selector`, `cascade`, `style`, `values`: no theorem yet.
 - `tree`: no theorem yet. That its output is a tree, with every element closed, is checked on test inputs only.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 
@@ -44,7 +45,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 61 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 67 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -58,6 +59,7 @@ python3 tests/sheet_against_tinycss2.py ../rattle ../rattle/rattle/build/cargo/r
 python3 tests/selector_against_soupsieve.py ../rattle ../rattle/rattle/build/cargo/release/antt   # needs beautifulsoup4
 python3 tests/cascade_against_python.py ../rattle ../rattle/rattle/build/cargo/release/antt      # needs cssselect too
 python3 tests/display_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt html5_ua.css   # see the file
+python3 tests/length_against_weasyprint.py ../rattle ../rattle/rattle/build/cargo/release/antt units.py        # see the file
 ```
 
 To see a page's tree:

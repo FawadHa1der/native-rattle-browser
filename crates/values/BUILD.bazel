@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "values",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/ascii",
+        "//crates/css",
+        "//crates/sheet",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "values_test",
+    crate = ":values",
+)

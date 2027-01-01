@@ -1,0 +1,224 @@
+-- Reading a declaration's value as a length, after CSS Values and Units Level 4.
+--
+-- `length` takes the nodes of a declaration after its name's letters, and gives
+-- (kind, negative, size). The kinds are 0 not a length, 1 `auto`, 2 a length, whose size is in
+-- 64ths of a pixel, 3 a percentage, whose size is in 64ths of a percent, and 30 `inherit`,
+-- 31 `initial`, 32 `unset`, 33 `revert`, 34 `revert-layer`.
+--
+-- A number is read to three decimal places, and the rest are cut. From a million on it stays
+-- a million, and a size stops at 4000000000. The units are px, pt, pc, in, cm, mm and Q, and
+-- em and rem, which are 16px here because `font-size` isn't read yet. A number without a unit
+-- is a length only when it is zero.
+--
+-- What isn't here: numbers with an exponent, the units that go by a font or the viewport,
+-- such as ex, ch, vw and vh, and functions such as `calc()`. All of these give 0, not a length.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+pub from Rattle.ascii.specs use lower
+from Rattle.css.types use
+    Name, Char, IdentEnd, Space, Num, Digit, NumberEnd, PercentEnd, UnitStart, DimensionEnd, Piece
+from Rattle.sheet.types use
+    Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
+
+abbrev pub pkind : Piece → ℕ
+pkind Space = 1
+pkind Name = 2
+pkind (Char _) = 3
+pkind IdentEnd = 4
+pkind Num = 5
+pkind (Digit _) = 6
+pkind NumberEnd = 7
+pkind PercentEnd = 8
+pkind UnitStart = 9
+pkind DimensionEnd = 10
+pkind _ = 0
+
+-- What a node is to a value: 1 whitespace, 2 the start of a name, 3 a character, 4 the end of
+-- an identifier, 5 the start of a number, 6 one of its digits, 7, 8 and 9 what ends them, as
+-- a number, a percentage, or before a unit, 10 the end of a unit, 0 another piece,
+-- 21 `!important`, 22 the declaration's end and 23 anything else.
+abbrev pub kind : Node → ℕ
+kind (Tok p) = pkind p
+kind Important = 21
+kind DeclEnd = 22
+kind _ = 23
+
+abbrev pub pchar : Piece → ℕ
+pchar (Char c) = c
+pchar (Digit c) = c
+pchar _ = 0
+
+abbrev pub char : Node → ℕ
+char (Tok p) = pchar p
+char _ = 0
+
+-- Whether whitespace, if any, and then the declaration's end follow.
+abbrev pub closes : List Node → Bool
+closes [] = true
+closes (n ∷ rest) = cond (eqb (kind n) 1) (closes rest) (cond (eqb (kind n) 21) true (eqb (kind n) 22))
+
+abbrev pub ended : ℕ → List Node → Bool
+ended end [] = false
+ended end (n ∷ rest) = cond (eqb (kind n) end) (closes rest) false
+
+-- Whether the characters spell the word, whatever their case, then comes the node that ends
+-- them, and the value ends there.
+abbrev pub spelled : ℕ → List ℕ → List Node → Bool
+spelled end [] rest = ended end rest
+spelled end (w ∷ word) [] = false
+spelled end (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 3) (cond (eqb (lower (char n)) w) (spelled end word rest) false) false
+
+abbrev pub px_word : List ℕ
+px_word = (112 ∷ 120 ∷ [])
+
+abbrev pub em_word : List ℕ
+em_word = (101 ∷ 109 ∷ [])
+
+abbrev pub rem_word : List ℕ
+rem_word = (114 ∷ 101 ∷ 109 ∷ [])
+
+abbrev pub pt_word : List ℕ
+pt_word = (112 ∷ 116 ∷ [])
+
+abbrev pub pc_word : List ℕ
+pc_word = (112 ∷ 99 ∷ [])
+
+abbrev pub in_word : List ℕ
+in_word = (105 ∷ 110 ∷ [])
+
+abbrev pub cm_word : List ℕ
+cm_word = (99 ∷ 109 ∷ [])
+
+abbrev pub mm_word : List ℕ
+mm_word = (109 ∷ 109 ∷ [])
+
+abbrev pub q_word : List ℕ
+q_word = (113 ∷ [])
+
+abbrev pub auto_word : List ℕ
+auto_word = (97 ∷ 117 ∷ 116 ∷ 111 ∷ [])
+
+abbrev pub inherit_word : List ℕ
+inherit_word = (105 ∷ 110 ∷ 104 ∷ 101 ∷ 114 ∷ 105 ∷ 116 ∷ [])
+
+abbrev pub initial_word : List ℕ
+initial_word = (105 ∷ 110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ [])
+
+abbrev pub unset_word : List ℕ
+unset_word = (117 ∷ 110 ∷ 115 ∷ 101 ∷ 116 ∷ [])
+
+abbrev pub revert_word : List ℕ
+revert_word = (114 ∷ 101 ∷ 118 ∷ 101 ∷ 114 ∷ 116 ∷ [])
+
+abbrev pub revert_layer_word : List ℕ
+revert_layer_word = (114 ∷ 101 ∷ 118 ∷ 101 ∷ 114 ∷ 116 ∷ 45 ∷ 108 ∷ 97 ∷ 121 ∷ 101 ∷ 114 ∷ [])
+
+-- A unit: 1 px, 2 em, 3 rem, 4 pt, 5 pc, 6 in, 7 cm, 8 mm, 9 Q, and 0 for any other.
+abbrev pub unit : List Node → ℕ
+unit rest =
+  (cond (spelled 10 px_word rest) 1
+    (cond (spelled 10 em_word rest) 2
+    (cond (spelled 10 rem_word rest) 3
+    (cond (spelled 10 pt_word rest) 4
+    (cond (spelled 10 pc_word rest) 5
+    (cond (spelled 10 in_word rest) 6
+    (cond (spelled 10 cm_word rest) 7
+    (cond (spelled 10 mm_word rest) 8
+    (cond (spelled 10 q_word rest) 9 0)))))))))
+
+-- A keyword: 1 `auto`, 30 to 34 the ones that every property takes, and 0 for any other.
+abbrev pub keyword : List Node → ℕ
+keyword rest =
+  (cond (spelled 4 auto_word rest) 1
+    (cond (spelled 4 inherit_word rest) 30
+    (cond (spelled 4 initial_word rest) 31
+    (cond (spelled 4 unset_word rest) 32
+    (cond (spelled 4 revert_word rest) 33
+    (cond (spelled 4 revert_layer_word rest) 34 0))))))
+
+abbrev pub cap : ℕ → ℕ
+cap v = cond (ltb 4000000000 v) 4000000000 v
+
+-- Thousandths of a unit, as 64ths of a pixel. The unit 0 is a percent, as 64ths of one.
+abbrev pub scaled : ℕ → ℕ → ℕ
+scaled n unit =
+  (cond (eqb unit 0) (cap (n * 64 / 1000))
+    (cond (eqb unit 1) (cap (n * 64 / 1000))
+    (cond (eqb unit 2) (cap (n * 1024 / 1000))
+    (cond (eqb unit 3) (cap (n * 1024 / 1000))
+    (cond (eqb unit 4) (cap (n * 256 / 3000))
+    (cond (eqb unit 5) (cap (n * 1024 / 1000))
+    (cond (eqb unit 6) (cap (n * 6144 / 1000))
+    (cond (eqb unit 7) (cap (n * 3072 / 1270))
+    (cond (eqb unit 8) (cap (n * 3072 / 12700)) (cap (n * 3072 / 50800)))))))))))
+
+-- What a fraction's digit is worth, in thousandths, after `places` digits.
+abbrev pub worth : ℕ → ℕ
+worth places = cond (eqb places 0) 100 (cond (eqb places 1) 10 (cond (eqb places 2) 1 0))
+
+-- A number's digits, as (an exponent was seen, negative, thousandths).
+abbrev pub Count : Type 0
+Count = Bool × Bool × ℕ
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = cond (leb 48 c) (leb c 57) false
+
+abbrev pub count : Bool → Bool → ℕ → ℕ → Bool → List Node → Count
+count bad neg n places dot [] = (bad, neg, n)
+count bad neg n places dot (d ∷ rest) =
+  cond (eqb (kind d) 6)
+    (cond (eqb (char d) 45) (count bad true n places dot rest)
+      (cond (eqb (char d) 43) (count bad neg n places dot rest)
+        (cond (eqb (char d) 46) (count bad neg n places true rest)
+          (cond (is_digit (char d))
+            (cond dot
+              (count bad neg (cond (ltb n 2000000000) (n + (char d - 48) * worth places) n)
+                (cond (ltb places 3) (places + 1) places) dot rest)
+              (count bad neg (cond (ltb n 100000000) (n * 10 + (char d - 48) * 1000) 1000000000) places dot rest))
+            (count true neg n places dot rest)))))
+    (bad, neg, n)
+
+abbrev pub number : List Node → Count
+number = count false false 0 0 false
+
+abbrev pub past : List Node → List Node
+past [] = []
+past (n ∷ rest) = cond (eqb (kind n) 6) (past rest) (n ∷ rest)
+
+abbrev pub Length : Type 0
+Length = ℕ × Bool × ℕ
+
+abbrev pub nothing : Length
+nothing = (0, false, 0)
+
+abbrev pub sized : ℕ → Bool → ℕ → Length
+sized k neg size = (k, cond (eqb size 0) false neg, size)
+
+-- A number with what comes after its digits.
+abbrev pub measure : Count → List Node → Length
+measure c [] = nothing
+measure c (n ∷ rest) =
+  cond c.0 nothing
+    (cond (eqb (kind n) 7) (cond (cond (eqb c.2 0) (closes rest) false) (2, false, 0) nothing)
+      (cond (eqb (kind n) 8) (cond (closes rest) (sized 3 c.1 (scaled c.2 0)) nothing)
+        (cond (eqb (kind n) 9) (cond (eqb (unit rest) 0) nothing (sized 2 c.1 (scaled c.2 (unit rest)))) nothing)))
+
+abbrev pub unspace : List Node → List Node
+unspace [] = []
+unspace (n ∷ rest) = cond (eqb (kind n) 1) (unspace rest) (n ∷ rest)
+
+abbrev pub read : List Node → Length
+read [] = nothing
+read (n ∷ rest) =
+  cond (eqb (kind n) 2) (keyword rest, false, 0)
+    (cond (eqb (kind n) 5) (measure (number rest) (past rest)) nothing)
+
+-- A declaration's value as a length.
+abbrev pub length : List Node → Length
+length value = read (unspace value)

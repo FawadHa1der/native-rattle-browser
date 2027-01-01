@@ -85,6 +85,13 @@ BUGS = [
     ("style", "            return kind(n) == 10 || kind(n) == 11;", "            return true;", "`block block` is read as `block`"),
     ("style", "        if kind(n) == 11 {\n            dropping = false;", "        if kind(n) == 10 {\n            dropping = false;",
      "what follows a dropped declaration is dropped too"),
+    ("values", "        return cap(wide * 256 / 3000);", "        return cap(wide * 64 / 1000);", "a point is a pixel"),
+    ("values", "        if c.2 == 0 && closes(rest) {", "        if closes(rest) {", "a number without a unit is a length"),
+    ("values", "                if places < 3 {\n                    places = places + 1;", "                if places < 2 {\n                    places = places + 1;",
+     "every decimal after the second counts as a thousandth"),
+    ("values", "        if u == 0 {\n            return (0, false, 0);\n        }\n", "", "an unknown unit is read as a Q"),
+    ("values", "    if size == 0 {\n        return (k, false, size);\n    }\n", "", "zero can be negative"),
+    ("values", "            return kind(n) == 21 || kind(n) == 22;", "            return true;", "`1px 2px` is read as `1px`"),
 ]
 
 
