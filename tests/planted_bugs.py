@@ -92,6 +92,13 @@ BUGS = [
     ("values", "        if u == 0 {\n            return (0, false, 0);\n        }\n", "", "an unknown unit is read as a Q"),
     ("values", "    if size == 0 {\n        return (k, false, size);\n    }\n", "", "zero can be negative"),
     ("values", "            return kind(n) == 21 || kind(n) == 22;", "            return true;", "`1px 2px` is read as `1px`"),
+    ("style", "    if l.1 {\n        return g == 2;", "    if l.1 {\n        return g != 3;", "a width can be negative"),
+    ("style", "    if l.0 == 1 {\n        return g != 3;", "    if l.0 == 1 {\n        return true;", "a padding can be `auto`"),
+    ("style", "    if which <= 2 { (1, false, 0) } else { (2, false, 0) }", "    if which <= 1 { (1, false, 0) } else { (2, false, 0) }",
+     "a height starts at zero"),
+    ("style", "    first_length(lengths_from(out, id - 1))", "    first_length(lengths_from(out, id))", "`inherit` takes the length of the element after the parent"),
+    ("style", "    if l.0 == 30 {\n        return parent;", "    if l.0 == 30 {\n        return initial(which);", "`inherit` gives the initial length"),
+    ("style", "    if which == 4 {\n        return b\"margin-right\";", "    if which == 4 {\n        return b\"margin-left\";", "the right margin is the left one"),
 ]
 
 

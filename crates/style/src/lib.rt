@@ -1,7 +1,7 @@
-//! Computed style, so far for one property: each element's `display`.
+//! Computed style, so far each element's `display` and the lengths of its box.
 //!
-//! `keep` and `display` are proved equal to `specs.keep` and `specs.display`, which say what
-//! the numbers are and what isn't covered.
+//! `keep`, `display` and `sizes` are proved equal to `specs.keep`, `specs.display` and
+//! `specs.sizes`, which say what the numbers are and what isn't covered.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -11,6 +11,7 @@ use css::Piece;
 use dom::Link;
 use sheet::Node;
 use tokenizer::Event;
+use values::Length;
 
 fn lower(c: u32) -> u32
     ensures { result ≡ specs.lower c }
@@ -258,13 +259,71 @@ fn names(property: &[u8], rest: &[Node]) -> bool
     }
 }
 
+fn group(rest: &[Node]) -> u8
+    ensures { result ≡ specs.group rest.now }
+{
+    if names(b"width", rest) {
+        return 1;
+    }
+    if names(b"height", rest) {
+        return 1;
+    }
+    if names(b"margin-top", rest) {
+        return 2;
+    }
+    if names(b"margin-right", rest) {
+        return 2;
+    }
+    if names(b"margin-bottom", rest) {
+        return 2;
+    }
+    if names(b"margin-left", rest) {
+        return 2;
+    }
+    if names(b"padding-top", rest) {
+        return 3;
+    }
+    if names(b"padding-right", rest) {
+        return 3;
+    }
+    if names(b"padding-bottom", rest) {
+        return 3;
+    }
+    if names(b"padding-left", rest) {
+        return 3;
+    }
+    0
+}
+
+fn allowed(g: u8, l: Length) -> bool
+    ensures { result ≡ specs.allowed g l }
+{
+    if l.0 == 0 {
+        return false;
+    }
+    if l.0 >= 30 {
+        return true;
+    }
+    if l.0 == 1 {
+        return g != 3;
+    }
+    if l.1 {
+        return g == 2;
+    }
+    true
+}
+
 fn fine(rest: &[Node]) -> bool
     ensures { result ≡ specs.fine rest.now }
 {
     if names(b"display", rest) {
         return value(rest) != 0;
     }
-    true
+    let g = group(rest);
+    if g == 0 {
+        return true;
+    }
+    allowed(g, values::length(past(rest)))
 }
 
 fn dropped(dropping: bool, n: Node, rest: &[Node]) -> bool
@@ -448,6 +507,133 @@ pub fn display(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> 
     shown(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
 }
 
+fn name_of(which: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.name_of which }
+{
+    if which == 1 {
+        return b"width";
+    }
+    if which == 2 {
+        return b"height";
+    }
+    if which == 3 {
+        return b"margin-top";
+    }
+    if which == 4 {
+        return b"margin-right";
+    }
+    if which == 5 {
+        return b"margin-bottom";
+    }
+    if which == 6 {
+        return b"margin-left";
+    }
+    if which == 7 {
+        return b"padding-top";
+    }
+    if which == 8 {
+        return b"padding-right";
+    }
+    if which == 9 {
+        return b"padding-bottom";
+    }
+    if which == 10 {
+        return b"padding-left";
+    }
+    b""
+}
+
+fn initial(which: u8) -> Length
+    ensures { result ≡ specs.initial which }
+{
+    if which <= 2 { (1, false, 0) } else { (2, false, 0) }
+}
+
+fn first_length(out: &[Length]) -> Length
+    ensures { result ≡ specs.first_length out.now }
+{
+    match out.split_first() {
+        Some((&l, _)) => l,
+        None => (0, false, 0),
+    }
+}
+
+fn lengths_from(out: &[Length], keep: usize) -> &[Length]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn held(which: u8, out: &[Length], id: usize) -> Length
+    ensures { result ≡ specs.held which out.now id }
+{
+    if id == 0 {
+        return initial(which);
+    }
+    first_length(lengths_from(out, id - 1))
+}
+
+fn declared(sheet: &[Node], place: usize) -> Length
+    ensures { result ≡ specs.declared sheet.now place }
+{
+    if place == 0 {
+        return (0, false, 0);
+    }
+    values::length(past(beyond(sheet, place)))
+}
+
+fn resolve(which: u8, l: Length, parent: Length) -> Length
+    ensures { result ≡ specs.resolve which l parent }
+{
+    if l.0 >= 1 && l.0 <= 3 {
+        return l;
+    }
+    if l.0 == 30 {
+        return parent;
+    }
+    initial(which)
+}
+
+fn size(which: u8, author: &[Node], out: &[Length], e: Event, links: &[Link], ours: &[Best]) -> Length
+    ensures { result ≡ specs.size which author.now out.now e links.now ours.now }
+{
+    if is_start(e) {
+        return resolve(which, declared(author, first_best(ours).2), held(which, out, first_link(links).0));
+    }
+    (0, false, 0)
+}
+
+fn sized(which: u8, author: &[Node], tree: &[Event], links: &[Link], authors: &[Best]) -> Vec<Length>
+    ensures { result ≡ specs.sized which author.now [] tree.now links.now authors.now }
+{
+    let mut out: Vec<Length> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    while let Some((&e, rest)) = left.split_first() {
+        let l = size(which, author, out.as_slice(), e, joins, ours);
+        out.push(l);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, a length of the box of the element that starts there.
+///
+/// `which` is the property's number, as `specs.sizes` gives them.
+pub fn sizes(tree: &[Event], links: &[Link], author: &[Node], which: u8) -> Vec<Length>
+    ensures { result ≡ specs.sizes tree.now links.now author.now which }
+{
+    let ours = keep(author);
+    let authors = cascade::winners(tree, links, ours.as_slice(), name_of(which));
+    sized(which, ours.as_slice(), tree, links, authors.as_slice())
+}
+
 #[test]
 #[partial]
 fn a_wrong_value_is_ignored() {
@@ -463,4 +649,22 @@ fn a_wrong_value_is_ignored() {
     assert!(styled.len() == tree.len() && plain.len() == tree.len());
     assert!(styled[0] == 3 && styled[5] == 6 && styled[1] == 0);
     assert!(plain[0] == 2 && plain[5] == 3);
+}
+
+#[test]
+#[partial]
+fn a_negative_width_is_ignored() {
+    // `<div><b>` with `div{width:2px;width:-1px;margin-left:-1px} b{width:inherit;padding-top:auto}`.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 119, 105, 100, 116, 104, 58, 50, 112, 120, 59, 119, 105, 100, 116, 104, 58, 45, 49, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 45, 49, 112, 120, 125, 32, 98, 123, 119, 105, 100, 116, 104, 58, 105, 110, 104, 101, 114, 105, 116, 59, 112, 97, 100, 100, 105, 110, 103, 45, 116, 111, 112, 58, 97, 117, 116, 111, 125]).as_slice());
+    let width = sizes(tree.as_slice(), links.as_slice(), author.as_slice(), 1);
+    let margin = sizes(tree.as_slice(), links.as_slice(), author.as_slice(), 6);
+    let padding = sizes(tree.as_slice(), links.as_slice(), author.as_slice(), 7);
+    let height = sizes(tree.as_slice(), links.as_slice(), author.as_slice(), 2);
+    // The elements start at events 0 and 5.
+    assert!(width[0].0 == 2 && width[0].2 == 128 && width[5].0 == 2 && width[5].2 == 128);
+    assert!(margin[0].0 == 2 && margin[0].1 && margin[0].2 == 64 && margin[5].2 == 0);
+    assert!(padding[5].0 == 2 && padding[5].2 == 0);
+    assert!(height[0].0 == 1 && height[5].0 == 1);
 }

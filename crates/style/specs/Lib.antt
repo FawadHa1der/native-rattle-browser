@@ -1,4 +1,4 @@
--- Computed style, so far for one property: each element's `display`.
+-- Computed style, so far each element's `display` and the lengths of its box.
 --
 -- `keep` drops from a style sheet the declarations of `display` whose value isn't one of
 -- CSS Display Level 3's keywords, as a declaration that isn't valid must be ignored before
@@ -16,7 +16,17 @@
 -- `inline` at the top, `initial` and `unset` give `inline`, and `revert` gives what the
 -- user-agent's sheet says.
 --
--- What isn't here: values of two keywords, such as `inline flow`, `!important` in the
+-- `sizes` takes a tree with its links, the author's style sheet and a property's number:
+-- 1 `width`, 2 `height`, 3 `margin-top`, 4 `margin-right`, 5 `margin-bottom`,
+-- 6 `margin-left`, 7 `padding-top`, 8 `padding-right`, 9 `padding-bottom`, 10 `padding-left`.
+-- For each event that starts an element it gives the property's computed value as
+-- `values.length` writes one: `auto`, a length or a percentage. `inherit` takes the parent's.
+-- With no declaration, and for `initial`, `unset` and `revert`, `width` and `height` are
+-- `auto` and the rest are zero. `keep` also drops the declarations of these properties that
+-- aren't a length, a negative `width`, `height` or padding, and a padding of `auto`.
+--
+-- What isn't here: the user-agent's margins, such as a paragraph's, the shorthands `margin`
+-- and `padding`, every other property, values of two keywords, such as `inline flow`, `!important` in the
 -- user-agent's sheet, and the changes that floating, positioning and a flex or grid parent
 -- make to the computed value.
 
@@ -32,6 +42,7 @@ from Rattle.css.types use Name, Char, IdentEnd, Space, Piece
 from Rattle.tokenizer.types use StartTag, Event
 from Rattle.selector.specs use Link
 from Rattle.cascade.specs use winners, Best
+from Rattle.values.specs use length as measure, Length
 from Rattle.sheet.types use
     Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
 
@@ -213,9 +224,65 @@ names (w ∷ word) (n ∷ rest) =
 abbrev pub display_word : List ℕ
 display_word = (100 ∷ 105 ∷ 115 ∷ 112 ∷ 108 ∷ 97 ∷ 121 ∷ [])
 
--- Whether a declaration can stay: it isn't of `display`, or its value is a keyword.
+abbrev pub width_word : List ℕ
+width_word = (119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub height_word : List ℕ
+height_word = (104 ∷ 101 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub margin_top_word : List ℕ
+margin_top_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub margin_right_word : List ℕ
+margin_right_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub margin_bottom_word : List ℕ
+margin_bottom_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub margin_left_word : List ℕ
+margin_left_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub padding_top_word : List ℕ
+padding_top_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub padding_right_word : List ℕ
+padding_right_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub padding_bottom_word : List ℕ
+padding_bottom_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub padding_left_word : List ℕ
+padding_left_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+-- What a declaration's name asks of a length: 1 `width` and `height`, which can be `auto` and
+-- not negative, 2 a margin, which can be both, 3 a padding, which can be neither, 0 another name.
+abbrev pub group : List Node → ℕ
+group rest =
+  (cond (names width_word rest) 1
+    (cond (names height_word rest) 1
+    (cond (names margin_top_word rest) 2
+    (cond (names margin_right_word rest) 2
+    (cond (names margin_bottom_word rest) 2
+    (cond (names margin_left_word rest) 2
+    (cond (names padding_top_word rest) 3
+    (cond (names padding_right_word rest) 3
+    (cond (names padding_bottom_word rest) 3
+    (cond (names padding_left_word rest) 3 0))))))))))
+
+-- Whether a value is a length that the group takes.
+abbrev pub allowed : ℕ → Length → Bool
+allowed g l =
+  cond (eqb l.0 0) false
+    (cond (leb 30 l.0) true
+      (cond (eqb l.0 1) (cond (eqb g 3) false true)
+        (cond l.1 (eqb g 2) true)))
+
+-- Whether a declaration can stay: its value is one that its property takes, or the property
+-- is none of these.
 abbrev pub fine : List Node → Bool
-fine rest = cond (names display_word rest) (cond (eqb (value rest) 0) false true) true
+fine rest =
+  cond (names display_word rest) (cond (eqb (value rest) 0) false true)
+    (cond (eqb (group rest) 0) true (allowed (group rest) (measure (past rest))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
 dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
@@ -283,3 +350,54 @@ abbrev pub display : List Event → List Link → List Node → List Node → Li
 display tree links ua author =
   shown (keep ua) (keep author) [] tree links
     (winners tree links (keep author) display_word) (winners tree links (keep ua) display_word)
+
+-- The name of the property with a number.
+abbrev pub name_of : ℕ → List ℕ
+name_of which =
+  (cond (eqb which 1) width_word
+    (cond (eqb which 2) height_word
+    (cond (eqb which 3) margin_top_word
+    (cond (eqb which 4) margin_right_word
+    (cond (eqb which 5) margin_bottom_word
+    (cond (eqb which 6) margin_left_word
+    (cond (eqb which 7) padding_top_word
+    (cond (eqb which 8) padding_right_word
+    (cond (eqb which 9) padding_bottom_word
+    (cond (eqb which 10) padding_left_word []))))))))))
+
+-- What a property is with no declaration: `auto` for `width` and `height`, and zero.
+abbrev pub initial : ℕ → Length
+initial which = cond (leb which 2) (1, false, 0) (2, false, 0)
+
+abbrev pub first_length : List Length → Length
+first_length [] = (0, false, 0)
+first_length (l ∷ _) = l
+
+-- The length of the element with an id, or the initial one for none.
+abbrev pub held : ℕ → List Length → ℕ → Length
+held which out id = cond (eqb id 0) (initial which) (first_length (drop (id - 1) out))
+
+-- The length of the declaration at a place, or not one for no place.
+abbrev pub declared : List Node → ℕ → Length
+declared sheet place = cond (eqb place 0) (0, false, 0) (measure (past (drop place sheet)))
+
+abbrev pub resolve : ℕ → Length → Length → Length
+resolve which l parent =
+  cond (cond (leb 1 l.0) (leb l.0 3) false) l (cond (eqb l.0 30) parent (initial which))
+
+abbrev pub size : ℕ → List Node → List Length → Event → List Link → List Best → Length
+size which author out e links ours =
+  cond (is_start e)
+    (resolve which (declared author (first_best ours).2) (held which out (first_link links).0))
+    (0, false, 0)
+
+abbrev pub sized : ℕ → List Node → List Length → List Event → List Link → List Best → List Length
+sized which author out [] links ours = []
+sized which author out (e ∷ rest) links ours =
+  size which author out e links ours
+    ∷ sized which author (out ++ (size which author out e links ours ∷ [])) rest (drop 1 links) (drop 1 ours)
+
+-- For each event of a tree, a length of the box of the element that starts there.
+abbrev pub sizes : List Event → List Link → List Node → ℕ → List Length
+sizes tree links author which =
+  sized which (keep author) [] tree links (winners tree links (keep author) (name_of which))

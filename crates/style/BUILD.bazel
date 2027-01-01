@@ -12,6 +12,7 @@ rattle_library(
         "//crates/sheet",
         "//crates/tokenizer",
         "//crates/tree",
+        "//crates/values",
         "@rattle//library/std",
     ],
 )

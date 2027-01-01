@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.style.crate.given use
-    closes-given, keep-given, names-given, past-given, shown-given, spelled-given, unspace-given
+    closes-given, keep-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
 from Rattle.style.specs use
-    closes as closed, keep as keeps, kept, names as named_as, past as passed, shown as shows, spelled as spelt,
+    closes as closed, keep as keeps, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
     unspace as unspaced
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
@@ -49,5 +49,13 @@ shown = record {
   loop-left = λ now.
     now.out ++ shows now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
       ≡ shows now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub sized {𝓁} : sized-given {𝓁, _}
+sized = record {
+  loop-left = λ now.
+    now.out ++ sizing now.args.which now.args.author.now now.out now.left.now now.joins.now now.ours.now
+      ≡ sizing now.args.which now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now;
   loop-left-measure = λ now. length now.left;
 }
