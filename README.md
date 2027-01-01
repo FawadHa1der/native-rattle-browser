@@ -11,6 +11,7 @@ and draws nothing.
 | `crates/utf8` | PAL text codecs | The WHATWG UTF-8 decoder, with U+FFFD for errors |
 | `crates/tokenizer` | WebCore `HTMLTokenizer` | HTML tags, attributes, comments, DOCTYPE, all 2,231 named and the numeric character references, and the text of title, textarea, style, script and the like. Not yet: `<!--` inside a script, and SVG or MathML content |
 | `crates/tree` | WebCore `HTMLTreeBuilder` | The document's tree, in document order: void elements, the end tags that p, li, dd, dt and option leave out, and an end tag's search for its element. Not yet: html, head and body where the page leaves them out, tables, forms, and the adoption agency for `<b><i></b>` |
+| `crates/css` | WebCore `CSSTokenizer` | The CSS tokenizer and its input preprocessing: identifiers, functions, URLs, strings, numbers, escapes and comments |
 | `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
 | `crates/origin` | WebCore `SecurityOrigin` | The same-origin check |
@@ -23,6 +24,7 @@ in `lemmas/`, and hold for every input:
 - `markup`: escaped text holds no `<`, `>` or `"`.
 - `tokenizer`: text that went through `markup::escape` comes out of the tokenizer as that same text, character for
   character, with no tag, comment or DOCTYPE. So escaped text can't inject markup, and loses nothing.
+- `css`: no theorem yet.
 - `tree`: no theorem yet. That its output is a tree, with every element closed, is checked on test inputs only.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 
@@ -37,7 +39,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 26 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 32 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -46,6 +48,7 @@ Specs can be wrong too, so two scripts compare them with code that others wrote.
 python3 tests/spec_against_python.py ../rattle ../rattle/rattle/build/cargo/release/antt
 python3 tests/tokenizer_against_html5lib.py ../rattle ../rattle/rattle/build/cargo/release/antt   # needs html5lib
 python3 tests/tree_against_html5lib.py ../rattle ../rattle/rattle/build/cargo/release/antt        # needs html5lib
+python3 tests/css_against_tinycss2.py ../rattle ../rattle/rattle/build/cargo/release/antt         # needs tinycss2
 ```
 
 To see a page's tree:

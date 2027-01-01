@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.css.crate.given use preprocess-given, solid-given, tokenize-given
+from Rattle.css.specs use preprocess as preprocessed, preprocess_from, run, solid as solid_of, tokenize as tokenized
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+abbrev pub preprocess {𝓁} : preprocess-given {𝓁, _}
+preprocess = record {
+  loop-c = λ now. now.out ++ preprocess_from now.after now.c-iterator ≡ preprocessed now.text.now;
+}
+
+abbrev pub solid {𝓁} : solid-given {𝓁, _}
+solid = record {
+  loop-c = λ now. solid_of now.c-iterator ≡ solid_of now.args.rest.now;
+}
+
+-- What is left to read, from the machine so far, gives what is left of the result.
+abbrev pub tokenize {𝓁} : tokenize-given {𝓁, _}
+tokenize = record {
+  loop-left = λ now. now.pieces ++ run now.machine now.left.now ≡ tokenized now.args.text.now;
+  loop-left-measure = λ now. length now.left;
+}

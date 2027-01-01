@@ -44,6 +44,12 @@ BUGS = [
     ("tree", "    stack.truncate(kept);\n", "", "closed elements stay open"),
     ("tree", '    if spells(b"br", name) {\n        return true;\n    }\n', "", "br takes children"),
     ("tree", "            best = none;", "            best = i;", "a wall is taken for the element to close"),
+    ("css", "a == 92 && b != 10", "a == 92", "a backslash before a newline is an escape"),
+    ("css", "if d < 16 && count < 6 {", "if d < 16 {", "an escape takes more than six digits"),
+    ("css", "if url == 3 && (solid(rest) != 34 && solid(rest) != 39) {", "if url == 3 {", "`url(\"x\")` is read as a bare URL"),
+    ("css", "        return skipping(0, 3);", "        return skipping(0, 2);", "`<!--` leaves a dash behind"),
+    ("css", "    if c == 37 {", "    if c == 36 {", "`$` ends a percentage"),
+    ("css", "        after = c == 13;", "        after = false;", "CR LF gives two newlines"),
 ]
 
 
