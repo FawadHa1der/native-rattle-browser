@@ -78,6 +78,13 @@ BUGS = [
     ("cascade", "    if depth != 0 {\n        return 0;\n    }\n", "", "the rules inside an at-rule are read as if they were outside"),
     ("cascade", "out.push(if head(other) && x < w { w } else { x });", "out.push(if head(other) { w } else { x });",
      "a lighter selector that matches replaces a heavier one"),
+    ("style", "        return value(rest) != 0;", "        return true;", "a `display` that says nothing known hides the ones before it"),
+    ("style", "    if a == 30 {\n        return parent;", "    if a == 30 {\n        return 3;", "`inherit` gives `inline`"),
+    ("style", "    if a == 31 || a == 32 {", "    if a == 31 {", "`unset` gives the user agent's display"),
+    ("style", "    head(since(out, id - 1))", "    head(since(out, id))", "`inherit` takes the display of the element after the parent"),
+    ("style", "            return kind(n) == 10 || kind(n) == 11;", "            return true;", "`block block` is read as `block`"),
+    ("style", "        if kind(n) == 11 {\n            dropping = false;", "        if kind(n) == 10 {\n            dropping = false;",
+     "what follows a dropped declaration is dropped too"),
 ]
 
 

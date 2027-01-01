@@ -1,0 +1,285 @@
+-- Computed style, so far for one property: each element's `display`.
+--
+-- `keep` drops from a style sheet the declarations of `display` whose value isn't one of
+-- CSS Display Level 3's keywords, as a declaration that isn't valid must be ignored before
+-- the cascade. `display` then takes a tree with its links, a user-agent style sheet and the
+-- author's. For each event that starts an element it gives the keyword's number:
+--
+-- 1 `none`, 2 `block`, 3 `inline`, 4 `inline-block`, 5 `list-item`, 6 `flex`, 7 `inline-flex`,
+-- 8 `grid`, 9 `inline-grid`, 10 `table`, 11 `inline-table`, 12 `table-row`, 13 `table-cell`,
+-- 14 `table-row-group`, 15 `table-header-group`, 16 `table-footer-group`, 17 `table-column`,
+-- 18 `table-column-group`, 19 `table-caption`, 20 `flow-root`, 21 `contents`, 30 `inherit`, 31
+-- `initial`, 32 `unset`, 33 `revert`, 34 `revert-layer`
+--
+-- and 0 for the other events. The author's winning declaration says which, then the
+-- user-agent's, and with neither an element is `inline`. `inherit` takes the parent's, or
+-- `inline` at the top, `initial` and `unset` give `inline`, and `revert` gives what the
+-- user-agent's sheet says.
+--
+-- What isn't here: values of two keywords, such as `inline flow`, `!important` in the
+-- user-agent's sheet, and the changes that floating, positioning and a flex or grid parent
+-- make to the computed value.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.Bool use eqb, leb
+from native.List use drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use lower
+from Rattle.css.types use Name, Char, IdentEnd, Space, Piece
+from Rattle.tokenizer.types use StartTag, Event
+from Rattle.selector.specs use Link
+from Rattle.cascade.specs use winners, Best
+from Rattle.sheet.types use
+    Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
+
+abbrev pub pkind : Piece → ℕ
+pkind Space = 1
+pkind Name = 2
+pkind (Char _) = 3
+pkind IdentEnd = 4
+pkind _ = 0
+
+-- What a node is to a value: 1 whitespace, 2 the start of a name, 3 a character, 4 the end of
+-- an identifier, 0 another piece, 9 a letter of the declaration's name, 10 `!important`,
+-- 11 the declaration's end, 13 its start and 12 anything else.
+abbrev pub kind : Node → ℕ
+kind (Tok p) = pkind p
+kind (Letter _) = 9
+kind Important = 10
+kind DeclEnd = 11
+kind Decl = 13
+kind _ = 12
+
+abbrev pub pchar : Piece → ℕ
+pchar (Char c) = c
+pchar _ = 0
+
+abbrev pub char : Node → ℕ
+char (Tok p) = pchar p
+char (Letter c) = c
+char _ = 0
+
+-- Whether whitespace, if any, and then the declaration's end follow.
+abbrev pub closes : List Node → Bool
+closes [] = true
+closes (n ∷ rest) = cond (eqb (kind n) 1) (closes rest) (cond (eqb (kind n) 10) true (eqb (kind n) 11))
+
+abbrev pub ended : List Node → Bool
+ended [] = false
+ended (n ∷ rest) = cond (eqb (kind n) 4) (closes rest) false
+
+-- Whether the characters spell the word, whatever their case, and the value ends there.
+abbrev pub spelled : List ℕ → List Node → Bool
+spelled [] rest = ended rest
+spelled (w ∷ word) [] = false
+spelled (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 3) (cond (eqb (lower (char n)) w) (spelled word rest) false) false
+
+abbrev pub none_word : List ℕ
+none_word = (110 ∷ 111 ∷ 110 ∷ 101 ∷ [])
+
+abbrev pub block_word : List ℕ
+block_word = (98 ∷ 108 ∷ 111 ∷ 99 ∷ 107 ∷ [])
+
+abbrev pub inline_word : List ℕ
+inline_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ [])
+
+abbrev pub inline_block_word : List ℕ
+inline_block_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 98 ∷ 108 ∷ 111 ∷ 99 ∷ 107 ∷ [])
+
+abbrev pub list_item_word : List ℕ
+list_item_word = (108 ∷ 105 ∷ 115 ∷ 116 ∷ 45 ∷ 105 ∷ 116 ∷ 101 ∷ 109 ∷ [])
+
+abbrev pub flex_word : List ℕ
+flex_word = (102 ∷ 108 ∷ 101 ∷ 120 ∷ [])
+
+abbrev pub inline_flex_word : List ℕ
+inline_flex_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 102 ∷ 108 ∷ 101 ∷ 120 ∷ [])
+
+abbrev pub grid_word : List ℕ
+grid_word = (103 ∷ 114 ∷ 105 ∷ 100 ∷ [])
+
+abbrev pub inline_grid_word : List ℕ
+inline_grid_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 103 ∷ 114 ∷ 105 ∷ 100 ∷ [])
+
+abbrev pub table_word : List ℕ
+table_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub inline_table_word : List ℕ
+inline_table_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub table_row_word : List ℕ
+table_row_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 114 ∷ 111 ∷ 119 ∷ [])
+
+abbrev pub table_cell_word : List ℕ
+table_cell_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 99 ∷ 101 ∷ 108 ∷ 108 ∷ [])
+
+abbrev pub table_row_group_word : List ℕ
+table_row_group_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 114 ∷ 111 ∷ 119 ∷ 45 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ [])
+
+abbrev pub table_header_group_word : List ℕ
+table_header_group_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 104 ∷ 101 ∷ 97 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ [])
+
+abbrev pub table_footer_group_word : List ℕ
+table_footer_group_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 102 ∷ 111 ∷ 111 ∷ 116 ∷ 101 ∷ 114 ∷ 45 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ [])
+
+abbrev pub table_column_word : List ℕ
+table_column_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 117 ∷ 109 ∷ 110 ∷ [])
+
+abbrev pub table_column_group_word : List ℕ
+table_column_group_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 117 ∷ 109 ∷ 110 ∷ 45 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ [])
+
+abbrev pub table_caption_word : List ℕ
+table_caption_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 99 ∷ 97 ∷ 112 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ [])
+
+abbrev pub flow_root_word : List ℕ
+flow_root_word = (102 ∷ 108 ∷ 111 ∷ 119 ∷ 45 ∷ 114 ∷ 111 ∷ 111 ∷ 116 ∷ [])
+
+abbrev pub contents_word : List ℕ
+contents_word = (99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ [])
+
+abbrev pub inherit_word : List ℕ
+inherit_word = (105 ∷ 110 ∷ 104 ∷ 101 ∷ 114 ∷ 105 ∷ 116 ∷ [])
+
+abbrev pub initial_word : List ℕ
+initial_word = (105 ∷ 110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ [])
+
+abbrev pub unset_word : List ℕ
+unset_word = (117 ∷ 110 ∷ 115 ∷ 101 ∷ 116 ∷ [])
+
+abbrev pub revert_word : List ℕ
+revert_word = (114 ∷ 101 ∷ 118 ∷ 101 ∷ 114 ∷ 116 ∷ [])
+
+abbrev pub revert_layer_word : List ℕ
+revert_layer_word = (114 ∷ 101 ∷ 118 ∷ 101 ∷ 114 ∷ 116 ∷ 45 ∷ 108 ∷ 97 ∷ 121 ∷ 101 ∷ 114 ∷ [])
+
+-- The number of the keyword that the characters spell, or 0.
+abbrev pub word : List Node → ℕ
+word rest =
+  (cond (spelled none_word rest) 1
+    (cond (spelled block_word rest) 2
+    (cond (spelled inline_word rest) 3
+    (cond (spelled inline_block_word rest) 4
+    (cond (spelled list_item_word rest) 5
+    (cond (spelled flex_word rest) 6
+    (cond (spelled inline_flex_word rest) 7
+    (cond (spelled grid_word rest) 8
+    (cond (spelled inline_grid_word rest) 9
+    (cond (spelled table_word rest) 10
+    (cond (spelled inline_table_word rest) 11
+    (cond (spelled table_row_word rest) 12
+    (cond (spelled table_cell_word rest) 13
+    (cond (spelled table_row_group_word rest) 14
+    (cond (spelled table_header_group_word rest) 15
+    (cond (spelled table_footer_group_word rest) 16
+    (cond (spelled table_column_word rest) 17
+    (cond (spelled table_column_group_word rest) 18
+    (cond (spelled table_caption_word rest) 19
+    (cond (spelled flow_root_word rest) 20
+    (cond (spelled contents_word rest) 21
+    (cond (spelled inherit_word rest) 30
+    (cond (spelled initial_word rest) 31
+    (cond (spelled unset_word rest) 32
+    (cond (spelled revert_word rest) 33
+    (cond (spelled revert_layer_word rest) 34 0))))))))))))))))))))))))))
+
+abbrev pub unspace : List Node → List Node
+unspace [] = []
+unspace (n ∷ rest) = cond (eqb (kind n) 1) (unspace rest) (n ∷ rest)
+
+abbrev pub named : List Node → ℕ
+named [] = 0
+named (n ∷ rest) = cond (eqb (kind n) 2) (word rest) 0
+
+abbrev pub past : List Node → List Node
+past [] = []
+past (n ∷ rest) = cond (eqb (kind n) 9) (past rest) (n ∷ rest)
+
+-- The keyword of the declaration whose name's letters start the nodes, or 0.
+abbrev pub value : List Node → ℕ
+value rest = named (unspace (past rest))
+
+-- Whether a declaration's name, which its letters give, is the property's.
+abbrev pub names : List ℕ → List Node → Bool
+names [] [] = true
+names [] (n ∷ _) = cond (eqb (kind n) 9) false true
+names (w ∷ word) [] = false
+names (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 9) (cond (eqb (lower (char n)) w) (names word rest) false) false
+
+abbrev pub display_word : List ℕ
+display_word = (100 ∷ 105 ∷ 115 ∷ 112 ∷ 108 ∷ 97 ∷ 121 ∷ [])
+
+-- Whether a declaration can stay: it isn't of `display`, or its value is a keyword.
+abbrev pub fine : List Node → Bool
+fine rest = cond (names display_word rest) (cond (eqb (value rest) 0) false true) true
+
+abbrev pub dropped : Bool → Node → List Node → Bool
+dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
+
+abbrev pub kept : Bool → List Node → List Node
+kept dropping [] = []
+kept dropping (n ∷ rest) =
+  cond (dropped dropping n rest) [] (n ∷ [])
+    ++ kept (cond (eqb (kind n) 11) false (dropped dropping n rest)) rest
+
+-- A style sheet without the declarations that aren't valid.
+abbrev pub keep : List Node → List Node
+keep = kept false
+
+-- The keyword of the declaration at a place, which is one more than the index of its `Decl`.
+abbrev pub pick : List Node → ℕ → ℕ
+pick sheet place = cond (eqb place 0) 0 (value (drop place sheet))
+
+abbrev pub head : List ℕ → ℕ
+head [] = 0
+head (x ∷ _) = x
+
+-- The display of the element with an id, or `inline` for none.
+abbrev pub at : List ℕ → ℕ → ℕ
+at out id = cond (eqb id 0) 3 (head (drop (id - 1) out))
+
+abbrev pub is_start : Event → Bool
+is_start StartTag = true
+is_start _ = false
+
+abbrev pub first_link : List Link → Link
+first_link [] = (0, 0)
+first_link (l ∷ _) = l
+
+abbrev pub first_best : List Best → Best
+first_best [] = (0, 0, 0)
+first_best (b ∷ _) = b
+
+-- What the user-agent's declaration says, or `inline`.
+abbrev pub usual : ℕ → ℕ
+usual u = cond (cond (leb 1 u) (leb u 21) false) u 3
+
+-- An element's display, from the author's keyword `a`, the user-agent's `u` and the parent's.
+abbrev pub settle : ℕ → ℕ → ℕ → ℕ
+settle a u parent =
+  cond (cond (leb 1 a) (leb a 21) false) a
+    (cond (eqb a 30) parent
+      (cond (cond (eqb a 31) true (eqb a 32)) 3 (usual u)))
+
+abbrev pub one : List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
+one ua author out e links ours us =
+  cond (is_start e)
+    (settle (pick author (first_best ours).2) (pick ua (first_best us).2) (at out (first_link links).0))
+    0
+
+-- Through the tree, with what the two cascades say of each event. `out` is the result so far.
+abbrev pub shown : List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+shown ua author out [] links ours us = []
+shown ua author out (e ∷ rest) links ours us =
+  one ua author out e links ours us
+    ∷ shown ua author (out ++ (one ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, the display of the element that starts there, and 0 otherwise.
+abbrev pub display : List Event → List Link → List Node → List Node → List ℕ
+display tree links ua author =
+  shown (keep ua) (keep author) [] tree links
+    (winners tree links (keep author) display_word) (winners tree links (keep ua) display_word)

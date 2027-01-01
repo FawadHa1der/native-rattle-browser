@@ -1,0 +1,466 @@
+//! Computed style, so far for one property: each element's `display`.
+//!
+//! `keep` and `display` are proved equal to `specs.keep` and `specs.display`, which say what
+//! the numbers are and what isn't covered.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use cascade::Best;
+use css::Piece;
+use dom::Link;
+use sheet::Node;
+use tokenizer::Event;
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn pkind(p: Piece) -> u8
+    ensures { result ≡ specs.pkind p }
+{
+    match p {
+        Piece::Space => 1,
+        Piece::Name => 2,
+        Piece::Char(_) => 3,
+        Piece::IdentEnd => 4,
+        _ => 0,
+    }
+}
+
+fn kind(n: Node) -> u8
+    ensures { result ≡ specs.kind n }
+{
+    match n {
+        Node::Tok(p) => pkind(p),
+        Node::Letter(_) => 9,
+        Node::Important => 10,
+        Node::DeclEnd => 11,
+        Node::Decl => 13,
+        _ => 12,
+    }
+}
+
+fn pchar(p: Piece) -> u32
+    ensures { result ≡ specs.pchar p }
+{
+    match p {
+        Piece::Char(c) => c,
+        _ => 0,
+    }
+}
+
+fn char(n: Node) -> u32
+    ensures { result ≡ specs.char n }
+{
+    match n {
+        Node::Tok(p) => pchar(p),
+        Node::Letter(c) => c,
+        _ => 0,
+    }
+}
+
+fn closes(rest: &[Node]) -> bool
+    ensures { result ≡ specs.closes rest.now }
+{
+    for &n in rest {
+        if kind(n) != 1 {
+            return kind(n) == 10 || kind(n) == 11;
+        }
+    }
+    true
+}
+
+fn ended(rest: &[Node]) -> bool
+    ensures { result ≡ specs.ended rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 4 {
+                return closes(others);
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+fn spelled(word: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.spelled word.now rest.now }
+{
+    let mut word = word;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else { return ended(left) };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 3 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn word(rest: &[Node]) -> u8
+    ensures { result ≡ specs.word rest.now }
+{
+    if spelled(b"none", rest) {
+        return 1;
+    }
+    if spelled(b"block", rest) {
+        return 2;
+    }
+    if spelled(b"inline", rest) {
+        return 3;
+    }
+    if spelled(b"inline-block", rest) {
+        return 4;
+    }
+    if spelled(b"list-item", rest) {
+        return 5;
+    }
+    if spelled(b"flex", rest) {
+        return 6;
+    }
+    if spelled(b"inline-flex", rest) {
+        return 7;
+    }
+    if spelled(b"grid", rest) {
+        return 8;
+    }
+    if spelled(b"inline-grid", rest) {
+        return 9;
+    }
+    if spelled(b"table", rest) {
+        return 10;
+    }
+    if spelled(b"inline-table", rest) {
+        return 11;
+    }
+    if spelled(b"table-row", rest) {
+        return 12;
+    }
+    if spelled(b"table-cell", rest) {
+        return 13;
+    }
+    if spelled(b"table-row-group", rest) {
+        return 14;
+    }
+    if spelled(b"table-header-group", rest) {
+        return 15;
+    }
+    if spelled(b"table-footer-group", rest) {
+        return 16;
+    }
+    if spelled(b"table-column", rest) {
+        return 17;
+    }
+    if spelled(b"table-column-group", rest) {
+        return 18;
+    }
+    if spelled(b"table-caption", rest) {
+        return 19;
+    }
+    if spelled(b"flow-root", rest) {
+        return 20;
+    }
+    if spelled(b"contents", rest) {
+        return 21;
+    }
+    if spelled(b"inherit", rest) {
+        return 30;
+    }
+    if spelled(b"initial", rest) {
+        return 31;
+    }
+    if spelled(b"unset", rest) {
+        return 32;
+    }
+    if spelled(b"revert", rest) {
+        return 33;
+    }
+    if spelled(b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn unspace(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.unspace rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 1 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn named(rest: &[Node]) -> u8
+    ensures { result ≡ specs.named rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return word(others);
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+fn past(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.past rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 9 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn value(rest: &[Node]) -> u8
+    ensures { result ≡ specs.value rest.now }
+{
+    named(unspace(past(rest)))
+}
+
+fn names(property: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.names property.now rest.now }
+{
+    let mut word = property;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else {
+            let Some((&n, _)) = left.split_first() else { return true };
+            return kind(n) != 9;
+        };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 9 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn fine(rest: &[Node]) -> bool
+    ensures { result ≡ specs.fine rest.now }
+{
+    if names(b"display", rest) {
+        return value(rest) != 0;
+    }
+    true
+}
+
+fn dropped(dropping: bool, n: Node, rest: &[Node]) -> bool
+    ensures { result ≡ specs.dropped dropping n rest.now }
+{
+    if kind(n) == 13 {
+        return !fine(rest);
+    }
+    dropping
+}
+
+/// A style sheet without the declarations that aren't valid.
+pub fn keep(sheet: &[Node]) -> Vec<Node>
+    ensures { result ≡ specs.keep sheet.now }
+{
+    let mut out = Vec::new();
+    let mut dropping = false;
+    let mut left = sheet;
+    while let Some((&n, rest)) = left.split_first() {
+        dropping = dropped(dropping, n, rest);
+        if !dropping {
+            out.push(n);
+        }
+        if kind(n) == 11 {
+            dropping = false;
+        }
+        left = rest;
+    }
+    out
+}
+
+fn beyond(sheet: &[Node], keep: usize) -> &[Node]
+    ensures { result.now ≡ drop keep sheet.now }
+{
+    match sheet.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn pick(sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.pick sheet.now place }
+{
+    if place == 0 {
+        return 0;
+    }
+    value(beyond(sheet, place))
+}
+
+fn head(out: &[u8]) -> u8
+    ensures { result ≡ specs.head out.now }
+{
+    match out.split_first() {
+        Some((&x, _)) => x,
+        None => 0,
+    }
+}
+
+fn since(out: &[u8], keep: usize) -> &[u8]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn at(out: &[u8], id: usize) -> u8
+    ensures { result ≡ specs.at out.now id }
+{
+    if id == 0 {
+        return 3;
+    }
+    head(since(out, id - 1))
+}
+
+fn is_start(e: Event) -> bool
+    ensures { result ≡ specs.is_start e }
+{
+    match e {
+        Event::StartTag => true,
+        _ => false,
+    }
+}
+
+fn first_link(links: &[Link]) -> Link
+    ensures { result ≡ specs.first_link links.now }
+{
+    match links.split_first() {
+        Some((&l, _)) => l,
+        None => (0, 0),
+    }
+}
+
+fn later_links(links: &[Link]) -> &[Link]
+    ensures { result.now ≡ drop 1 links.now }
+{
+    match links.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn first_best(best: &[Best]) -> Best
+    ensures { result ≡ specs.first_best best.now }
+{
+    match best.split_first() {
+        Some((&b, _)) => b,
+        None => (0, 0, 0),
+    }
+}
+
+fn later_best(best: &[Best]) -> &[Best]
+    ensures { result.now ≡ drop 1 best.now }
+{
+    match best.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn usual(u: u8) -> u8
+    ensures { result ≡ specs.usual u }
+{
+    if u >= 1 && u <= 21 { u } else { 3 }
+}
+
+fn settle(a: u8, u: u8, parent: u8) -> u8
+    ensures { result ≡ specs.settle a u parent }
+{
+    if a >= 1 && a <= 21 {
+        return a;
+    }
+    if a == 30 {
+        return parent;
+    }
+    if a == 31 || a == 32 {
+        return 3;
+    }
+    usual(u)
+}
+
+fn one(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], authors: &[Best], agents: &[Best]) -> u8
+    ensures { result ≡ specs.one ua.now author.now out.now e links.now authors.now agents.now }
+{
+    if is_start(e) {
+        return settle(pick(author, first_best(authors).2), pick(ua, first_best(agents).2), at(out, first_link(links).0));
+    }
+    0
+}
+
+fn shown(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.shown ua.now author.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let code = one(ua, author, out.as_slice(), e, joins, ours, theirs);
+        out.push(code);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the display of the element that starts there, and 0 otherwise.
+///
+/// `links` are the tree's, and `ua` and `author` are style sheets from `sheet::parse`.
+pub fn display(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
+    ensures { result ≡ specs.display tree.now links.now ua.now author.now }
+{
+    let ours = keep(author);
+    let theirs = keep(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"display");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"display");
+    shown(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+#[test]
+#[partial]
+fn a_wrong_value_is_ignored() {
+    // `<div><b>` with `div{display:block}` for the user agent and `b{display:flex;display:bogus} div{display:inherit}`.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&[100, 105, 118, 123, 100, 105, 115, 112, 108, 97, 121, 58, 98, 108, 111, 99, 107, 125]).as_slice());
+    let author = sheet::parse(css::tokenize(&[98, 123, 100, 105, 115, 112, 108, 97, 121, 58, 102, 108, 101, 120, 59, 100, 105, 115, 112, 108, 97, 121, 58, 98, 111, 103, 117, 115, 125, 32, 100, 105, 118, 123, 100, 105, 115, 112, 108, 97, 121, 58, 105, 110, 104, 101, 114, 105, 116, 125]).as_slice());
+    let none = sheet::parse(css::tokenize(&[]).as_slice());
+    let styled = display(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let plain = display(tree.as_slice(), links.as_slice(), ua.as_slice(), none.as_slice());
+    // The elements start at events 0 and 5.
+    assert!(styled.len() == tree.len() && plain.len() == tree.len());
+    assert!(styled[0] == 3 && styled[5] == 6 && styled[1] == 0);
+    assert!(plain[0] == 2 && plain[5] == 3);
+}
