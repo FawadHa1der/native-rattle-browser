@@ -27,7 +27,7 @@ def picture(name):
 
 PAPER, PURPLE, WHITE, BLUE, WARM, VEILED, SLATE, BLACK, GOLD = (
     (244, 239, 230), (102, 51, 153), (255, 255, 255), (70, 130, 180), (224, 122, 95), (168, 92, 71), (47, 79, 79), (0, 0, 0), (255, 215, 0))
-# The body is 800 by 580 with 20 of padding. The header is at 20,20 and 760 by 80. `main` is at 20,120, and 70% of 760
+# The body's background is the canvas's, so it covers the window. The body is 800 by 580 with 20 of padding. The header is at 20,20 and 760 by 80. `main` is at 20,120, and 70% of 760
 # wide with 16 of padding, so 564 over all. Its cards are 532 wide at 36,136 and 36,242 and 36,348; the second is half
 # as wide and holds the veil, a quarter black, at 76,242 and 226 by 60. `main` has no bottom padding, so its last card's
 # margin of 16 leaves it and collapses with the footer's 20: `main` ends at 438, and the footer, 300 by 40 and centered,
@@ -37,7 +37,7 @@ WANT = {
     (20, 120): WHITE, (583, 300): WHITE, (584, 300): PAPER, (36, 136): BLUE, (567, 225): BLUE, (400, 226): WHITE,
     (36, 242): WARM, (75, 260): WARM, (76, 242): VEILED, (301, 301): VEILED, (302, 301): WHITE, (200, 302): WARM,
     (300, 331): WARM, (36, 348): BLUE, (567, 437): BLUE, (583, 437): WHITE, (583, 438): PAPER, (300, 457): PAPER, (249, 458): PAPER,
-    (250, 458): SLATE, (549, 497): SLATE, (550, 497): PAPER, (400, 498): PAPER, (400, 579): PAPER, (400, 580): WHITE, (799, 599): WHITE,
+    (250, 458): SLATE, (549, 497): SLATE, (550, 497): PAPER, (400, 498): PAPER, (400, 579): PAPER, (400, 580): PAPER, (799, 599): PAPER,
     # The header's text starts at 20,20 in cells 12 wide: the dots of a shape are 2 by 2 from 1 right and 3 down. `H` has
     # a dot at each end of its top row and a bar in its fourth. The footer's `x` has nothing in its first two rows.
     # The header's text is white, and `Rattle`, in a `b`, is gold: its `R` is the twelfth character, at 152,20.

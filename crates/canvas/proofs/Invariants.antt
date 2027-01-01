@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.canvas.crate.given use body-given, entry-given, root-given, shown-given, spells-given, wipe-given
+from Rattle.canvas.specs use entry as entered, first, seek, shown as showing, spells as spelled, wipe as wiped
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+abbrev pub spells {𝓁} : spells-given {𝓁, _}
+spells = record {
+  scan = λ now. spelled now.word.now now.name.now ≡ spelled now.args.word.now now.args.name.now;
+  scan-measure = λ now. length now.word;
+}
+
+-- The count is of the events read, so it can't overflow.
+abbrev pub root {𝓁} : root-given {𝓁, _}
+root = record {
+  loop-e = λ now.
+    (first now.i now.e-iterator ≡ first 0 now.args.tree.now)
+    × (now.i + length now.e-iterator ≡ length now.args.tree.now);
+}
+
+abbrev pub body {𝓁} : body-given {𝓁, _}
+body = record {
+  scan = λ now.
+    (seek now.i now.depth now.left.now ≡ seek 0 0 now.args.tree.now)
+    × (now.i + length now.left.now ≡ length now.args.tree.now)
+    × (now.depth ≤ now.i);
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub entry {𝓁} : entry-given {𝓁, _}
+entry = record {
+  loop-c = λ now.
+    (entered now.args.id now.i now.c-iterator ≡ entered now.args.id 0 now.args.colors.now)
+    × (now.i + length now.c-iterator ≡ length now.args.colors.now);
+}
+
+abbrev pub shown {𝓁} : shown-given {𝓁, _}
+shown = record {
+  loop-d = λ now.
+    (showing now.args.id now.i now.d-iterator ≡ showing now.args.id 0 now.args.displays.now)
+    × (now.i + length now.d-iterator ≡ length now.args.displays.now);
+}
+
+abbrev pub wipe {𝓁} : wipe-given {𝓁, _}
+wipe = record {
+  loop-c = λ now.
+    (now.out ++ wiped now.args.id now.i now.c-iterator ≡ wiped now.args.id 0 now.args.colors.now)
+    × (now.i + length now.c-iterator ≡ length now.args.colors.now);
+}

@@ -1,0 +1,219 @@
+//! The canvas: the background behind the whole page, which the root or the body gives.
+//!
+//! `source`, `color` and `cleared` are proved equal to the definitions in `specs/`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use tokenizer::Event;
+
+fn is_name(e: Event) -> bool
+    ensures { result ≡ specs.is_name e }
+{
+    match e {
+        Event::Name(_) => true,
+        _ => false,
+    }
+}
+
+fn letter(e: Event) -> u32
+    ensures { result ≡ specs.letter e }
+{
+    match e {
+        Event::Name(c) => c,
+        _ => 0,
+    }
+}
+
+fn is_start(e: Event) -> bool
+    ensures { result ≡ specs.is_start e }
+{
+    match e {
+        Event::StartTag => true,
+        _ => false,
+    }
+}
+
+fn is_end(e: Event) -> bool
+    ensures { result ≡ specs.is_end e }
+{
+    match e {
+        Event::EndTag => true,
+        _ => false,
+    }
+}
+
+fn named(name: &[Event]) -> bool
+    ensures { result ≡ specs.named name.now }
+{
+    match name.split_first() {
+        Some((&e, _)) => is_name(e),
+        None => false,
+    }
+}
+
+/// Whether an element's name is `word`.
+fn spells(word: &[u8], name: &[Event]) -> bool
+    ensures { result ≡ specs.spells word.now name.now }
+{
+    let mut word = word;
+    let mut name = name;
+    'scan: loop {
+        let Some((&w, others)) = word.split_first() else {
+            if named(name) {
+                return false;
+            }
+            return true;
+        };
+        let Some((&x, rest)) = name.split_first() else { return false };
+        if !is_name(x) {
+            return false;
+        }
+        if letter(x) != w as u32 {
+            return false;
+        }
+        word = others;
+        name = rest;
+    }
+}
+
+/// The id of the first element, or 0.
+fn root(tree: &[Event]) -> usize
+    ensures { result ≡ specs.root tree.now }
+{
+    let mut i: usize = 0;
+    for &e in tree {
+        i += 1;
+        if is_start(e) {
+            return i;
+        }
+    }
+    0
+}
+
+/// The id of the first body among the children of a root that is an html element, or 0.
+fn body(tree: &[Event]) -> usize
+    ensures { result ≡ specs.body tree.now }
+{
+    let mut i: usize = 0;
+    let mut depth: usize = 0;
+    let mut left = tree;
+    'scan: loop {
+        let Some((&e, rest)) = left.split_first() else { return 0 };
+        i += 1;
+        if is_start(e) {
+            if depth == 0 {
+                if !spells(b"html", rest) {
+                    return 0;
+                }
+            } else if depth == 1 {
+                if spells(b"body", rest) {
+                    return i;
+                }
+            }
+            depth += 1;
+        } else if is_end(e) {
+            if depth <= 1 {
+                return 0;
+            }
+            depth -= 1;
+        }
+        left = rest;
+    }
+}
+
+/// The color of the element with an id, or 0.
+fn entry(id: usize, colors: &[u32]) -> u32
+    ensures { result ≡ specs.entry id 0 colors.now }
+{
+    let mut i: usize = 0;
+    for &c in colors {
+        i += 1;
+        if i == id {
+            return c;
+        }
+    }
+    0
+}
+
+/// Whether the element with an id has a box.
+fn shown(id: usize, displays: &[u8]) -> bool
+    ensures { result ≡ specs.shown id 0 displays.now }
+{
+    let mut i: usize = 0;
+    for &d in displays {
+        i += 1;
+        if i == id {
+            return d != 1;
+        }
+    }
+    false
+}
+
+fn choose(r: usize, b: usize, backgrounds: &[u32], displays: &[u8]) -> usize
+    ensures { result ≡ specs.choose r b backgrounds.now displays.now }
+{
+    if !shown(r, displays) {
+        return 0;
+    }
+    if entry(r, backgrounds) % 256 != 0 {
+        return r;
+    }
+    if shown(b, displays) {
+        return b;
+    }
+    0
+}
+
+/// The id of the element whose background covers the canvas, or 0, as `specs.source` says.
+pub fn source(tree: &[Event], backgrounds: &[u32], displays: &[u8]) -> usize
+    ensures { result ≡ specs.source tree.now backgrounds.now displays.now }
+{
+    choose(root(tree), body(tree), backgrounds, displays)
+}
+
+/// The canvas's color.
+pub fn color(tree: &[Event], backgrounds: &[u32], displays: &[u8]) -> u32
+    ensures { result ≡ specs.color tree.now backgrounds.now displays.now }
+{
+    entry(source(tree, backgrounds, displays), backgrounds)
+}
+
+fn wipe(id: usize, colors: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.wipe id 0 colors.now }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    for &c in colors {
+        i += 1;
+        if i == id {
+            out.push(0);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The background colors with the canvas's element's made transparent.
+pub fn cleared(tree: &[Event], backgrounds: &[u32], displays: &[u8]) -> Vec<u32>
+    ensures { result ≡ specs.cleared tree.now backgrounds.now displays.now }
+{
+    wipe(source(tree, backgrounds, displays), backgrounds)
+}
+
+#[test]
+#[partial]
+fn the_body_gives_the_canvas() {
+    // `<html><body>`, built: StartTag h t m l TagDone StartTag b o d y TagDone EndTag EndTag.
+    let tree = [
+        Event::StartTag, Event::Name(104), Event::Name(116), Event::Name(109), Event::Name(108), Event::TagDone,
+        Event::StartTag, Event::Name(98), Event::Name(111), Event::Name(100), Event::Name(121), Event::TagDone,
+        Event::EndTag, Event::EndTag,
+    ];
+    let backgrounds = [0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0];
+    let displays = [2, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3];
+    assert!(source(&tree, &backgrounds, &displays) == 7);
+    assert!(color(&tree, &backgrounds, &displays) == 255);
+    assert!(cleared(&tree, &backgrounds, &displays)[6] == 0);
+}

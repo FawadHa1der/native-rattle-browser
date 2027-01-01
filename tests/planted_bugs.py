@@ -364,6 +364,21 @@ BUGS = [
     ("tree", "    if rule == 7 {\n        return k == 10 || wall(k);\n    }", "    if rule == 7 {\n        return wall(k);\n    }", "a ul doesn't stop `</li>`"),
     ("tree", "    wall(k) || k == 8 || k == 9 || k == 10\n", "    wall(k) || k == 8 || k == 9\n", "a `<li>` closes an li outside its ul"),
     ("tree", "    k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8 || k == 10\n", "    k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8\n", "a ul doesn't close a p"),
+    ("canvas", "    if entry(r, backgrounds) % 256 != 0 {\n        return r;\n    }", "    if entry(r, backgrounds) != 0 {\n        return r;\n    }",
+     "a root whose background is fully transparent keeps the canvas from the body"),
+    ("canvas", "    if !shown(r, displays) {\n        return 0;\n    }\n", "", "a root with no box gives the canvas its background"),
+    ("canvas", "    if shown(b, displays) {\n        return b;\n    }\n    0", "    b", "a body with no box gives the canvas its background"),
+    ("canvas", "    if entry(r, backgrounds) % 256 != 0 {\n        return r;\n    }\n", "", "the body's background wins over the root's"),
+    ("canvas", "                if !spells(b\"html\", rest) {\n                    return 0;\n                }\n", "", "a root that isn't html takes its body's background"),
+    ("canvas", "            } else if depth == 1 {", "            } else if depth >= 1 {", "a body deeper in the tree gives the canvas"),
+    ("canvas", "            if depth <= 1 {\n                return 0;\n            }\n            depth -= 1;", "            if depth == 0 {\n                return 0;\n            }\n            depth -= 1;",
+     "a body after the root gives the canvas"),
+    ("canvas", "        if i == id {\n            out.push(0);\n        } else {\n            out.push(c);\n        }", "        out.push(c);", "the canvas's element paints its background twice"),
+    ("canvas", "        if i == id {\n            return d != 1;\n        }", "        if i == id {\n            return d != 0;\n        }", "`display: none` is taken for a box"),
+    ("canvas", "        i += 1;\n        if is_start(e) {\n            return i;\n        }", "        if is_start(e) {\n            return i;\n        }\n        i += 1;",
+     "the root's id is one too small"),
+    ("canvas", "        i += 1;\n        if i == id {\n            return c;\n        }", "        if i == id {\n            return c;\n        }\n        i += 1;", "the color is the event's after the element"),
+    ("canvas", "    entry(source(tree, backgrounds, displays), backgrounds)", "    entry(root(tree), backgrounds)", "the canvas always has the root's color"),
 ]
 
 

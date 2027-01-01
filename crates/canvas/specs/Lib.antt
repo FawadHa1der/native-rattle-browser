@@ -1,0 +1,103 @@
+-- The canvas: the background behind the whole page.
+--
+-- CSS Backgrounds 3, section 2.11: the background of the root element covers the whole canvas,
+-- and when the root is an html element with no background of its own, its body's does instead.
+-- The element whose background the canvas takes doesn't paint it a second time.
+--
+-- `source` takes a tree, each event's background color from `style::backgrounds`, and each
+-- event's display from `style::display`. It gives the id of the element whose background
+-- covers the canvas, or 0 for none: the root, when it has a box and its background isn't fully
+-- transparent, or else the first body element among an html root's children, when both have a
+-- box. An element's id is one more than the number of events before its `StartTag`. `color`
+-- is that element's background color, or 0, which is transparent, and `cleared` is the list of
+-- background colors with that element's made transparent.
+--
+-- What isn't here: background images, which also move to the canvas, and the canvas of a
+-- page that scrolls, which is as large as the page.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from Rattle.tokenizer.types use StartTag, EndTag, Name, Event
+
+abbrev pub is_name : Event → Bool
+is_name (Name _) = true
+is_name _ = false
+
+abbrev pub letter : Event → ℕ
+letter (Name c) = c
+letter _ = 0
+
+abbrev pub is_start : Event → Bool
+is_start StartTag = true
+is_start _ = false
+
+abbrev pub is_end : Event → Bool
+is_end EndTag = true
+is_end _ = false
+
+abbrev pub named : List Event → Bool
+named [] = false
+named (e ∷ _) = is_name e
+
+-- Whether an element's name is this word. Its name is the `Name` events after its `StartTag`.
+abbrev pub spells : List ℕ → List Event → Bool
+spells [] name = cond (named name) false true
+spells (w ∷ word) [] = false
+spells (w ∷ word) (x ∷ name) = cond (is_name x) (cond (eqb (letter x) w) (spells word name) false) false
+
+-- The id of the first element, after `i` events, or 0.
+abbrev pub first : ℕ → List Event → ℕ
+first i [] = 0
+first i (e ∷ rest) = cond (is_start e) (i + 1) (first (i + 1) rest)
+
+-- The root.
+abbrev pub root : List Event → ℕ
+root tree = first 0 tree
+
+-- The id of the first body among the children of a root that is an html element, or 0.
+-- `depth` is the number of elements that are open, and in a tree an `EndTag` closes one.
+abbrev pub seek : ℕ → ℕ → List Event → ℕ
+seek i depth [] = 0
+seek i depth (e ∷ rest) =
+  cond (is_start e)
+    (cond (eqb depth 0) (cond (spells (104 ∷ 116 ∷ 109 ∷ 108 ∷ []) rest) (seek (i + 1) 1 rest) 0)
+      (cond (eqb depth 1) (cond (spells (98 ∷ 111 ∷ 100 ∷ 121 ∷ []) rest) (i + 1) (seek (i + 1) 2 rest))
+        (seek (i + 1) (depth + 1) rest)))
+    (cond (is_end e) (cond (leb depth 1) 0 (seek (i + 1) (depth - 1) rest)) (seek (i + 1) depth rest))
+
+abbrev pub body : List Event → ℕ
+body tree = seek 0 0 tree
+
+-- The color of the element with an id, after `i` events, or 0.
+abbrev pub entry : ℕ → ℕ → List ℕ → ℕ
+entry id i [] = 0
+entry id i (c ∷ rest) = cond (eqb (i + 1) id) c (entry id (i + 1) rest)
+
+-- Whether the element with an id has a box: its display isn't `none`, which is 1.
+abbrev pub shown : ℕ → ℕ → List ℕ → Bool
+shown id i [] = false
+shown id i (d ∷ rest) = cond (eqb (i + 1) id) (cond (eqb d 1) false true) (shown id (i + 1) rest)
+
+abbrev pub choose : ℕ → ℕ → List ℕ → List ℕ → ℕ
+choose r b backgrounds displays =
+  cond (shown r 0 displays)
+    (cond (eqb (entry r 0 backgrounds % 256) 0) (cond (shown b 0 displays) b 0) r)
+    0
+
+abbrev pub source : List Event → List ℕ → List ℕ → ℕ
+source tree backgrounds displays = choose (root tree) (body tree) backgrounds displays
+
+abbrev pub color : List Event → List ℕ → List ℕ → ℕ
+color tree backgrounds displays = entry (source tree backgrounds displays) 0 backgrounds
+
+-- The colors with the one of the element with an id made transparent.
+abbrev pub wipe : ℕ → ℕ → List ℕ → List ℕ
+wipe id i [] = []
+wipe id i (c ∷ rest) = cond (eqb (i + 1) id) 0 c ∷ wipe id (i + 1) rest
+
+abbrev pub cleared : List Event → List ℕ → List ℕ → List ℕ
+cleared tree backgrounds displays = wipe (source tree backgrounds displays) 0 backgrounds

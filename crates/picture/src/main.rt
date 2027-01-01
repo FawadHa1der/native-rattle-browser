@@ -111,7 +111,13 @@ fn picture(bytes: &[u8]) -> Vec<u8> {
     let left = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 4);
     let dyes = style::quads(top.as_slice(), right.as_slice(), bottom.as_slice(), left.as_slice());
     let widths = style::frames(boxes.as_slice());
-    let fills = paint::list(rects.as_slice(), backgrounds.as_slice(), widths.as_slice(), dyes.as_slice());
+    // The canvas takes the root's background, or the body's, and covers the window.
+    let shown = style::display(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let behind = canvas::color(tree.as_slice(), backgrounds.as_slice(), shown.as_slice());
+    let grounds = canvas::cleared(tree.as_slice(), backgrounds.as_slice(), shown.as_slice());
+    let mut fills = Vec::new();
+    fills.push((0, 0, WIDTH * 64, HEIGHT * 64, behind));
+    fills.extend_from_slice(paint::list(rects.as_slice(), grounds.as_slice(), widths.as_slice(), dyes.as_slice()).as_slice());
     let marks = paint::marks(tree.as_slice(), rects.as_slice(), colors.as_slice());
     let pixels = paint::draw(WIDTH, HEIGHT, fills.as_slice(), marks.as_slice());
     let mut out = Vec::new();

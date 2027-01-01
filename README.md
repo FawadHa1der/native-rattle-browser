@@ -21,6 +21,7 @@ lays out its blocks and its text, and paints background colors and the text into
 | `crates/style` | WebCore `StyleBuilder`, `html.css` | Each element's computed `display`, from `ua.css` for HTML's elements and the author's sheet, its `width`, `height`, margins and paddings, the widths, styles and colors of its borders, its `background-color` and its `color`, with `inherit`, `initial`, `unset`, `revert` and `currentcolor`. Declarations that aren't valid are dropped before the cascade. Its `font-size`, from lengths, percentages, em, rem and the keywords, which lengths in em and rem go by. The sizes, margins and paddings that `ua.css` gives `body`, `p`, `blockquote`, `figure`, the lists and the headings stand where the author says nothing. Not yet: `pre` and the other elements with a font of their own, every other property |
 | `crates/layout` | WebCore `RenderBlockFlow`, line layout | Where each block is and how big: widths that fill or are given, `auto` margins, percentages, heights from the children. Borders take their room beside the paddings. Top and bottom margins collapse: between blocks, into a parent, and through empty blocks; not around a `flow-root`. Text in lines: spaces collapse, and a line breaks at a space. Each character is set at its font size, three quarters of it wide, the characters of a line sit on one baseline, and the line is as high as its largest font asks. Not yet: negative margins, the exact top of an empty block whose margins collapse with its parent's, fonts, so every character is 12px by 20px, inline boxes, `white-space`, `text-align`, `br`, floats, positioning, tables, flex, grid |
 | `crates/glyphs` | none: WebKit uses the system's fonts | One font, five dots by seven, for the characters from `!` to `~`, drawn in `tools/glyphs.py` |
+| `crates/canvas` | WebCore `LocalFrameView` base background, `StyleResolver` propagation to the viewport | The background behind the whole page: the root's, or else the body's, which then isn't painted a second time. Not yet: background images, and a page that scrolls |
 | `crates/paint` | WebCore `GraphicsContext`, display lists | A display list of the blocks' background colors, their borders and the characters at their sizes, and its pixels, with alpha. Every border is painted solid, and a corner belongs to the top or bottom border. Not yet: dotted, dashed and the other border styles, corners joined along their diagonal, everything else that is painted, clipping, smooth edges |
 | `crates/values` | WebCore `CSSPropertyParser`, `CSSPrimitiveValue` | A declaration's value as a length or a percentage, in 64ths of a pixel as WebKit's `LayoutUnit` is, or as a color: `#` with 3, 4, 6 or 8 digits, the named colors, and `rgb()`, `rgba()`, `hsl()` and `hsla()` with commas or spaces, percentages, alpha, and hues in deg, turn and grad. Not yet: exponents, units that go by a font or the viewport, `calc()`, `none` and hues in rad, `hwb()` and the newer color functions |
 | `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
@@ -36,7 +37,7 @@ in `lemmas/`, and hold for every input:
 - `markup`: escaped text holds no `<`, `>` or `"`.
 - `tokenizer`: text that went through `markup::escape` comes out of the tokenizer as that same text, character for
   character, with no tag, comment or DOCTYPE. So escaped text can't inject markup, and loses nothing.
-- `implied`, `css`, `sheet`, `dom`, `selector`, `cascade`, `style`, `values`, `shorthand`, `layout`, `glyphs`, `paint`: no theorem yet.
+- `implied`, `canvas`, `css`, `sheet`, `dom`, `selector`, `cascade`, `style`, `values`, `shorthand`, `layout`, `glyphs`, `paint`: no theorem yet.
 - `tree`: no theorem yet. That its output is a tree, with every element closed, is checked on test inputs only.
 - `origin`: "same origin" is reflexive, symmetric and transitive.
 
@@ -51,7 +52,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 277 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 289 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -92,6 +93,7 @@ python3 tests/outline_prints.py bazel-bin/crates/outline/outline   # compares th
 bazel build //crates/picture
 bazel-bin/crates/picture/picture < tests/picture/sample.html > sample.ppm   # tests/picture/sample.png is this picture
 python3 tests/picture_paints.py bazel-bin/crates/picture/picture   # checks 58 of its pixels, and 53 of tests/picture/borders.html
+python3 tests/canvas_against_chromium.py bazel-bin/crates/picture/picture   # its backgrounds against Chromium's; needs Node's playwright
 ```
 
 Two things are slow, and neither is wrong: each `&` reads the whole table of names, and each tag reads every open
