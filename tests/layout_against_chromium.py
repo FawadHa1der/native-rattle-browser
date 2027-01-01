@@ -219,7 +219,8 @@ listed [] = []
 listed (r ∷ rest) = cond (eqb r.0 0) (listed rest) (r.0 ∷ r.1 ∷ r.2 ∷ r.3 ∷ r.4 ∷ listed rest)
 
 case : List Event → List ℕ → List ℕ
-case tree css = listed (layout {VIEW * 64} tree (boxes tree (links tree) agent (parse (pieces css))))
+case tree css =
+  listed (layout {VIEW * 64} tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
 
 -- An id and a font size for each event that starts an element.
 starts : ℕ → List Event → List ℕ → List ℕ

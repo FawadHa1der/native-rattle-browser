@@ -9,10 +9,11 @@ with Pillow's `alpha_composite`, each on the pixels whose centers it covers. Pil
 a channel may differ by one for each block that is drawn.
 
 Half of the cases also have a few characters, and the spec's `marks` and `draw` give the image. The other side puts
-each character's dots, from the drawings in tools/glyphs.py, over the image in the character's color as squares of
-2 pixels by 2.
+each character's dots, from the drawings in tools/glyphs.py, over the image in the character's color as squares a
+sixth of the cell's width each way, for cells of several sizes.
 """
-import json, pathlib, random, re, subprocess, sys, tempfile
+import json, math, pathlib, random, re, subprocess, sys, tempfile
+from fractions import Fraction
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
@@ -36,8 +37,10 @@ def case():
         rects.insert(random.randint(0, len(rects)), (number, random.randint(0, 700), random.randint(0, 500), random.randint(0, 800),
                                                      random.randint(0, 600)))
     # Characters: a cell's corner in 64ths of a pixel, with the character. They are text events after the others.
+    # The last number is the cell's width in 64ths of a pixel, which is three quarters of the font size.
     texts = [(random.randint(0, 400), random.randint(0, 300), random.choice([65, 103, 33, 32, 126, 8364, 120, 77]),
-              random.choice([255, 255, random.getrandbits(32), random.getrandbits(32) | 255]))
+              random.choice([255, 255, random.getrandbits(32), random.getrandbits(32) | 255]),
+              random.choice([768, 768, 384, 1536, 960, 637, 2304, 100, 5]))
              for _ in range(random.choice([0, 0, 1, 2]))]
     return rects, backgrounds, texts
 
@@ -60,14 +63,18 @@ def expected(rects, backgrounds, texts):
         image = Image.alpha_composite(image, layer)
         drawn += 1
     blocks = drawn
-    for x, y, code, color in texts:
+    for x, y, code, color, wide in texts:
         layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
         rows = (0,) * 7 if code == 32 else FONT.get(chr(code), BOX)
         for gy, row in enumerate(rows):
             for gx in range(5):
                 if row >> (4 - gx) & 1:
-                    for px in range(x // 64 + 1 + 2 * gx, x // 64 + 3 + 2 * gx):
-                        for py in range(y // 64 + 3 + 2 * gy, y // 64 + 5 + 2 * gy):
+                    # A dot is a sixth of the cell's width each way, from half a dot right and a dot and a half down of
+                    # the pixel where the cell starts. It colors the pixels whose top left corners are in it.
+                    dot = Fraction(wide, 6)
+                    left, top = x // 64 * 64 + wide // 12 + gx * dot, y // 64 * 64 + wide // 4 + gy * dot
+                    for px in range(math.ceil(left / 64), math.ceil((left + dot) / 64)):
+                        for py in range(math.ceil(top / 64), math.ceil((top + dot) / 64)):
                             if px < WIDTH and py < HEIGHT:
                                 layer.putpixel((px, py), (color >> 24, color >> 16 & 255, color >> 8 & 255, color & 255))
         image = Image.alpha_composite(image, layer)
@@ -93,12 +100,12 @@ with tempfile.TemporaryDirectory() as folder:
     (source / "Lib.antt").write_text("pub mod Types\npub mod Layout\npub mod Glyphs\npub mod Paint\npub mod Cases\n")
     def term(rects, backgrounds, texts):
         # With text, the tree is one other event for each rectangle and then the characters, each with its cell.
-        events = " ∷ ".join(["Other"] * len(rects) + [f"Text {code}" for _, _, code, _ in texts] + ["[]"])
-        cells = " ∷ ".join([str(rect) for rect in rects] + [f"(0, {x}, {y}, 768, 1280)" for x, y, _, _ in texts] + ["[]"])
+        events = " ∷ ".join(["Other"] * len(rects) + [f"Text {code}" for _, _, code, _, _ in texts] + ["[]"])
+        cells = " ∷ ".join([str(rect) for rect in rects] + [f"(0, {x}, {y}, {wide}, {wide * 5 // 3})" for x, y, _, _, wide in texts] + ["[]"])
         blocks = " ∷ ".join([str(rect) for rect in rects] + ["[]"])
         colors = " ∷ ".join(map(str, backgrounds)) + " ∷ []"
         if texts:
-            inks = " ∷ ".join(["0"] * len(rects) + [str(color) for _, _, _, color in texts] + ["[]"])
+            inks = " ∷ ".join(["0"] * len(rects) + [str(color) for _, _, _, color, _ in texts] + ["[]"])
             return f"(7 ∷ draw {WIDTH} {HEIGHT} (list ({cells}) ({colors})) (marks ({events}) ({cells}) ({inks})))"
         return f"(7 ∷ raster {WIDTH} {HEIGHT} (list ({blocks}) ({colors})))"
 

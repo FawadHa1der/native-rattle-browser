@@ -123,8 +123,8 @@ pub fn raster(width: u32, height: u32, all: &[Fill]) -> Vec<u8>
     out
 }
 
-/// A character to draw: (x, y, shape, rgba), as `specs.marks` says.
-pub type Mark = (u32, u32, u64, u32);
+/// A character to draw: (x, y, shape, rgba, width), as `specs.marks` says.
+pub type Mark = (u32, u32, u64, u32, u32);
 
 fn first(rects: &[Rect]) -> Rect
     ensures { result ≡ specs.first rects.now }
@@ -171,7 +171,7 @@ fn set(e: Event, r: Rect) -> bool
 fn mark(e: Event, r: Rect, color: u32) -> Mark
     ensures { result ≡ specs.mark e r color }
 {
-    (r.1 / 64, r.2 / 64, glyphs::shape(char(e)), color)
+    (r.1 / 64, r.2 / 64, glyphs::shape(char(e)), color, r.3)
 }
 
 fn top(colors: &[u32]) -> u32
@@ -215,18 +215,28 @@ pub fn marks(tree: &[Event], rects: &[Rect], colors: &[u32]) -> Vec<Mark>
 fn inked(m: Mark, px: u32, py: u32) -> bool
     ensures { result ≡ specs.inked m px py }
 {
-    let x = px as u64;
-    let y = py as u64;
-    let left = m.0 as u64 + 1;
-    let top = m.1 as u64 + 3;
+    if m.4 == 0 {
+        return false;
+    }
+    let w = m.4 as u64;
+    let x = px as u64 * 64;
+    let y = py as u64 * 64;
+    let left = m.0 as u64 * 64 + w / 12;
+    let top = m.1 as u64 * 64 + w / 4;
     if x < left {
         return false;
     }
     if y < top {
         return false;
     }
-    let gx = (x - left) / 2;
-    let gy = (y - top) / 2;
+    let gx = (x - left) * 6 / w;
+    let gy = (y - top) * 6 / w;
+    if gx > 4 {
+        return false;
+    }
+    if gy > 6 {
+        return false;
+    }
     glyphs::lit(m.2, gx as u32, gy as u32)
 }
 
@@ -235,7 +245,7 @@ fn near(marks: &[Mark], py: u32) -> Vec<Mark>
 {
     let mut out: Vec<Mark> = Vec::new();
     for &m in marks {
-        if m.1 <= py && (py as u64) < m.1 as u64 + 20 {
+        if m.1 <= py && (py as u64) * 64 < m.1 as u64 * 64 + m.4 as u64 * 2 {
             out.push(m);
         }
     }

@@ -3,48 +3,57 @@
 
 Usage: text_against_weasyprint.py RATTLE_REPOSITORY ANTT_BINARY [COUNT], with weasyprint and fonttools installed.
 
-The spec sets every character 12px wide on lines 20px high. So the script makes a font whose every character is
-three quarters of an em wide, and WeasyPrint, whose line breaking is Pango's, lays the page out with it at 16px
-with a line height of 20px. Each case is a tree of `div`, `span` and `b` elements with words of letters and digits
-between spaces, tabs and line breaks, and a style sheet of widths and paddings for the blocks. Every character that
+The spec sets every character three quarters of its font size wide, in a cell five quarters high whose baseline is
+one font size below its top. So the script makes a font with those measures, and WeasyPrint, whose line breaking is
+Pango's, lays the page out with it and a line height of 1.25. Each case is a tree of `div`, `span` and `b` elements
+with words of letters and digits between spaces, tabs and line breaks, and a style sheet of widths, paddings and
+margins for the blocks and font sizes for every element, so that lines mix sizes on one baseline. The sizes aren't
+keywords: WeasyPrint's table for them isn't the browsers', which layout_against_chromium.py checks. Every character that
 is set must be at the same place in both, to a tenth of a pixel and 0.03px for each element, and every block must
 have the same box.
 
 The cases stay inside what the spec says it covers: nothing but letters and digits in a word, as Pango also breaks
-lines after a hyphen and the like, no element with `display: none` in the middle of a word, no vertical margins,
-no styles on `span` and `b`, and no `span` or `b` without a word in it: WeasyPrint gives an empty one a line of
+lines after a hyphen and the like, no element with `display: none` in the middle of a word,
+no styles but `font-size` on `span` and `b`, and no `span` or `b` without a word in it: WeasyPrint gives an empty one a line of
 its own, which CSS 2.1, section 9.4.2, says has no height.
+
+Run as text_against_chromium.py, the other side is Chromium with the same font: see that file.
 """
-import json, pathlib, random, re, subprocess, sys, tempfile
-import weasyprint
-from weasyprint.text.fonts import FontConfiguration
+import base64, json, pathlib, random, re, subprocess, sys, tempfile
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 rattle, antt = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 200
 crates = pathlib.Path(__file__).resolve().parent.parent / "crates"
-random.seed(1889)
+# text_against_chromium.py runs this file with Chromium's layout on the other side.
+chromium = pathlib.Path(sys.argv[0]).name == "text_against_chromium.py"
+if not chromium:
+    import weasyprint
+    from weasyprint.text.fonts import FontConfiguration
+random.seed(1893 if chromium else 1889)
 VIEW = 800
 LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 
 def font(path):
-    """A font with a box for each letter and digit, each 750 of 1000 units wide, as a space is."""
+    """A font with a box for each letter and digit, each 768 of 1024 units wide, as a space is.
+
+    With 1024 units to the em, three quarters of a font size is exact in binary, and Chromium adds no rounding of its own."""
     pen = TTGlyphPen(None)
     for point in ((100, 0), (100, 700), (650, 700), (650, 0)):
         (pen.moveTo if point == (100, 0) else pen.lineTo)(point)
     pen.closePath()
     box, empty = pen.glyph(), TTGlyphPen(None).glyph()
     names = [".notdef", "space"] + [f"c{ord(c)}" for c in LETTERS]
-    builder = FontBuilder(1000, isTTF=True)
+    builder = FontBuilder(1024, isTTF=True)
     builder.setupGlyphOrder(names)
     builder.setupCharacterMap({32: "space", **{ord(c): f"c{ord(c)}" for c in LETTERS}})
     builder.setupGlyf({name: empty if name == "space" else box for name in names})
-    builder.setupHorizontalMetrics({name: (750, 0 if name == "space" else 100) for name in names})
-    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupHorizontalMetrics({name: (768, 0 if name == "space" else 100) for name in names})
+    builder.setupHorizontalHeader(ascent=1024, descent=-256)
     builder.setupNameTable({"familyName": "Measure", "styleName": "Regular"})
-    builder.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
+    builder.setupOS2(sTypoAscender=1024, sTypoDescender=-256, usWinAscent=1024, usWinDescent=256)
     builder.setupPost()
     builder.save(path)
 
@@ -75,7 +84,9 @@ def tree(counter, depth=0, inline=False):
         elif not inline:
             # Something that gives nothing, with spaces around it so that it isn't inside a word.
             children += [" ", ("div", {"class": "hid", "data-n": "0"}, ["hidden words"]), "\n"]
-    if inline:
+    if inline or (not chromium and not children):
+        # WeasyPrint doesn't let the margins of an empty block collapse with each other before text, so with it no
+        # block is empty.
         children.insert(random.randint(0, len(children)), words())
     return (name, attributes, children)
 
@@ -95,6 +106,14 @@ def sheet():
                  "padding": random.choice(["5px", "3px 20px", "0 10% 8px"]), "padding-left": random.choice(["5px", "40px", "10%"])
                  }.get(name, length())
         out += f"{selector} {{ {name}: {value} }}\n"
+    for _ in range(random.randint(0, 3)):
+        selector = random.choice(["div", "span", "b", "b", "span span", ".x", ".y", "div div", "span b", "div > span"])
+        # Chromium puts a baseline on a whole pixel and rounds a font's ascent and advances in its own way, so with it
+        # the sizes are multiples of 4px, where lines and characters are whole pixels and nothing is rounded. Its
+        # other sizes are checked in layout_against_chromium.py.
+        sizes = (["8px", "12px", "20px", "24px", "32px", "16px", "x-large", "xx-large", "medium", "28px", "40px"]
+                 if chromium else ["8px", "12px", "20px", "24px", "32px", "150%", "75%", "0.5em", "2em", "1.2em", "13px", "16px"])
+        out += f"{selector} {{ font-size: {random.choice(sizes)} }}\n"
     return out
 
 
@@ -121,13 +140,29 @@ def flatten(node, out, ids):
     out.append("EndTag")
 
 
+def browsed(cases, face):
+    """Chromium's boxes of the blocks by `data-n`, and the place of each character that isn't a space, for each case."""
+    data = base64.b64encode(face.read_bytes()).decode()
+    pages = [f"<!DOCTYPE html><html><head><style>@font-face {{ font-family: Measure; src: url(data:font/ttf;base64,{data}) }}\n"
+             f"html, body {{ margin: 0; padding: 0; font: 16px/1.25 Measure }}\n{css}</style></head><body>{html(node)}</body></html>"
+             for node, css in cases]
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder, "cases.json")
+        path.write_text(json.dumps(pages))
+        done = subprocess.run(["node", pathlib.Path(__file__).resolve().parent / "chromium_text.js", path], capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(done.stderr[-3000:])
+    return [({int(key): tuple(box) for key, box in found["boxes"].items() if int(key)}, [tuple(place) for place in found["places"]])
+            for found in json.loads(done.stdout)]
+
+
 def expected(node, css, face):
     """WeasyPrint's boxes of the blocks by `data-n`, and the place of each character that isn't a space, in order."""
     fonts = FontConfiguration()
     page = weasyprint.HTML(string=f"<html><body>{html(node)}</body></html>").render(font_config=fonts, stylesheets=[weasyprint.CSS(
         font_config=fonts,
         string=f"@font-face {{ font-family: Measure; src: url(file://{face}) }}\n@page {{ size: {VIEW}px 1000000px; margin: 0 }}\n"
-               f"html, body {{ margin: 0; padding: 0; font: 16px/20px Measure }}\n" + css)]).pages[0]
+               f"html, body {{ margin: 0; padding: 0; font: 16px/1.25 Measure }}\n" + css)]).pages[0]
     blocks, places = {}, []
 
     def walk(box, top):
@@ -135,10 +170,9 @@ def expected(node, css, face):
         element = getattr(box, "element", None)
         if kind == "BlockBox" and element is not None and element.get("data-n") and int(element.get("data-n")) not in blocks:
             blocks[int(element.get("data-n"))] = (box.border_box_x(), box.border_box_y(), box.border_width(), box.border_height())
-        if kind == "LineBox":
-            top = box.position_y
         if kind == "TextBox":
-            places.extend((char, box.position_x + 12 * index, top) for index, char in enumerate(box.text) if char != " ")
+            wide = 0.75 * box.style["font_size"]
+            places.extend((char, box.position_x + wide * index, box.position_y) for index, char in enumerate(box.text) if char != " ")
         for child in getattr(box, "children", []):
             walk(child, top)
 
@@ -194,7 +228,8 @@ with tempfile.TemporaryDirectory() as folder:
             listed, ids = [], {}
             flatten(node, listed, ids)
             maps.append((ids, listed))
-            wants.append(expected(node, css, face))
+            if not chromium:
+                wants.append(expected(node, css, face))
             # The 7 in front keeps an empty result from printing as a bare `[]`.
             terms.append(f"(7 ∷ case ({' ∷ '.join(listed)} ∷ []) {number(css)})")
         (source / "Cases.antt").write_text(f"""from Prim.Native.Nat use ℕ
@@ -204,7 +239,7 @@ from Spec.Nodes use Node
 from Spec.Dom use links
 from Spec.Css use tokenize as pieces
 from Spec.Sheet use parse
-from Spec.Style use boxes
+from Spec.Style use boxes, fonts
 from Spec.Layout use layout, Rect
 
 agent : List Node
@@ -216,7 +251,8 @@ listed [] = []
 listed (r ∷ rest) = r.0 ∷ r.1 ∷ r.2 ∷ r.3 ∷ r.4 ∷ listed rest
 
 case : List Event → List ℕ → List ℕ
-case tree css = listed (layout {VIEW * 64} tree (boxes tree (links tree) agent (parse (pieces css))))
+case tree css =
+  listed (layout {VIEW * 64} tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
 
 pub cases : List (List ℕ)
 cases = [ {", ".join(terms)} ]
@@ -226,6 +262,8 @@ cases = [ {", ".join(terms)} ]
         if done.returncode:
             sys.exit(done.stdout[-3000:] + done.stderr[-3000:])
         output += done.stdout
+    if chromium:
+        wants = browsed(inputs, face)
 
 lists, depth, at = [], 0, None
 # The normal form is a list of lists, `(a ∷ b ∷ []) ∷ .. ∷ []`.
@@ -237,7 +275,7 @@ for position, char in enumerate(output):
         depth -= 1
         if depth == 0:
             lists.append(output[at + 1 : position])
-wrong, set_, lines = 0, 0, set()
+wrong, set_, lines, other = 0, 0, set(), "Chromium" if chromium else "WeasyPrint"
 for index, ((node, css), (ids, events), printed, (blocks, places)) in enumerate(zip(inputs, maps, lists, wants, strict=True)):
     numbers = [int(word) for word in re.findall(r"\d+", printed)][1:]
     rects = [numbers[i : i + 5] for i in range(0, len(numbers), 5)]
@@ -245,13 +283,15 @@ for index, ((node, css), (ids, events), printed, (blocks, places)) in enumerate(
     found_places = [(chr(int(event.split()[1])), r[1] / 64, r[2] / 64) for event, r in zip(events, rects, strict=True) if not r[0] and r[3]]
     slack = max(0.1, 0.03 * len(ids))
     alike = (found_blocks.keys() == blocks.keys() and len(found_places) == len(places)
-             and all(abs(a - b) <= slack for key in blocks for a, b in zip(found_blocks[key], blocks[key]))
+             # The top of an empty block whose margins collapse through it isn't compared: see layout_against_chromium.py.
+             and all(abs(a - b) <= slack for key in blocks for index, (a, b) in enumerate(zip(found_blocks[key], blocks[key]))
+                     if index != 1 or blocks[key][3] != 0 or not chromium)
              and all(a[0] == b[0] and abs(a[1] - b[1]) <= slack and abs(a[2] - b[2]) <= slack for a, b in zip(found_places, places)))
     set_ += len(places)
     lines |= {(index, place[2]) for place in places}
     if not alike:
         wrong += 1
-        print(f"{html(node)!r}\n{css}  spec       {found_places[:40]} {dict(sorted(found_blocks.items()))}\n"
-              f"  WeasyPrint {places[:40]} {dict(sorted(blocks.items()))}")
+        print(f"{html(node)!r}\n{css}  spec       {found_places} {dict(sorted(found_blocks.items()))}\n"
+              f"  {other:10} {places} {dict(sorted(blocks.items()))}")
 sys.exit(f"{wrong} of {count} cases differ") if wrong else print(
-    f"{count} cases give WeasyPrint's places: {set_} characters on {len(lines)} lines")
+    f"{count} cases give {other}'s places: {set_} characters on {len(lines)} lines")
