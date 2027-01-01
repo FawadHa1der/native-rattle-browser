@@ -48,6 +48,30 @@ fn part(l: Length, cw: u32) -> u32
     0
 }
 
+fn top_in(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.top_in b cw }
+{
+    plus(part(b.4.0, cw), b.5.0.2)
+}
+
+fn right_in(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.right_in b cw }
+{
+    plus(part(b.4.1, cw), b.5.1.2)
+}
+
+fn bottom_in(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.bottom_in b cw }
+{
+    plus(part(b.4.2, cw), b.5.2.2)
+}
+
+fn left_in(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.left_in b cw }
+{
+    plus(part(b.4.3, cw), b.5.3.2)
+}
+
 fn is_auto(l: Length) -> bool
     ensures { result ≡ specs.is_auto l }
 {
@@ -57,7 +81,7 @@ fn is_auto(l: Length) -> bool
 fn free(b: Box, cw: u32) -> u32
     ensures { result ≡ specs.free b cw }
 {
-    minus(minus(minus(cw, part(b.1, cw)), part(b.4.3, cw)), part(b.4.1, cw))
+    minus(minus(minus(cw, part(b.1, cw)), left_in(b, cw)), right_in(b, cw))
 }
 
 fn margin_left(b: Box, cw: u32) -> u32
@@ -79,7 +103,7 @@ fn content_width(b: Box, cw: u32) -> u32
     ensures { result ≡ specs.content_width b cw }
 {
     if is_auto(b.1) {
-        return minus(minus(minus(minus(cw, part(b.3.3, cw)), part(b.3.1, cw)), part(b.4.3, cw)), part(b.4.1, cw));
+        return minus(minus(minus(minus(cw, part(b.3.3, cw)), part(b.3.1, cw)), left_in(b, cw)), right_in(b, cw));
     }
     part(b.1, cw)
 }
@@ -175,16 +199,16 @@ fn block(id: usize, b: Box, p: Frame, top: u32, sort: u8) -> Frame
     (
         sort,
         id,
-        plus(left, part(b.4.3, p.3)),
+        plus(left, left_in(b, p.3)),
         width,
         top,
-        plus(top, part(b.4.0, p.3)),
+        plus(top, top_in(b, p.3)),
         fixed,
         part(b.2, 0),
-        part(b.4.2, p.3),
+        bottom_in(b, p.3),
         part(b.3.2, p.3),
         left,
-        plus(plus(width, part(b.4.3, p.3)), part(b.4.1, p.3)),
+        plus(plus(width, left_in(b, p.3)), right_in(b, p.3)),
     )
 }
 
@@ -249,7 +273,7 @@ fn opened(id: usize, b: Box, p: Frame, pen: Pen, lift: u32) -> (Frame, Pen)
         return ((3, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), pen);
     }
     if blockish(b.0) {
-        let padding = part(b.4.0, p.3);
+        let padding = top_in(b, p.3);
         let margin = joined(b, p, pen);
         if b.0 == 20 || padding > 0 {
             let top = plus(pen.0, margin);
@@ -410,7 +434,14 @@ fn first_box(boxes: &[Box]) -> Box
 {
     match boxes.split_first() {
         Some((&b, _)) => b,
-        None => (0, (0, false, 0), (0, false, 0), ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)), ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0))),
+        None => (
+            0,
+            (0, false, 0),
+            (0, false, 0),
+            ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+            ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+            ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+        ),
     }
 }
 

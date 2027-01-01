@@ -259,6 +259,131 @@ fn names(property: &[u8], rest: &[Node]) -> bool
     }
 }
 
+fn stroke_word(rest: &[Node]) -> u8
+    ensures { result ≡ specs.stroke_word rest.now }
+{
+    if spelled(b"none", rest) {
+        return 1;
+    }
+    if spelled(b"hidden", rest) {
+        return 2;
+    }
+    if spelled(b"dotted", rest) {
+        return 3;
+    }
+    if spelled(b"dashed", rest) {
+        return 4;
+    }
+    if spelled(b"solid", rest) {
+        return 5;
+    }
+    if spelled(b"double", rest) {
+        return 6;
+    }
+    if spelled(b"groove", rest) {
+        return 7;
+    }
+    if spelled(b"ridge", rest) {
+        return 8;
+    }
+    if spelled(b"inset", rest) {
+        return 9;
+    }
+    if spelled(b"outset", rest) {
+        return 10;
+    }
+    if spelled(b"inherit", rest) {
+        return 30;
+    }
+    if spelled(b"initial", rest) {
+        return 31;
+    }
+    if spelled(b"unset", rest) {
+        return 32;
+    }
+    if spelled(b"revert", rest) {
+        return 33;
+    }
+    if spelled(b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn stroked(rest: &[Node]) -> u8
+    ensures { result ≡ specs.stroked rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return stroke_word(others);
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+fn lined(rest: &[Node]) -> u8
+    ensures { result ≡ specs.lined rest.now }
+{
+    stroked(unspace(past(rest)))
+}
+
+fn girth_word(rest: &[Node]) -> Length
+    ensures { result ≡ specs.girth_word rest.now }
+{
+    if spelled(b"thin", rest) {
+        return (2, false, 64);
+    }
+    if spelled(b"medium", rest) {
+        return (2, false, 192);
+    }
+    if spelled(b"thick", rest) {
+        return (2, false, 320);
+    }
+    (0, false, 0)
+}
+
+fn girth(rest: &[Node]) -> Length
+    ensures { result ≡ specs.girth rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return girth_word(others);
+            }
+            (0, false, 0)
+        }
+        None => (0, false, 0),
+    }
+}
+
+fn edge(value: &[Node]) -> Length
+    ensures { result ≡ specs.edge value.now }
+{
+    let g = girth(unspace(value));
+    if g.0 == 0 {
+        return values::length(value);
+    }
+    g
+}
+
+fn styles(rest: &[Node]) -> bool
+    ensures { result ≡ specs.styles rest.now }
+{
+    if names(b"border-top-style", rest) {
+        return true;
+    }
+    if names(b"border-right-style", rest) {
+        return true;
+    }
+    if names(b"border-bottom-style", rest) {
+        return true;
+    }
+    names(b"border-left-style", rest)
+}
+
 fn group(rest: &[Node]) -> u8
     ensures { result ≡ specs.group rest.now }
 {
@@ -292,6 +417,18 @@ fn group(rest: &[Node]) -> u8
     if names(b"padding-left", rest) {
         return 3;
     }
+    if names(b"border-top-width", rest) {
+        return 4;
+    }
+    if names(b"border-right-width", rest) {
+        return 4;
+    }
+    if names(b"border-bottom-width", rest) {
+        return 4;
+    }
+    if names(b"border-left-width", rest) {
+        return 4;
+    }
     0
 }
 
@@ -305,10 +442,13 @@ fn allowed(g: u8, l: Length) -> bool
         return true;
     }
     if l.0 == 1 {
-        return g != 3;
+        return g < 3;
     }
     if l.1 {
         return g == 2;
+    }
+    if l.0 == 3 {
+        return g != 4;
     }
     true
 }
@@ -412,9 +552,15 @@ fn fine(rest: &[Node]) -> bool
     if names(b"background-color", rest) || names(b"color", rest) {
         return values::color(past(rest)).0 != 0;
     }
+    if styles(rest) {
+        return lined(rest) != 0;
+    }
     let g = group(rest);
     if g == 0 {
         return true;
+    }
+    if g == 4 {
+        return allowed(g, edge(past(rest)));
     }
     allowed(g, values::length(past(rest)))
 }
@@ -641,13 +787,31 @@ fn name_of(which: u8) -> &'static [u8]
     if which == 10 {
         return b"padding-left";
     }
+    if which == 11 {
+        return b"border-top-width";
+    }
+    if which == 12 {
+        return b"border-right-width";
+    }
+    if which == 13 {
+        return b"border-bottom-width";
+    }
+    if which == 14 {
+        return b"border-left-width";
+    }
     b""
 }
 
 fn initial(which: u8) -> Length
     ensures { result ≡ specs.initial which }
 {
-    if which <= 2 { (1, false, 0) } else { (2, false, 0) }
+    if which <= 2 {
+        return (1, false, 0);
+    }
+    if which >= 11 {
+        return (2, false, 192);
+    }
+    (2, false, 0)
 }
 
 fn first_length(out: &[Length]) -> Length
@@ -677,11 +841,14 @@ fn held(which: u8, out: &[Length], id: usize) -> Length
     first_length(lengths_from(out, id - 1))
 }
 
-fn declared(sheet: &[Node], place: usize) -> Length
-    ensures { result ≡ specs.declared sheet.now place }
+fn declared(which: u8, sheet: &[Node], place: usize) -> Length
+    ensures { result ≡ specs.declared which sheet.now place }
 {
     if place == 0 {
         return (0, false, 0);
+    }
+    if which >= 11 {
+        return edge(past(beyond(sheet, place)));
     }
     values::length(past(beyond(sheet, place)))
 }
@@ -875,7 +1042,7 @@ fn size(which: u8, ua: &[Node], author: &[Node], out: &[Length], e: Event, links
     ensures { result ≡ specs.size which ua.now author.now out.now e links.now ours.now us.now font root }
 {
     if is_start(e) {
-        return fixed(resolve(which, declared(author, first_best(ours).2), declared(ua, first_best(us).2), held(which, out, first_link(links).0)), font, root);
+        return fixed(resolve(which, declared(which, author, first_best(ours).2), declared(which, ua, first_best(us).2), held(which, out, first_link(links).0)), font, root);
     }
     (0, false, 0)
 }
@@ -1040,11 +1207,131 @@ pub fn colors(tree: &[Event], links: &[Link], author: &[Node]) -> Vec<u32>
     tones(ours.as_slice(), tree, links, authors.as_slice())
 }
 
-/// The four lengths of a margin or a padding: top, right, bottom, left.
+fn style_of(side: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.style_of side }
+{
+    if side == 1 {
+        return b"border-top-style";
+    }
+    if side == 2 {
+        return b"border-right-style";
+    }
+    if side == 3 {
+        return b"border-bottom-style";
+    }
+    if side == 4 {
+        return b"border-left-style";
+    }
+    b""
+}
+
+fn trim(sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.trim sheet.now place }
+{
+    if place == 0 {
+        return 0;
+    }
+    lined(beyond(sheet, place))
+}
+
+fn stroke(a: u8, u: u8, parent: u8) -> u8
+    ensures { result ≡ specs.stroke a u parent }
+{
+    if a >= 1 && a <= 10 {
+        return a;
+    }
+    if a == 30 {
+        return parent;
+    }
+    if a == 31 || a == 32 {
+        return 1;
+    }
+    if u >= 1 && u <= 10 { u } else { 1 }
+}
+
+fn hem(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
+    ensures { result ≡ specs.hem ua.now author.now out.now e links.now ours.now us.now }
+{
+    if is_start(e) {
+        return stroke(trim(author, first_best(ours).2), trim(ua, first_best(us).2), at(out, first_link(links).0));
+    }
+    0
+}
+
+fn hems(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.hems ua.now author.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let k = hem(ua, author, out.as_slice(), e, joins, ours, theirs);
+        out.push(k);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the `border-style` keyword of a side of the element that starts there, as
+/// `specs.lines` says. The sides are 1 top, 2 right, 3 bottom and 4 left.
+pub fn lines(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], side: u8) -> Vec<u8>
+    ensures { result ≡ specs.lines tree.now links.now ua.now author.now side }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), style_of(side));
+    let agents = cascade::winners(tree, links, theirs.as_slice(), style_of(side));
+    hems(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+fn snap(l: Length) -> Length
+    ensures { result ≡ specs.snap l }
+{
+    if l.2 == 0 {
+        return (2, false, 0);
+    }
+    if l.2 < 64 {
+        return (2, false, 64);
+    }
+    (2, false, l.2 / 64 * 64)
+}
+
+fn used(styles: &[u8], widths: &[Length]) -> Vec<Length>
+    ensures { result ≡ specs.used styles.now widths.now }
+{
+    let mut out: Vec<Length> = Vec::new();
+    let mut ws = widths;
+    for &k in styles {
+        if k <= 2 {
+            out.push((2, false, 0));
+        } else {
+            out.push(snap(first_length(ws)));
+        }
+        ws = lengths_from(ws, 1);
+    }
+    out
+}
+
+/// For each event of a tree, the width of a side's border of the element that starts there, as `specs.rims` says.
+pub fn rims(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts: &[u32], side: u8) -> Vec<Length>
+    requires { side ≤ 4 }
+    ensures { result ≡ specs.rims tree.now links.now ua.now author.now fonts.now side }
+{
+    let styles = lines(tree, links, ua, author, side);
+    let widths = sizes(tree, links, ua, author, fonts, side + 10);
+    used(styles.as_slice(), widths.as_slice())
+}
+
+/// The four lengths of a margin, a padding or a border: top, right, bottom, left.
 pub type Edges = (Length, Length, Length, Length);
 
-/// What layout needs of an element: (display, width, height, margin, padding).
-pub type Box = (u8, Length, Length, Edges, Edges);
+/// What layout needs of an element: (display, width, height, margin, padding, border).
+pub type Box = (u8, Length, Length, Edges, Edges, Edges);
 
 fn edges(top: &[Length], right: &[Length], bottom: &[Length], left: &[Length]) -> Vec<Edges>
     ensures { result ≡ specs.edges top.now right.now bottom.now left.now }
@@ -1080,16 +1367,18 @@ fn later_edges(all: &[Edges]) -> &[Edges]
     }
 }
 
-fn pack(shown: &[u8], widths: &[Length], heights: &[Length], margins: &[Edges], paddings: &[Edges]) -> Vec<Box>
-    ensures { result ≡ specs.pack shown.now widths.now heights.now margins.now paddings.now }
+fn pack(shown: &[u8], widths: &[Length], heights: &[Length], margins: &[Edges], paddings: &[Edges], borders: &[Edges]) -> Vec<Box>
+    ensures { result ≡ specs.pack shown.now widths.now heights.now margins.now paddings.now borders.now }
 {
     let mut out: Vec<Box> = Vec::new();
     let mut ws = widths;
     let mut hs = heights;
     let mut ms = margins;
     let mut ps = paddings;
+    let mut bs = borders;
     for &d in shown {
-        out.push((d, first_length(ws), first_length(hs), first_edges(ms), first_edges(ps)));
+        out.push((d, first_length(ws), first_length(hs), first_edges(ms), first_edges(ps), first_edges(bs)));
+        bs = later_edges(bs);
         ws = lengths_from(ws, 1);
         hs = lengths_from(hs, 1);
         ms = later_edges(ms);
@@ -1117,7 +1406,12 @@ pub fn boxes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Ve
     let g = sizes(tree, links, ua, author, fonts, 9);
     let h = sizes(tree, links, ua, author, fonts, 10);
     let paddings = edges(e.as_slice(), f.as_slice(), g.as_slice(), h.as_slice());
-    pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice())
+    let i = rims(tree, links, ua, author, fonts, 1);
+    let j = rims(tree, links, ua, author, fonts, 2);
+    let k = rims(tree, links, ua, author, fonts, 3);
+    let l = rims(tree, links, ua, author, fonts, 4);
+    let borders = edges(i.as_slice(), j.as_slice(), k.as_slice(), l.as_slice());
+    pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice(), borders.as_slice())
 }
 
 #[test]
