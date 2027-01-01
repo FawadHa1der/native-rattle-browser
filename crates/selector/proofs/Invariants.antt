@@ -1,0 +1,112 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.selector.crate.given use
+    attribute-given, bad-given, compile-given, either-given, falses-given, joins-given, matches-given, past-given,
+    plain-given, prefix-given, skip-given, spelled-given, walk-given, whole-given, within-given, words-given
+from Rattle.selector.specs use
+    attribute as attributed, bad as is_bad, compile as compiled, either as either_of, falses as all_false, go,
+    joins as joined, past as passed, plain as is_plain, prefix as prefixed, run, skip as skipped, spelled as spelt,
+    walk as walked, weighed, whole as whole_of, within as is_within, words as worded
+from RattleGenerated.Prelude use length, true, [], ◌++◌, ◌≡◌
+
+abbrev pub joins {𝓁} : joins-given {𝓁, _}
+joins = record {
+  loop-p = λ now. joined now.p-iterator ≡ joined now.args.rest.now;
+}
+
+abbrev pub compile {𝓁} : compile-given {𝓁, _}
+compile = record {
+  loop-left = λ now. now.out ++ run now.mode now.left.now ≡ compiled now.args.pieces.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub prefix {𝓁} : prefix-given {𝓁, _}
+prefix = record {
+  scan = λ now. prefixed now.args.k now.args.need now.word.now now.left.now
+    ≡ prefixed now.args.k now.args.need now.args.word.now now.args.text.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub within {𝓁} : within-given {𝓁, _}
+within = record {
+  scan = λ now. is_within now.args.k now.args.need now.args.word.now now.left.now
+    ≡ is_within now.args.k now.args.need now.args.word.now now.args.text.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub words {𝓁} : words-given {𝓁, _}
+words = record {
+  scan = λ now. worded now.args.k now.args.word.now now.fresh now.left.now
+    ≡ worded now.args.k now.args.word.now true now.args.text.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub plain {𝓁} : plain-given {𝓁, _}
+plain = record {
+  loop-w = λ now. is_plain now.w-iterator ≡ is_plain now.args.word.now;
+}
+
+abbrev pub attribute {𝓁} : attribute-given {𝓁, _}
+attribute = record {
+  scan = λ now. attributed now.args.name.now now.left.now ≡ attributed now.args.name.now now.args.element.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub past {𝓁} : past-given {𝓁, _}
+past = record {
+  scan = λ now. passed now.args.k now.left.now ≡ passed now.args.k now.args.text.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub skip {𝓁} : skip-given {𝓁, _}
+skip = record {
+  scan = λ now. skipped now.left.now ≡ skipped now.args.word.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub spelled {𝓁} : spelled-given {𝓁, _}
+spelled = record {
+  scan = λ now. spelt now.word.now now.left.now ≡ spelt now.args.word.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub whole {𝓁} : whole-given {𝓁, _}
+whole = record {
+  loop-left = λ now. weighed now.ok now.mode now.left.now now.args.element.now now.args.link
+    ≡ whole_of now.args.compound.now now.args.element.now now.args.link;
+  loop-left-measure = λ now. length now.left;
+}
+
+-- What is left of the tree, with the marks so far, gives what is left of the marks.
+abbrev pub walk {𝓁} : walk-given {𝓁, _}
+walk = record {
+  loop-left = λ now.
+    now.out ++ walked now.args.comb now.args.compound.now now.args.prev.now now.seen now.left.now now.joins.now
+      ≡ walked now.args.comb now.args.compound.now now.args.prev.now [] now.args.tree.now now.args.links.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub either {𝓁} : either-given {𝓁, _}
+either = record {
+  loop-x = λ now. now.out ++ either_of now.x-iterator now.other.now ≡ either_of now.args.a.now now.args.b.now;
+}
+
+abbrev pub falses {𝓁} : falses-given {𝓁, _}
+falses = record {
+  loop-_e = λ now. now.out ++ all_false now._e-iterator ≡ all_false now.args.tree.now;
+}
+
+abbrev pub bad {𝓁} : bad-given {𝓁, _}
+bad = record {
+  scan = λ now. is_bad now.left.now ≡ is_bad now.args.program.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub matches {𝓁} : matches-given {𝓁, _}
+matches = record {
+  loop-left = λ now.
+    go now.args.tree.now now.args.links.now now.total now.cur now.comb now.fresh now.left.now
+      ≡ go now.args.tree.now now.args.links.now (all_false now.args.tree.now) [] 0 true now.args.program.now;
+  loop-left-measure = λ now. length now.left;
+}

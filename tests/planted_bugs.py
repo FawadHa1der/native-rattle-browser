@@ -59,6 +59,17 @@ BUGS = [
     ("dom", "        return (0, (parent, last));", "        return (last, (parent, last));",
      "a first child takes its parent's sibling as its own"),
     ("dom", "        return (parent, (parent, 0));", "        return (last, (parent, 0));", "an element that closed is forgotten"),
+    ("selector", "    if k == 7 && letter(p) == 62 {\n        out.push(Part::Child);", "    if k == 7 && letter(p) == 62 {\n        out.push(Part::Descendant);",
+     "`>` reaches every descendant"),
+    ("selector", "if mode != 1 && mode != 99 {", "if mode > 1 && mode != 99 {", "a list can end in a comma"),
+    ("selector", "return b == 4294967295 || is_space(b);", "return is_space(b);", "the last class of an element is missed"),
+    ("selector", "    if comb == 3 {\n        return at(prev, link.0);", "    if comb == 3 {\n        return at(prev, link.1);",
+     "`>` looks at the sibling"),
+    ("selector", "seen.push(close);", "seen.push(false);", "only a parent counts as an ancestor"),
+    ("selector", "return prefix(2, 4294967294, word, values);", "return within(2, 4294967294, word, values);", "`^=` finds the word anywhere"),
+    ("selector", "head(beyond(marks, id - 1))", "head(beyond(marks, id))", "the element after the parent is asked"),
+    ("selector", "            comb = 0;\n", "", "a selector after a comma keeps the one before it"),
+    ("selector", "if sort(p) == 11 && pseudo(rest) == 0 {", "if sort(p) == 11 && pseudo(rest) == 3 {", "an unknown pseudo-class is let through"),
 ]
 
 
