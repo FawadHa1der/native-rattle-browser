@@ -88,8 +88,10 @@ def sheet():
     out = ".hid { display: none }\n"
     for _ in range(random.randint(0, 4)):
         selector = random.choice(["div", "div div", ".x", ".y", ".z", "div > div", "div.x", "div + div"])
-        name = random.choice(["width", "width", "padding-left", "padding", "margin-left", "margin", "height"])
-        value = {"margin": f"0 {length()}", "height": random.choice(["10px", "50px", "auto"]),
+        name = random.choice(["width", "width", "padding-left", "padding", "margin-left", "margin", "margin", "margin-top", "margin-bottom",
+                              "height"])
+        above = random.choice(["0", "6px", "10px", "25px", "1em", "4%"])
+        value = {"margin": random.choice([f"0 {length()}", above, f"{above} 0 10px"]), "margin-top": above, "margin-bottom": above, "height": random.choice(["10px", "50px", "auto"]),
                  "padding": random.choice(["5px", "3px 20px", "0 10% 8px"]), "padding-left": random.choice(["5px", "40px", "10%"])
                  }.get(name, length())
         out += f"{selector} {{ {name}: {value} }}\n"

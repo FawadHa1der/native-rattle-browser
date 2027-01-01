@@ -118,15 +118,45 @@ fn blockish(d: u8) -> bool
     d == 2 || d == 5 || d == 20
 }
 
-fn block(id: usize, b: Box, p: Frame, y: u32) -> Frame
-    ensures { result ≡ specs.block id b p y }
+fn most(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.most a b }
+{
+    if a < b { b } else { a }
+}
+
+/// Where the page goes on, as `specs.Pen` says: (y, cells taken, a space waits, a word goes on, the margin that waits).
+pub type Pen = (u32, u32, bool, bool, u32);
+
+/// The width of a character and the height of a line, in 64ths of a pixel.
+pub const ADVANCE: u32 = 768;
+pub const LINE: u32 = 1280;
+
+fn blocky(f: Frame) -> bool
+    ensures { result ≡ specs.blocky f }
+{
+    f.0 == 1 || f.0 == 4 || f.0 == 6
+}
+
+fn boxless(f: Frame) -> bool
+    ensures { result ≡ specs.boxless f }
+{
+    f.0 == 2 || f.0 == 5
+}
+
+fn waiting(f: Frame) -> bool
+    ensures { result ≡ specs.waiting f }
+{
+    f.0 == 4 || f.0 == 5
+}
+
+fn block(id: usize, b: Box, p: Frame, top: u32, sort: u8) -> Frame
+    ensures { result ≡ specs.block id b p top sort }
 {
     let left = plus(p.2, margin_left(b, p.3));
     let width = content_width(b, p.3);
-    let top = plus(y, part(b.3.0, p.3));
     let fixed: u8 = if b.2.0 == 2 { 1 } else { 0 };
     (
-        1,
+        sort,
         id,
         plus(left, part(b.4.3, p.3)),
         width,
@@ -144,37 +174,113 @@ fn block(id: usize, b: Box, p: Frame, y: u32) -> Frame
 fn inl(p: Frame) -> u32
     ensures { result ≡ specs.inl p }
 {
-    if p.0 == 2 { p.4 } else { 0 }
+    if boxless(p) { p.4 } else { 0 }
 }
 
-fn opened(id: usize, b: Box, p: Frame, y: u32) -> (Frame, u32)
-    ensures { result ≡ specs.opened id b p y }
+fn joined(b: Box, p: Frame, pen: Pen) -> u32
+    ensures { result ≡ specs.joined b p pen }
+{
+    most(pen.4, part(b.3.0, p.3))
+}
+
+fn opened(id: usize, b: Box, p: Frame, pen: Pen) -> (Frame, Pen)
+    ensures { result ≡ specs.opened id b p pen }
 {
     if p.0 == 3 || b.0 == 1 {
-        return ((3, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), y);
+        return ((3, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), pen);
     }
     if blockish(b.0) {
-        let f = block(id, b, p, y);
-        return (f, f.5);
+        let padding = part(b.4.0, p.3);
+        let margin = joined(b, p, pen);
+        if b.0 == 20 || padding > 0 {
+            let top = plus(pen.0, margin);
+            let sort: u8 = if b.0 == 20 { 6 } else { 1 };
+            return (block(id, b, p, top, sort), (plus(top, padding), pen.1, pen.2, pen.3, 0));
+        }
+        return (block(id, b, p, pen.0, 4), (pen.0, pen.1, pen.2, pen.3, margin));
     }
-    ((2, id, p.2, p.3, plus(inl(p), 1), 0, 0, 0, 0, 0, 0, 0), y)
+    let sort: u8 = if waiting(p) { 5 } else { 2 };
+    ((sort, id, p.2, p.3, plus(inl(p), 1), 0, 0, 0, 0, 0, 0, 0), pen)
 }
 
-fn height(f: Frame, y: u32) -> u32
-    ensures { result ≡ specs.height f y }
+fn settle(f: Frame, t: u32) -> Frame
+    ensures { result ≡ specs.settle f t }
 {
-    let inner = if f.6 == 1 { f.7 } else { minus(y, f.5) };
-    plus(plus(minus(f.5, f.4), inner), f.8)
+    if f.0 == 4 {
+        return (1, f.1, f.2, f.3, t, t, f.6, f.7, f.8, f.9, f.10, f.11);
+    }
+    if f.0 == 5 {
+        return (2, f.1, f.2, f.3, f.4, t, f.6, f.7, f.8, f.9, f.10, f.11);
+    }
+    f
 }
 
-fn closed(f: Frame, y: u32) -> (Rect, u32)
-    ensures { result ≡ specs.closed f y }
+fn through(f: Frame) -> bool
+    ensures { result ≡ specs.through f }
 {
-    if f.0 == 1 {
-        let h = height(f, y);
-        return ((f.1, f.10, f.4, f.11, h), plus(plus(f.4, h), f.9));
+    if f.0 == 4 {
+        if f.6 == 1 && f.7 > 0 {
+            return false;
+        }
+        return !(f.8 > 0);
     }
-    ((0, 0, 0, 0, 0), y)
+    false
+}
+
+fn firm(f: Frame, pen: Pen) -> Frame
+    ensures { result ≡ specs.firm f pen }
+{
+    settle(f, plus(pen.0, pen.4))
+}
+
+fn firm_pen(f: Frame, pen: Pen) -> Pen
+    ensures { result ≡ specs.firm_pen f pen }
+{
+    if waiting(f) { (plus(pen.0, pen.4), pen.1, pen.2, pen.3, 0) } else { pen }
+}
+
+fn keeps(f: Frame) -> bool
+    ensures { result ≡ specs.keeps f }
+{
+    f.0 == 6 || f.8 > 0
+}
+
+fn bottom(f: Frame, pen: Pen) -> u32
+    ensures { result ≡ specs.bottom f pen }
+{
+    if f.6 == 1 {
+        return plus(plus(f.5, f.7), f.8);
+    }
+    if keeps(f) {
+        return plus(plus(pen.0, pen.4), f.8);
+    }
+    pen.0
+}
+
+fn below(f: Frame, pen: Pen) -> Pen
+    ensures { result ≡ specs.below f pen }
+{
+    if f.6 == 1 || keeps(f) {
+        return (bottom(f, pen), pen.1, pen.2, pen.3, f.9);
+    }
+    (pen.0, pen.1, pen.2, pen.3, most(pen.4, f.9))
+}
+
+fn closed(f: Frame, pen: Pen) -> ((Rect, Pen), (bool, u32))
+    ensures { result ≡ specs.closed f pen }
+{
+    if blocky(f) {
+        if through(f) {
+            return (((f.1, f.10, plus(pen.0, pen.4), f.11, 0), (pen.0, pen.1, pen.2, pen.3, most(pen.4, f.9))), (false, 0));
+        }
+        let g = firm(f, pen);
+        let at = firm_pen(f, pen);
+        return (((f.1, f.10, g.4, f.11, minus(bottom(g, at), g.4)), below(g, at)), (true, g.4));
+    }
+    if boxless(f) {
+        return (((0, 0, 0, 0, 0), pen), (f.0 == 2, f.5));
+    }
+    (((0, 0, 0, 0, 0), pen), (false, 0))
 }
 
 fn is_start(e: Event) -> bool
@@ -195,12 +301,16 @@ fn is_end(e: Event) -> bool
     }
 }
 
-/// Where text goes on, as `specs.Pen` says: (y, cells taken, a space waits, a word goes on).
-pub type Pen = (u32, u32, bool, bool);
-
-/// The width of a character and the height of a line, in 64ths of a pixel.
-pub const ADVANCE: u32 = 768;
-pub const LINE: u32 = 1280;
+fn relay(stack: &mut Vec<Frame>, view: u32, flag: bool, t: u32)
+    ensures { stack.new ≡ specs.relay stack.old view flag t }
+{
+    let n = stack.len();
+    if flag && n > 0 {
+        let g = parent(stack.as_slice(), view);
+        stack.truncate(n - 1);
+        stack.push(settle(g, t));
+    }
+}
 
 fn space(c: u32) -> bool
     ensures { result ≡ specs.space c }
@@ -227,8 +337,8 @@ fn bump(n: u32) -> u32
     if n < 4000000000 { n + 1 } else { n }
 }
 
-fn through(d: u8) -> bool
-    ensures { result ≡ specs.through d }
+fn pass(d: u8) -> bool
+    ensures { result ≡ specs.pass d }
 {
     if d == 1 {
         return false;
@@ -270,7 +380,7 @@ fn reach(rest: &[Event], boxes: &[Box], depth: u32) -> u32
         if k == 3 {
             n = bump(n);
         } else if k == 1 {
-            if !through(first_box(styles).0) {
+            if !pass(first_box(styles).0) {
                 return n;
             }
             depth = bump(depth);
@@ -289,7 +399,7 @@ fn flush(pen: Pen) -> Pen
     ensures { result ≡ specs.flush pen }
 {
     let y = if pen.1 > 0 { plus(pen.0, LINE) } else { pen.0 };
-    (y, 0, false, false)
+    (y, 0, false, false, pen.4)
 }
 
 fn cells(width: u32) -> u32
@@ -314,6 +424,12 @@ fn wraps(pen: Pen, w: u32, width: u32) -> bool
     false
 }
 
+fn based(pen: Pen) -> Pen
+    ensures { result ≡ specs.based pen }
+{
+    (plus(pen.0, pen.4), pen.1, pen.2, pen.3, 0)
+}
+
 fn ready(pen: Pen, w: u32, width: u32) -> Pen
     ensures { result ≡ specs.ready pen w width }
 {
@@ -321,10 +437,10 @@ fn ready(pen: Pen, w: u32, width: u32) -> Pen
         return pen;
     }
     if wraps(pen, w, width) {
-        return (plus(pen.0, LINE), 0, false, false);
+        return (plus(pen.0, LINE), 0, false, false, 0);
     }
     if pen.2 {
-        return (pen.0, plus(pen.1, 1), false, false);
+        return (pen.0, plus(pen.1, 1), false, false, 0);
     }
     pen
 }
@@ -332,28 +448,28 @@ fn ready(pen: Pen, w: u32, width: u32) -> Pen
 fn put(p: Frame, pen: Pen, w: u32) -> (Pen, Rect)
     ensures { result ≡ specs.put p pen w }
 {
-    let at = ready(pen, w, p.3);
-    ((at.0, plus(at.1, 1), false, true), (0, plus(p.2, cap(at.1 as u64 * ADVANCE as u64)), at.0, ADVANCE, LINE))
+    let at = ready(based(pen), w, p.3);
+    ((at.0, plus(at.1, 1), false, true, 0), (0, plus(p.2, cap(at.1 as u64 * ADVANCE as u64)), at.0, ADVANCE, LINE))
 }
 
-fn write(p: Frame, pen: Pen, c: u32, rest: &[Event], boxes: &[Box]) -> (Pen, Rect)
+fn write(p: Frame, pen: Pen, c: u32, rest: &[Event], boxes: &[Box]) -> ((Pen, Rect), bool)
     ensures { result ≡ specs.write p pen c rest.now boxes.now }
 {
     if p.0 == 3 {
-        return (pen, (0, 0, 0, 0, 0));
+        return ((pen, (0, 0, 0, 0, 0)), false);
     }
     if space(c) {
-        return ((pen.0, pen.1, pen.1 > 0, false), (0, 0, 0, 0, 0));
+        return (((pen.0, pen.1, pen.1 > 0, false, pen.4), (0, 0, 0, 0, 0)), false);
     }
     let w = if pen.3 { 0 } else { bump(reach(rest, boxes, inl(p))) };
-    put(p, pen, w)
+    (put(p, pen, w), true)
 }
 
 fn before(p: Frame, b: Box, pen: Pen) -> Pen
     ensures { result ≡ specs.before p b pen }
 {
     if p.0 == 3 || b.0 == 1 {
-        return (pen.0, pen.1, pen.2, false);
+        return (pen.0, pen.1, pen.2, false, pen.4);
     }
     if blockish(b.0) {
         return flush(pen);
@@ -364,7 +480,7 @@ fn before(p: Frame, b: Box, pen: Pen) -> Pen
 fn after(p: Frame, pen: Pen) -> Pen
     ensures { result ≡ specs.after p pen }
 {
-    if p.0 == 1 { flush(pen) } else { pen }
+    if blocky(p) { flush(pen) } else { pen }
 }
 
 fn is_text(e: Event) -> bool
@@ -392,20 +508,21 @@ fn step(view: u32, id: usize, e: Event, b: Box, rest: &[Event], boxes: &[Box], s
 {
     let p = parent(stack.as_slice(), view);
     if is_start(e) {
-        let at = before(p, b, pen);
-        let o = opened(id, b, p, at.0);
+        let o = opened(id, b, p, before(p, b, pen));
         stack.push(o.0);
-        return ((o.1, at.1, at.2, at.3), (0, 0, 0, 0, 0));
+        return (o.1, (0, 0, 0, 0, 0));
     }
     let n = stack.len();
     if is_end(e) && n > 0 {
-        let at = after(p, pen);
-        let c = closed(p, at.0);
+        let c = closed(p, after(p, pen));
         stack.truncate(n - 1);
-        return ((c.1, at.1, at.2, at.3), c.0);
+        relay(stack, view, c.1.0, c.1.1);
+        return (c.0.1, c.0.0);
     }
     if is_text(e) {
-        return write(p, pen, char(e), rest, boxes);
+        let w = write(p, pen, char(e), rest, boxes);
+        relay(stack, view, w.1, plus(pen.0, pen.4));
+        return (w.0.0, w.0.1);
     }
     (pen, (0, 0, 0, 0, 0))
 }
@@ -419,7 +536,7 @@ pub fn layout(view: u32, tree: &[Event], boxes: &[Box]) -> Vec<Rect>
 {
     let mut out: Vec<Rect> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
-    let mut pen: Pen = (0, 0, false, false);
+    let mut pen: Pen = (0, 0, false, false, 0);
     let mut id: usize = 0;
     let mut left = tree;
     let mut styles = boxes;
