@@ -1,8 +1,8 @@
 # native-rattle-browser
 
 The foundations of a web browser engine in [Rattle](https://github.com/anthropics/rattle), written from the web
-standards, with proofs that the code does what a written spec says. It is not a browser yet: it reads a page and prints its tree,
-and draws nothing.
+standards, with proofs that the code does what a written spec says. It is not a browser yet: it reads a page with its style sheets,
+lays out its blocks and paints their background colors into a picture. It draws no text, and runs no scripts.
 
 | Crate | WebKit counterpart | What it does |
 |---|---|---|
