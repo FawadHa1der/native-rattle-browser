@@ -9,7 +9,8 @@ with Pillow's `alpha_composite`, each on the pixels whose centers it covers. Pil
 a channel may differ by one for each block that is drawn.
 
 Half of the cases also have a few characters, and the spec's `marks` and `draw` give the image. The other side puts
-each character's dots, from the drawings in tools/glyphs.py, on the image as black squares of 2 pixels by 2.
+each character's dots, from the drawings in tools/glyphs.py, over the image in the character's color as squares of
+2 pixels by 2.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 from PIL import Image
@@ -35,7 +36,8 @@ def case():
         rects.insert(random.randint(0, len(rects)), (number, random.randint(0, 700), random.randint(0, 500), random.randint(0, 800),
                                                      random.randint(0, 600)))
     # Characters: a cell's corner in 64ths of a pixel, with the character. They are text events after the others.
-    texts = [(random.randint(0, 400), random.randint(0, 300), random.choice([65, 103, 33, 32, 126, 8364, 120, 77]))
+    texts = [(random.randint(0, 400), random.randint(0, 300), random.choice([65, 103, 33, 32, 126, 8364, 120, 77]),
+              random.choice([255, 255, random.getrandbits(32), random.getrandbits(32) | 255]))
              for _ in range(random.choice([0, 0, 1, 2]))]
     return rects, backgrounds, texts
 
@@ -57,7 +59,9 @@ def expected(rects, backgrounds, texts):
                     layer.putpixel((px, py), (color >> 24, color >> 16 & 255, color >> 8 & 255, color & 255))
         image = Image.alpha_composite(image, layer)
         drawn += 1
-    for x, y, code in texts:
+    blocks = drawn
+    for x, y, code, color in texts:
+        layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
         rows = (0,) * 7 if code == 32 else FONT.get(chr(code), BOX)
         for gy, row in enumerate(rows):
             for gx in range(5):
@@ -65,8 +69,10 @@ def expected(rects, backgrounds, texts):
                     for px in range(x // 64 + 1 + 2 * gx, x // 64 + 3 + 2 * gx):
                         for py in range(y // 64 + 3 + 2 * gy, y // 64 + 5 + 2 * gy):
                             if px < WIDTH and py < HEIGHT:
-                                image.putpixel((px, py), (0, 0, 0, 255))
-    return list(image.convert("RGB").tobytes()), drawn
+                                layer.putpixel((px, py), (color >> 24, color >> 16 & 255, color >> 8 & 255, color & 255))
+        image = Image.alpha_composite(image, layer)
+        drawn += 1
+    return list(image.convert("RGB").tobytes()), drawn, blocks
 
 
 inputs = [case() for _ in range(count)]
@@ -87,12 +93,13 @@ with tempfile.TemporaryDirectory() as folder:
     (source / "Lib.antt").write_text("pub mod Types\npub mod Layout\npub mod Glyphs\npub mod Paint\npub mod Cases\n")
     def term(rects, backgrounds, texts):
         # With text, the tree is one other event for each rectangle and then the characters, each with its cell.
-        events = " ∷ ".join(["Other"] * len(rects) + [f"Text {code}" for _, _, code in texts] + ["[]"])
-        cells = " ∷ ".join([str(rect) for rect in rects] + [f"(0, {x}, {y}, 768, 1280)" for x, y, _ in texts] + ["[]"])
+        events = " ∷ ".join(["Other"] * len(rects) + [f"Text {code}" for _, _, code, _ in texts] + ["[]"])
+        cells = " ∷ ".join([str(rect) for rect in rects] + [f"(0, {x}, {y}, 768, 1280)" for x, y, _, _ in texts] + ["[]"])
         blocks = " ∷ ".join([str(rect) for rect in rects] + ["[]"])
         colors = " ∷ ".join(map(str, backgrounds)) + " ∷ []"
         if texts:
-            return f"(7 ∷ draw {WIDTH} {HEIGHT} (list ({cells}) ({colors})) (marks ({events}) ({cells})))"
+            inks = " ∷ ".join(["0"] * len(rects) + [str(color) for _, _, _, color in texts] + ["[]"])
+            return f"(7 ∷ draw {WIDTH} {HEIGHT} (list ({cells}) ({colors})) (marks ({events}) ({cells}) ({inks})))"
         return f"(7 ∷ raster {WIDTH} {HEIGHT} (list ({blocks}) ({colors})))"
 
     for first in range(0, count, 20):
@@ -125,8 +132,8 @@ for position, char in enumerate(output):
 wrong, painted, written = 0, 0, 0
 for (rects, backgrounds, texts), printed in zip(inputs, lists, strict=True):
     found = [int(word) for word in re.findall(r"\d+", printed)][1:]
-    want, drawn = expected(rects, backgrounds, texts)
-    painted += drawn
+    want, drawn, blocks = expected(rects, backgrounds, texts)
+    painted += blocks
     written += len(texts)
     if len(found) != len(want) or any(abs(a - b) > drawn for a, b in zip(found, want)):
         wrong += 1

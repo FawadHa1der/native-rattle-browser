@@ -10,13 +10,14 @@
 -- it: a channel becomes (fill * alpha + under * (255 - alpha) + 127) / 255, with alpha from 0
 -- to 255.
 --
--- `marks` takes a tree and its rectangles and gives, for each character that layout set, a
--- mark (x, y, shape): the pixel at the top left of the character's cell and its shape from
--- the `glyphs` crate. `draw` gives an image as `raster` does, with the marks on top in black:
+-- `marks` takes a tree, its rectangles and each event's color from `style::colors`, and gives,
+-- for each character that layout set, a mark (x, y, shape, rgba): the pixel at the top left
+-- of the character's cell, its shape from the `glyphs` crate and its color. `draw` gives an
+-- image as `raster` does, with the marks put over it in their order and colors:
 -- a cell is 12 pixels by 20, and the shape's dots are 2 pixels by 2 each, from 1 pixel right
 -- and 3 pixels down of the cell's corner.
 --
--- What isn't here: anything but background colors and black text, clipping, and smoothing of
+-- What isn't here: anything but background colors and text, clipping, and smoothing of
 -- edges that fall inside a pixel.
 
 pub mod Lemmas
@@ -107,7 +108,7 @@ abbrev pub raster : ℕ → ℕ → List Fill → List ℕ
 raster width height all = rows all width 0 height
 
 abbrev pub Mark : Type 0
-Mark = ℕ × ℕ × ℕ
+Mark = ℕ × ℕ × ℕ × ℕ
 
 abbrev pub first : List Rect → Rect
 first [] = (0, 0, 0, 0, 0)
@@ -125,12 +126,17 @@ char _ = 0
 abbrev pub set : Event → Rect → Bool
 set e r = cond (is_text e) (cond (eqb r.0 0) (ltb 0 r.3) false) false
 
-abbrev pub mark : Event → Rect → Mark
-mark e r = (r.1 / 64, r.2 / 64, shape (char e))
+abbrev pub mark : Event → Rect → ℕ → Mark
+mark e r color = (r.1 / 64, r.2 / 64, shape (char e), color)
 
-abbrev pub marks : List Event → List Rect → List Mark
-marks [] rects = []
-marks (e ∷ rest) rects = cond (set e (first rects)) (mark e (first rects) ∷ []) [] ++ marks rest (drop 1 rects)
+abbrev pub top : List ℕ → ℕ
+top [] = 255
+top (c ∷ _) = c
+
+abbrev pub marks : List Event → List Rect → List ℕ → List Mark
+marks [] rects colors = []
+marks (e ∷ rest) rects colors =
+  cond (set e (first rects)) (mark e (first rects) (top colors) ∷ []) [] ++ marks rest (drop 1 rects) (drop 1 colors)
 
 -- Whether a mark has a dot on a pixel.
 abbrev pub inked : Mark → ℕ → ℕ → Bool
@@ -143,13 +149,14 @@ abbrev pub near : List Mark → ℕ → List Mark
 near [] py = []
 near (m ∷ rest) py = cond (cond (leb m.1 py) (ltb py (m.1 + 20)) false) (m ∷ []) [] ++ near rest py
 
-abbrev pub ink : List Mark → ℕ → ℕ → Bool
-ink [] px py = false
-ink (m ∷ rest) px py = cond (inked m px py) true (ink rest px py)
+-- A pixel's color with each mark that has a dot on it put over.
+abbrev pub ink : List Mark → ℕ → ℕ → ℕ → ℕ
+ink [] px py color = color
+ink (m ∷ rest) px py color = ink rest px py (cond (inked m px py) (over m.3 color) color)
 
--- A pixel's color with text: black under a dot.
+-- A pixel's color with text.
 abbrev pub dot : List Fill → List Mark → ℕ → ℕ → ℕ
-dot all close px py = cond (ink close px py) 0 (pixel all px py)
+dot all close px py = ink close px py (pixel all px py)
 
 abbrev pub strip : List Fill → List Mark → ℕ → ℕ → ℕ → List ℕ
 strip all close y x zero = []

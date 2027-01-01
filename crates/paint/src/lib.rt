@@ -123,8 +123,8 @@ pub fn raster(width: u32, height: u32, all: &[Fill]) -> Vec<u8>
     out
 }
 
-/// A character to draw: (x, y, shape), as `specs.marks` says.
-pub type Mark = (u32, u32, u64);
+/// A character to draw: (x, y, shape, rgba), as `specs.marks` says.
+pub type Mark = (u32, u32, u64, u32);
 
 fn first(rects: &[Rect]) -> Rect
     ensures { result ≡ specs.first rects.now }
@@ -168,24 +168,44 @@ fn set(e: Event, r: Rect) -> bool
     is_text(e) && r.0 == 0 && r.3 > 0
 }
 
-fn mark(e: Event, r: Rect) -> Mark
-    ensures { result ≡ specs.mark e r }
+fn mark(e: Event, r: Rect, color: u32) -> Mark
+    ensures { result ≡ specs.mark e r color }
 {
-    (r.1 / 64, r.2 / 64, glyphs::shape(char(e)))
+    (r.1 / 64, r.2 / 64, glyphs::shape(char(e)), color)
+}
+
+fn top(colors: &[u32]) -> u32
+    ensures { result ≡ specs.top colors.now }
+{
+    match colors.split_first() {
+        Some((&c, _)) => c,
+        None => 255,
+    }
+}
+
+fn rest_of(colors: &[u32]) -> &[u32]
+    ensures { result.now ≡ drop 1 colors.now }
+{
+    match colors.get(1..) {
+        Some(rest) => rest,
+        None => &[],
+    }
 }
 
 /// A mark for each character that layout set.
-pub fn marks(tree: &[Event], rects: &[Rect]) -> Vec<Mark>
-    ensures { result ≡ specs.marks tree.now rects.now }
+pub fn marks(tree: &[Event], rects: &[Rect], colors: &[u32]) -> Vec<Mark>
+    ensures { result ≡ specs.marks tree.now rects.now colors.now }
 {
     let mut out: Vec<Mark> = Vec::new();
     let mut left = tree;
     let mut places = rects;
+    let mut tints = colors;
     while let Some((&e, rest)) = left.split_first() {
         let r = first(places);
         if set(e, r) {
-            out.push(mark(e, r));
+            out.push(mark(e, r, top(tints)));
         }
+        tints = rest_of(tints);
         places = later(places);
         left = rest;
     }
@@ -222,21 +242,22 @@ fn near(marks: &[Mark], py: u32) -> Vec<Mark>
     out
 }
 
-fn ink(marks: &[Mark], px: u32, py: u32) -> bool
-    ensures { result ≡ specs.ink marks.now px py }
+fn ink(marks: &[Mark], px: u32, py: u32, under: u32) -> u32
+    ensures { result ≡ specs.ink marks.now px py under }
 {
+    let mut color = under;
     for &m in marks {
         if inked(m, px, py) {
-            return true;
+            color = over(m.3, color);
         }
     }
-    false
+    color
 }
 
 fn dot(all: &[Fill], close: &[Mark], px: u32, py: u32) -> u32
     ensures { result ≡ specs.dot all.now close.now px py }
 {
-    if ink(close, px, py) { 0 } else { pixel(all, px, py) }
+    ink(close, px, py, pixel(all, px, py))
 }
 
 fn strip(all: &[Fill], close: &[Mark], width: u32, y: u32, out: &mut Vec<u8>)

@@ -42,7 +42,8 @@ raster = record {
 
 abbrev pub marks {𝓁} : marks-given {𝓁, _}
 marks = record {
-  loop-left = λ now. now.out ++ marked now.left.now now.places.now ≡ marked now.args.tree.now now.args.rects.now;
+  loop-left = λ now.
+    now.out ++ marked now.left.now now.places.now now.tints.now ≡ marked now.args.tree.now now.args.rects.now now.args.colors.now;
   loop-left-measure = λ now. length now.left;
 }
 
@@ -53,7 +54,7 @@ near = record {
 
 abbrev pub ink {𝓁} : ink-given {𝓁, _}
 ink = record {
-  loop-m = λ now. inks now.m-iterator now.args.px now.args.py ≡ inks now.args.marks.now now.args.px now.args.py;
+  loop-m = λ now. inks now.m-iterator now.args.px now.args.py now.color ≡ inks now.args.marks.now now.args.px now.args.py now.args.under;
 }
 
 abbrev pub strip {𝓁} : strip-given {𝓁, _}

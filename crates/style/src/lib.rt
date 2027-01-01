@@ -319,7 +319,7 @@ fn fine(rest: &[Node]) -> bool
     if names(b"display", rest) {
         return value(rest) != 0;
     }
-    if names(b"background-color", rest) {
+    if names(b"background-color", rest) || names(b"color", rest) {
         return values::color(past(rest)).0 != 0;
     }
     let g = group(rest);
@@ -729,6 +729,63 @@ pub fn backgrounds(tree: &[Event], links: &[Link], author: &[Node]) -> Vec<u32>
     let ours = ready(author);
     let authors = cascade::winners(tree, links, ours.as_slice(), b"background-color");
     grounds(ours.as_slice(), tree, links, authors.as_slice())
+}
+
+fn above(out: &[u32], id: usize) -> u32
+    ensures { result ≡ specs.above out.now id }
+{
+    if id == 0 {
+        return 255;
+    }
+    first_number(numbers_from(out, id - 1))
+}
+
+fn hue(c: (u8, u32), parent: u32) -> u32
+    ensures { result ≡ specs.hue c parent }
+{
+    if c.0 == 1 {
+        return c.1;
+    }
+    if c.0 == 31 {
+        return 255;
+    }
+    parent
+}
+
+fn tone(author: &[Node], out: &[u32], e: Event, links: &[Link], ours: &[Best]) -> u32
+    ensures { result ≡ specs.tone author.now out.now e links.now ours.now }
+{
+    let parent = above(out, first_link(links).0);
+    if is_start(e) {
+        return hue(stated(author, first_best(ours).2), parent);
+    }
+    parent
+}
+
+fn tones(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best]) -> Vec<u32>
+    ensures { result ≡ specs.tones author.now [] tree.now links.now authors.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    while let Some((&e, rest)) = left.split_first() {
+        let c = tone(author, out.as_slice(), e, joins, ours);
+        out.push(c);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the color of the element that starts there or that it is inside, as `specs.colors` says.
+pub fn colors(tree: &[Event], links: &[Link], author: &[Node]) -> Vec<u32>
+    ensures { result ≡ specs.colors tree.now links.now author.now }
+{
+    let ours = ready(author);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"color");
+    tones(ours.as_slice(), tree, links, authors.as_slice())
 }
 
 /// The four lengths of a margin or a padding: top, right, bottom, left.

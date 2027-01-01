@@ -27,7 +27,12 @@
 --
 -- `backgrounds` gives each element's `background-color` as red, green, blue and alpha in the
 -- four bytes of a number. It is transparent, which is 0, unless a declaration says otherwise,
--- `inherit` takes the parent's, and `currentcolor` is black, because `color` isn't read yet.
+-- `inherit` takes the parent's, and `currentcolor` is black, whatever the element's `color`.
+--
+-- `colors` gives for each event the `color` of the element that starts there, or that the
+-- event is inside, so that a character has its color. The property is inherited: a color
+-- that is declared is taken, `initial` is black, and everything else, `currentcolor` too,
+-- takes the parent's, which is black at the top.
 --
 -- The shorthands `margin`, `padding` and `background` in the author's sheet are written out
 -- first, as the `shorthand` crate says.
@@ -287,12 +292,15 @@ allowed g l =
 abbrev pub background_word : List ℕ
 background_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
 
+abbrev pub color_word : List ℕ
+color_word = (99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
 -- Whether a declaration can stay: its value is one that its property takes, or the property
 -- is none of these.
 abbrev pub fine : List Node → Bool
 fine rest =
   cond (names display_word rest) (cond (eqb (value rest) 0) false true)
-    (cond (names background_word rest) (cond (eqb (tint (past rest)).0 0) false true)
+    (cond (cond (names background_word rest) true (names color_word rest)) (cond (eqb (tint (past rest)).0 0) false true)
       (cond (eqb (group rest) 0) true (allowed (group rest) (measure (past rest)))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
@@ -481,3 +489,26 @@ grounds author out (e ∷ rest) links ours =
 abbrev pub backgrounds : List Event → List Link → List Node → List ℕ
 backgrounds tree links author =
   grounds (ready author) [] tree links (winners tree links (ready author) background_word)
+
+-- The color of the element with an id, or black for none.
+abbrev pub above : List ℕ → ℕ → ℕ
+above out id = cond (eqb id 0) 255 (first_number (drop (id - 1) out))
+
+-- An element's color from what is declared and its parent's.
+abbrev pub hue : ℕ × ℕ → ℕ → ℕ
+hue c parent = cond (eqb c.0 1) c.1 (cond (eqb c.0 31) 255 parent)
+
+abbrev pub tone : List Node → List ℕ → Event → List Link → List Best → ℕ
+tone author out e links ours =
+  cond (is_start e) (hue (stated author (first_best ours).2) (above out (first_link links).0)) (above out (first_link links).0)
+
+abbrev pub tones : List Node → List ℕ → List Event → List Link → List Best → List ℕ
+tones author out [] links ours = []
+tones author out (e ∷ rest) links ours =
+  tone author out e links ours
+    ∷ tones author (out ++ (tone author out e links ours ∷ [])) rest (drop 1 links) (drop 1 ours)
+
+-- For each event of a tree, the color of the element that starts there or that it is inside.
+abbrev pub colors : List Event → List Link → List Node → List ℕ
+colors tree links author =
+  tones (ready author) [] tree links (winners tree links (ready author) color_word)

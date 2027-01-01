@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.style.crate.given use
-    closes-given, edges-given, grounds-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
+    closes-given, edges-given, tones-given, grounds-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
 from Rattle.style.specs use
-    closes as closed, edges as edged, grounds as grounded, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
+    closes as closed, edges as edged, tones as toned, grounds as grounded, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
     unspace as unspaced
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
@@ -79,5 +79,13 @@ grounds = record {
   loop-left = λ now.
     now.out ++ grounded now.args.author.now now.out now.left.now now.joins.now now.ours.now
       ≡ grounded now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub tones {𝓁} : tones-given {𝓁, _}
+tones = record {
+  loop-left = λ now.
+    now.out ++ toned now.args.author.now now.out now.left.now now.joins.now now.ours.now
+      ≡ toned now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now;
   loop-left-measure = λ now. length now.left;
 }

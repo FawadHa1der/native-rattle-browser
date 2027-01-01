@@ -155,7 +155,13 @@ BUGS = [
     ("paint", "    let top = m.1 as u64 + 3;", "    let top = m.1 as u64;", "a character sits at the top of its cell"),
     ("paint", "    is_text(e) && r.0 == 0 && r.3 > 0", "    is_text(e) && r.0 == 0", "a character that wasn't set is drawn at the corner"),
     ("paint", "        if m.1 <= py && (py as u64) < m.1 as u64 + 20 {", "        if m.1 <= py && (py as u64) < m.1 as u64 + 10 {", "a character's lower half isn't drawn"),
-    ("paint", "    if ink(close, px, py) { 0 } else { pixel(all, px, py) }", "    if ink(close, px, py) { 16777215 } else { pixel(all, px, py) }", "text is white"),
+    ("paint", "            color = over(m.3, color);", "            color = over(color, m.3);", "the picture is put over the text"),
+    ("paint", "        tints = rest_of(tints);\n", "", "every character has the first event's color"),
+    ("style", "    if c.0 == 31 {\n        return 255;\n    }\n    parent", "    parent", "`color: initial` takes the parent's color"),
+    ("style", "        return hue(stated(author, first_best(ours).2), parent);\n    }\n    parent", "        return hue(stated(author, first_best(ours).2), parent);\n    }\n    255",
+     "text is black whatever its element's color"),
+    ("style", "    if names(b\"background-color\", rest) || names(b\"color\", rest) {", "    if names(b\"background-color\", rest) {",
+     "a `color` that isn't a color hides the one before it"),
     ("paint", "        places = later(places);\n        left = rest;", "        left = rest;", "every character gets the first cell"),
 ]
 
