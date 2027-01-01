@@ -21,10 +21,11 @@ and draws nothing.
 | `crates/paint` | WebCore `GraphicsContext`, display lists | A display list of the blocks' background colors, and its pixels, with alpha. Not yet: everything else that is painted, clipping, smooth edges |
 | `crates/values` | WebCore `CSSPropertyParser`, `CSSPrimitiveValue` | A declaration's value as a length or a percentage, in 64ths of a pixel as WebKit's `LayoutUnit` is, or as a color: `#` with 3, 4, 6 or 8 digits, and the named colors. Not yet: exponents, units that go by a font or the viewport, `calc()`, `rgb()` and the other color functions |
 | `crates/outline` | none: a test program | Reads HTML on its input and prints the tree. Proved not to crash; what it prints is tested |
+| `crates/picture` | none: a test program | Reads HTML on its input, with the style sheets in its `style` elements, and writes a picture of the page, 800 pixels by 600, as a PPM. Proved not to crash; what it writes is tested |
 | `crates/markup` | WebCore markup accumulator | Escaping text for HTML |
 | `crates/origin` | WebCore `SecurityOrigin` | The same-origin check |
 
-Each function's `ensures` says that it equals a definition in the crate's `specs/`, but for `outline`. Theorems about those definitions are
+Each function's `ensures` says that it equals a definition in the crate's `specs/`, but for `outline` and `picture`. Theorems about those definitions are
 in `lemmas/`, and hold for every input:
 
 - `utf8`: decoding emits only Unicode scalar values, and decoding encoded text gives the same text back.
@@ -74,6 +75,10 @@ To see a page's tree:
 bazel build //crates/outline
 bazel-bin/crates/outline/outline < tests/outline/sample.html
 python3 tests/outline_prints.py bazel-bin/crates/outline/outline   # compares that with tests/outline/sample.txt
+
+bazel build //crates/picture
+bazel-bin/crates/picture/picture < tests/picture/sample.html > sample.ppm   # tests/picture/sample.png is this picture
+python3 tests/picture_paints.py bazel-bin/crates/picture/picture   # checks 30 of its pixels
 ```
 
 Two things are slow, and neither is wrong: each `&` reads the whole table of names, and each tag reads every open

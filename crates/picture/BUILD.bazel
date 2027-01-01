@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "picture",
+    deps = [
+        "//crates/css",
+        "//crates/dom",
+        "//crates/input",
+        "//crates/layout",
+        "//crates/paint",
+        "//crates/sheet",
+        "//crates/style",
+        "//crates/tokenizer",
+        "//crates/tree",
+        "//crates/utf8",
+        "@rattle//library/std",
+    ],
+)
