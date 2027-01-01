@@ -3,10 +3,12 @@
 
 Usage: paint_against_pillow.py RATTLE_REPOSITORY ANTT_BINARY [COUNT], with pillow installed.
 
-Each case is a few rectangles with an id, and a background color for each event. The spec's `list` and `raster` give
-an image 12 pixels by 8. On the other side the same blocks, in the order of their ids, are drawn one over another
-with Pillow's `alpha_composite`, each on the pixels whose centers it covers. Pillow rounds a blend in its own way, so
-a channel may differ by one for each block that is drawn.
+Each case is a few rectangles with an id, and for each event a background color and the widths and colors of four
+borders. The spec's `list` and `raster` give an image 14 pixels by 12. On the other side the same blocks, in the
+order of their ids, are drawn one over another with Pillow's `alpha_composite`, each on the pixels whose centers it
+covers: a block's background, then its top, right, bottom and left borders, where the top and bottom borders run
+the block's whole width and the other two lie between them. Pillow rounds a blend in its own way, so a channel may
+differ by one for each layer that is drawn.
 
 Half of the cases also have a few characters, and the spec's `marks` and `draw` give the image. The other side puts
 each character's dots, from the drawings in tools/glyphs.py, over the image in the character's color as squares a
@@ -42,26 +44,38 @@ def case():
               random.choice([255, 255, random.getrandbits(32), random.getrandbits(32) | 255]),
               random.choice([768, 768, 384, 1536, 960, 637, 2304, 100, 5]))
              for _ in range(random.choice([0, 0, 1, 2]))]
-    return rects, backgrounds, texts
+    # The widths and colors of each event's borders: top, right, bottom, left. Some events at the end may have none.
+    tint = lambda: random.choice([0, 255, 255, random.getrandbits(32), random.getrandbits(32) | 255, random.getrandbits(24) << 8])
+    borders = [(tuple(random.choice([0, 0, 64, 64, 128, 40, 200, 700]) for _ in range(4)), tuple(tint() for _ in range(4)))
+               for _ in range(random.choice([0, events, events, events, random.randint(0, events)]))]
+    return rects, backgrounds, texts, borders
 
 
-def expected(rects, backgrounds, texts):
+def expected(rects, backgrounds, texts, borders):
     image = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 255))
     drawn = 0
     by_id = {}
     for rect in rects:
         by_id.setdefault(rect[0], rect)
     for number, color in enumerate(backgrounds, 1):
-        if number not in by_id or color % 256 == 0:
+        if number not in by_id:
             continue
         _, x, y, w, h = by_id[number]
-        layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-        for px in range(WIDTH):
-            for py in range(HEIGHT):
-                if x <= px * 64 + 32 < x + w and y <= py * 64 + 32 < y + h:
-                    layer.putpixel((px, py), (color >> 24, color >> 16 & 255, color >> 8 & 255, color & 255))
-        image = Image.alpha_composite(image, layer)
-        drawn += 1
+        (top, right, bottom, left), tints = borders[number - 1] if number <= len(borders) else ((0, 0, 0, 0), (0, 0, 0, 0))
+        between = max(0, h - top - bottom)
+        # The background, then the four borders: (x, y, width, height, color).
+        layers = [(x, y, w, h, color), (x, y, w, top, tints[0]), (x + max(0, w - right), y + top, right, between, tints[1]),
+                  (x, y + max(0, h - bottom), w, bottom, tints[2]), (x, y + top, left, between, tints[3])]
+        for lx, ly, lw, lh, tint in layers:
+            if tint % 256 == 0 or lw == 0 or lh == 0:
+                continue
+            layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+            for px in range(WIDTH):
+                for py in range(HEIGHT):
+                    if lx <= px * 64 + 32 < lx + lw and ly <= py * 64 + 32 < ly + lh:
+                        layer.putpixel((px, py), (tint >> 24, tint >> 16 & 255, tint >> 8 & 255, tint & 255))
+            image = Image.alpha_composite(image, layer)
+            drawn += 1
     blocks = drawn
     for x, y, code, color, wide in texts:
         layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
@@ -98,16 +112,18 @@ with tempfile.TemporaryDirectory() as folder:
     (source / "Glyphs.antt").write_text((crates / "glyphs/specs/Lib.antt").read_text().replace("pub mod Lemmas\n", ""))
     (source / "Types.antt").write_text("from Prim.Native.Nat use ℕ\npub data Event : Type 0 where\n  Other : Event\n  Text : ℕ → Event\n")
     (source / "Lib.antt").write_text("pub mod Types\npub mod Layout\npub mod Glyphs\npub mod Paint\npub mod Cases\n")
-    def term(rects, backgrounds, texts):
+    def term(rects, backgrounds, texts, borders):
         # With text, the tree is one other event for each rectangle and then the characters, each with its cell.
         events = " ∷ ".join(["Other"] * len(rects) + [f"Text {code}" for _, _, code, _, _ in texts] + ["[]"])
         cells = " ∷ ".join([str(rect) for rect in rects] + [f"(0, {x}, {y}, {wide}, {wide * 5 // 3})" for x, y, _, _, wide in texts] + ["[]"])
         blocks = " ∷ ".join([str(rect) for rect in rects] + ["[]"])
         colors = " ∷ ".join(map(str, backgrounds)) + " ∷ []"
+        widths = " ∷ ".join([str(one[0]) for one in borders] + ["[]"])
+        tints = " ∷ ".join([str(one[1]) for one in borders] + ["[]"])
         if texts:
             inks = " ∷ ".join(["0"] * len(rects) + [str(color) for _, _, _, color, _ in texts] + ["[]"])
-            return f"(7 ∷ draw {WIDTH} {HEIGHT} (list ({cells}) ({colors})) (marks ({events}) ({cells}) ({inks})))"
-        return f"(7 ∷ raster {WIDTH} {HEIGHT} (list ({blocks}) ({colors})))"
+            return f"(7 ∷ draw {WIDTH} {HEIGHT} (list ({cells}) ({colors}) ({widths}) ({tints})) (marks ({events}) ({cells}) ({inks})))"
+        return f"(7 ∷ raster {WIDTH} {HEIGHT} (list ({blocks}) ({colors}) ({widths}) ({tints})))"
 
     for first in range(0, count, 20):
         terms = ", ".join(term(*one) for one in inputs[first:first + 20])
@@ -137,13 +153,13 @@ for position, char in enumerate(output):
         if depth == 0:
             lists.append(output[at + 1 : position])
 wrong, painted, written = 0, 0, 0
-for (rects, backgrounds, texts), printed in zip(inputs, lists, strict=True):
+for (rects, backgrounds, texts, borders), printed in zip(inputs, lists, strict=True):
     found = [int(word) for word in re.findall(r"\d+", printed)][1:]
-    want, drawn, blocks = expected(rects, backgrounds, texts)
+    want, drawn, blocks = expected(rects, backgrounds, texts, borders)
     painted += blocks
     written += len(texts)
     if len(found) != len(want) or any(abs(a - b) > drawn for a, b in zip(found, want)):
         wrong += 1
-        print(f"{rects} {backgrounds} {texts}\n  spec    {found}\n  Pillow  {want}")
+        print(f"{rects} {backgrounds} {texts} {borders}\n  spec    {found}\n  Pillow  {want}")
 sys.exit(f"{wrong} of {count} cases differ") if wrong else print(
-    f"{count} images agree with Pillow's: {painted} blocks painted and {written} characters")
+    f"{count} images agree with Pillow's: {painted} backgrounds and borders painted and {written} characters")

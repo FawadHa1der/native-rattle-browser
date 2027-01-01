@@ -7,7 +7,7 @@
 //! sheets and writes the image in the form below is tested, not proved.
 //!
 //! The picture is a binary PPM: `P6`, the size, `255`, then red, green and blue of each pixel.
-//! The backgrounds of blocks are painted, and text in its color in the engine's one font.
+//! The backgrounds and borders of blocks are painted, and text in its color in the engine's one font.
 
 #![targets("x86_64-linux")]
 
@@ -101,8 +101,14 @@ fn picture(bytes: &[u8]) -> Vec<u8> {
     let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
     let rects = layout::layout(WIDTH * 64, tree.as_slice(), boxes.as_slice(), fonts.as_slice());
     let backgrounds = style::backgrounds(tree.as_slice(), links.as_slice(), author.as_slice());
-    let fills = paint::list(rects.as_slice(), backgrounds.as_slice());
     let colors = style::colors(tree.as_slice(), links.as_slice(), author.as_slice());
+    let top = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 1);
+    let right = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 2);
+    let bottom = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 3);
+    let left = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 4);
+    let dyes = style::quads(top.as_slice(), right.as_slice(), bottom.as_slice(), left.as_slice());
+    let widths = style::frames(boxes.as_slice());
+    let fills = paint::list(rects.as_slice(), backgrounds.as_slice(), widths.as_slice(), dyes.as_slice());
     let marks = paint::marks(tree.as_slice(), rects.as_slice(), colors.as_slice());
     let pixels = paint::draw(WIDTH, HEIGHT, fills.as_slice(), marks.as_slice());
     let mut out = Vec::new();

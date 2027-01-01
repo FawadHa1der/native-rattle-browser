@@ -1,5 +1,5 @@
-//! The shorthand properties `margin`, `padding` and `background`, written out as the
-//! properties that they stand for.
+//! The shorthand properties `margin`, `padding`, `background` and those of borders, written
+//! out as the properties that they stand for.
 //!
 //! `expand` is proved equal to `specs.expand`, which says what comes in a shorthand's place.
 
@@ -21,6 +21,9 @@ fn pkind(p: Piece) -> u8
 {
     match p {
         Piece::Space => 1,
+        Piece::Name => 2,
+        Piece::Char(_) => 3,
+        Piece::IdentEnd => 4,
         _ => 0,
     }
 }
@@ -38,10 +41,20 @@ fn kind(n: Node) -> u8
     }
 }
 
+fn pchar(p: Piece) -> u32
+    ensures { result ≡ specs.pchar p }
+{
+    match p {
+        Piece::Char(c) => c,
+        _ => 0,
+    }
+}
+
 fn char(n: Node) -> u32
     ensures { result ≡ specs.char n }
 {
     match n {
+        Node::Tok(p) => pchar(p),
         Node::Letter(c) => c,
         _ => 0,
     }
@@ -200,9 +213,143 @@ fn valid(g: u8, many: bool, l: Length) -> bool
     true
 }
 
+fn last(rest: &[Node]) -> bool
+    ensures { result ≡ specs.last rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => kind(n) == 4 && others.is_empty(),
+        None => false,
+    }
+}
+
+fn spells(letters: &[u8], value: &[Node]) -> bool
+    ensures { result ≡ specs.spells letters.now value.now }
+{
+    let mut word = letters;
+    let mut left = value;
+    'scan: loop {
+        let Some((&w, more)) = word.split_first() else { return last(left) };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 3 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = more;
+        left = others;
+    }
+}
+
+fn word(w: &[u8], v: &[Node]) -> bool
+    ensures { result ≡ specs.word w.now v.now }
+{
+    match v.split_first() {
+        Some((&n, rest)) => kind(n) == 2 && spells(w, rest),
+        None => false,
+    }
+}
+
+fn thick(l: Length) -> bool
+    ensures { result ≡ specs.thick l }
+{
+    if l.1 {
+        return false;
+    }
+    l.0 == 2 || l.0 == 4 || l.0 == 5
+}
+
+fn girth(v: &[Node]) -> bool
+    ensures { result ≡ specs.girth v.now }
+{
+    if word(b"thin", v) {
+        return true;
+    }
+    if word(b"medium", v) {
+        return true;
+    }
+    if word(b"thick", v) {
+        return true;
+    }
+    thick(values::length(v))
+}
+
+fn stroke(v: &[Node]) -> bool
+    ensures { result ≡ specs.stroke v.now }
+{
+    if word(b"none", v) {
+        return true;
+    }
+    if word(b"hidden", v) {
+        return true;
+    }
+    if word(b"dotted", v) {
+        return true;
+    }
+    if word(b"dashed", v) {
+        return true;
+    }
+    if word(b"solid", v) {
+        return true;
+    }
+    if word(b"double", v) {
+        return true;
+    }
+    if word(b"groove", v) {
+        return true;
+    }
+    if word(b"ridge", v) {
+        return true;
+    }
+    if word(b"inset", v) {
+        return true;
+    }
+    word(b"outset", v)
+}
+
+fn dye(v: &[Node]) -> bool
+    ensures { result ≡ specs.dye v.now }
+{
+    let c = values::color(v);
+    c.0 == 1 || c.0 == 2
+}
+
+fn class(v: &[Node]) -> u8
+    ensures { result ≡ specs.class v.now }
+{
+    if girth(v) {
+        return 1;
+    }
+    if stroke(v) {
+        return 2;
+    }
+    if dye(v) {
+        return 3;
+    }
+    0
+}
+
+fn global(v: &[Node]) -> bool
+    ensures { result ≡ specs.global v.now }
+{
+    values::length(v).0 >= 30
+}
+
+fn fits(g: u8, many: bool, v: &[Node]) -> bool
+    ensures { result ≡ specs.fits g many v.now }
+{
+    if global(v) {
+        return !many;
+    }
+    class(v) + 4 == g
+}
+
 fn ok(g: u8, many: bool, rest: &[Node]) -> bool
     ensures { result ≡ specs.ok g many rest.now }
 {
+    if g >= 5 {
+        return fits(g, many, piece(rest).as_slice());
+    }
     valid(g, many, values::length(piece(rest).as_slice()))
 }
 
@@ -240,6 +387,42 @@ fn side(g: u8, i: u8) -> &'static [u8]
             return b"margin-bottom";
         }
         return b"margin-left";
+    }
+    if g == 5 {
+        if i == 0 {
+            return b"border-top-width";
+        }
+        if i == 1 {
+            return b"border-right-width";
+        }
+        if i == 2 {
+            return b"border-bottom-width";
+        }
+        return b"border-left-width";
+    }
+    if g == 6 {
+        if i == 0 {
+            return b"border-top-style";
+        }
+        if i == 1 {
+            return b"border-right-style";
+        }
+        if i == 2 {
+            return b"border-bottom-style";
+        }
+        return b"border-left-style";
+    }
+    if g == 7 {
+        if i == 0 {
+            return b"border-top-color";
+        }
+        if i == 1 {
+            return b"border-right-color";
+        }
+        if i == 2 {
+            return b"border-bottom-color";
+        }
+        return b"border-left-color";
     }
     if i == 0 {
         return b"padding-top";
@@ -314,6 +497,199 @@ fn ground(value: &[Node], out: &mut Vec<Node>)
     }
 }
 
+fn held(name: &[u8], v: &[Node], heavy: bool, out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.held name.now v.now heavy }
+{
+    out.push(Node::Decl);
+    letters(name, out);
+    out.extend_from_slice(v);
+    if heavy {
+        out.push(Node::Important);
+    }
+    out.push(Node::DeclEnd);
+}
+
+fn chars(w: &[u8], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.chars w.now }
+{
+    for &c in w {
+        out.push(Node::Tok(Piece::Char(c as u32)));
+    }
+    out.push(Node::Tok(Piece::IdentEnd));
+}
+
+fn ident(w: &[u8]) -> Vec<Node>
+    ensures { result ≡ specs.ident w.now }
+{
+    let mut out = Vec::new();
+    out.push(Node::Tok(Piece::Name));
+    chars(w, &mut out);
+    out
+}
+
+fn initial(k: u8) -> Vec<Node>
+    ensures { result ≡ specs.initial k }
+{
+    if k == 1 {
+        return ident(b"medium");
+    }
+    if k == 2 {
+        return ident(b"none");
+    }
+    ident(b"currentcolor")
+}
+
+fn whole(n: u8, a: &[Node]) -> bool
+    ensures { result ≡ specs.whole n a.now }
+{
+    if n == 1 {
+        return global(piece(a).as_slice());
+    }
+    false
+}
+
+fn sift(n: u8, c: u8, d: u8, e: u8) -> bool
+    ensures { result ≡ specs.sift n c d e }
+{
+    if c == 0 {
+        return false;
+    }
+    if n < 2 {
+        return true;
+    }
+    if d == 0 {
+        return false;
+    }
+    if d == c {
+        return false;
+    }
+    if n < 3 {
+        return true;
+    }
+    if e == 0 {
+        return false;
+    }
+    if e == c {
+        return false;
+    }
+    e != d
+}
+
+fn apart(n: u8, a: &[Node]) -> bool
+    ensures { result ≡ specs.apart n a.now }
+{
+    let c = class(piece(a).as_slice());
+    let d = class(piece(next(a)).as_slice());
+    let e = class(piece(next(next(a))).as_slice());
+    sift(n, c, d, e)
+}
+
+fn trim(n: u8, a: &[Node]) -> bool
+    ensures { result ≡ specs.trim n a.now }
+{
+    if n == 0 {
+        return false;
+    }
+    if n >= 4 {
+        return false;
+    }
+    if whole(n, a) {
+        return true;
+    }
+    apart(n, a)
+}
+
+fn which(k: u8, n: u8, c: u8, d: u8, e: u8) -> u8
+    ensures { result ≡ specs.which k n c d e }
+{
+    if c == k {
+        return 1;
+    }
+    if n < 2 {
+        return 0;
+    }
+    if d == k {
+        return 2;
+    }
+    if n < 3 {
+        return 0;
+    }
+    if e == k {
+        return 3;
+    }
+    0
+}
+
+fn nth(i: u8, k: u8, a: &[Node]) -> Vec<Node>
+    ensures { result ≡ specs.nth i k a.now }
+{
+    if i == 1 {
+        return piece(a);
+    }
+    if i == 2 {
+        return piece(next(a));
+    }
+    if i == 3 {
+        return piece(next(next(a)));
+    }
+    initial(k)
+}
+
+fn slot(k: u8, n: u8, a: &[Node]) -> Vec<Node>
+    ensures { result ≡ specs.slot k n a.now }
+{
+    if whole(n, a) {
+        return nth(1, k, a);
+    }
+    let c = class(piece(a).as_slice());
+    let d = class(piece(next(a)).as_slice());
+    let e = class(piece(next(next(a))).as_slice());
+    nth(which(k, n, c, d, e), k, a)
+}
+
+fn three(i: u8, n: u8, a: &[Node], heavy: bool, out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.three i n a.now heavy }
+{
+    held(side(5, i), slot(1, n, a).as_slice(), heavy, out);
+    held(side(6, i), slot(2, n, a).as_slice(), heavy, out);
+    held(side(7, i), slot(3, n, a).as_slice(), heavy, out);
+}
+
+fn around(s: u8, n: u8, a: &[Node], heavy: bool, out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.around s n a.now heavy }
+{
+    if s == 8 {
+        three(0, n, a, heavy, out);
+        three(1, n, a, heavy, out);
+        three(2, n, a, heavy, out);
+        three(3, n, a, heavy, out);
+        return;
+    }
+    if s == 9 {
+        three(0, n, a, heavy, out);
+        return;
+    }
+    if s == 10 {
+        three(1, n, a, heavy, out);
+        return;
+    }
+    if s == 11 {
+        three(2, n, a, heavy, out);
+        return;
+    }
+    three(3, n, a, heavy, out);
+}
+
+fn trio(s: u8, value: &[Node], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.trio s value.now }
+{
+    let a = unspace(value);
+    let n = count(a);
+    if trim(n, a) {
+        around(s, n, a, weighty(value), out);
+    }
+}
+
 fn short(rest: &[Node]) -> u8
     ensures { result ≡ specs.short rest.now }
 {
@@ -326,14 +702,43 @@ fn short(rest: &[Node]) -> u8
     if names(b"background", rest) {
         return 4;
     }
+    if names(b"border-width", rest) {
+        return 5;
+    }
+    if names(b"border-style", rest) {
+        return 6;
+    }
+    if names(b"border-color", rest) {
+        return 7;
+    }
+    if names(b"border", rest) {
+        return 8;
+    }
+    if names(b"border-top", rest) {
+        return 9;
+    }
+    if names(b"border-right", rest) {
+        return 10;
+    }
+    if names(b"border-bottom", rest) {
+        return 11;
+    }
+    if names(b"border-left", rest) {
+        return 12;
+    }
     0
 }
 
 fn spread(s: u8, value: &[Node], out: &mut Vec<Node>)
     ensures { out.new ≡ out.old ++ specs.spread s value.now }
 {
+    if s == 0 {
+        return;
+    }
     if s == 4 {
         ground(value, out);
+    } else if s >= 8 {
+        trio(s, value, out);
     } else {
         four(s, value, out);
     }
@@ -343,10 +748,7 @@ fn emit(n: Node, rest: &[Node], out: &mut Vec<Node>)
     ensures { out.new ≡ out.old ++ specs.emitted n rest.now }
 {
     if kind(n) == 13 {
-        let s = short(rest);
-        if s != 0 {
-            spread(s, past(rest), out);
-        }
+        spread(short(rest), past(rest), out);
     }
 }
 

@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.style.crate.given use
-    closes-given, edges-given, tones-given, faces-given, hems-given, used-given, base-given, grounds-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
+    closes-given, edges-given, tones-given, dyes-given, quads-given, frames-given, faces-given, hems-given, used-given, base-given, grounds-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
 from Rattle.style.specs use
-    closes as closed, edges as edged, tones as toned, faces as faced, hems as hemmed, used as using, base as based, grounds as grounded, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
+    closes as closed, edges as edged, tones as toned, dyes as dyeing, quads as quadded, frames as framed, faces as faced, hems as hemmed, used as using, base as based, grounds as grounded, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
     unspace as unspaced
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
@@ -115,4 +115,24 @@ hems = record {
 abbrev pub used {𝓁} : used-given {𝓁, _}
 used = record {
   loop-k = λ now. now.out ++ using now.k-iterator now.ws.now ≡ using now.args.styles.now now.args.widths.now;
+}
+
+abbrev pub dyes {𝓁} : dyes-given {𝓁, _}
+dyes = record {
+  loop-left = λ now.
+    now.out ++ dyeing now.args.author.now now.out now.left.now now.joins.now now.ours.now now.tints.now
+      ≡ dyeing now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.colors.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub quads {𝓁} : quads-given {𝓁, _}
+quads = record {
+  loop-t = λ now.
+    now.out ++ quadded now.t-iterator now.rights.now now.bottoms.now now.lefts.now
+      ≡ quadded now.args.top.now now.args.right.now now.args.bottom.now now.args.left.now;
+}
+
+abbrev pub frames {𝓁} : frames-given {𝓁, _}
+frames = record {
+  loop-b = λ now. now.out ++ framed now.b-iterator ≡ framed now.args.boxes.now;
 }

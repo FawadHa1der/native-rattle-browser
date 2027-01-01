@@ -540,6 +540,21 @@ fn pitch(value: &[Node]) -> Pitch
     k
 }
 
+fn tinted(rest: &[Node]) -> bool
+    ensures { result ≡ specs.tinted rest.now }
+{
+    if names(b"border-top-color", rest) {
+        return true;
+    }
+    if names(b"border-right-color", rest) {
+        return true;
+    }
+    if names(b"border-bottom-color", rest) {
+        return true;
+    }
+    names(b"border-left-color", rest)
+}
+
 fn fine(rest: &[Node]) -> bool
     ensures { result ≡ specs.fine rest.now }
 {
@@ -549,7 +564,7 @@ fn fine(rest: &[Node]) -> bool
     if names(b"font-size", rest) {
         return pitch(past(rest)).0 != 0;
     }
-    if names(b"background-color", rest) || names(b"color", rest) {
+    if names(b"background-color", rest) || names(b"color", rest) || tinted(rest) {
         return values::color(past(rest)).0 != 0;
     }
     if styles(rest) {
@@ -1412,6 +1427,138 @@ pub fn boxes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Ve
     let l = rims(tree, links, ua, author, fonts, 4);
     let borders = edges(i.as_slice(), j.as_slice(), k.as_slice(), l.as_slice());
     pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice(), borders.as_slice())
+}
+
+fn color_of(side: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.color_of side }
+{
+    if side == 1 {
+        return b"border-top-color";
+    }
+    if side == 2 {
+        return b"border-right-color";
+    }
+    if side == 3 {
+        return b"border-bottom-color";
+    }
+    if side == 4 {
+        return b"border-left-color";
+    }
+    b""
+}
+
+/// A border's color: (it is `currentcolor`, rgba), as `specs.Dye` says.
+pub type Dye = (bool, u32);
+
+fn first_dye(out: &[Dye]) -> Dye
+    ensures { result ≡ specs.first_dye out.now }
+{
+    match out.split_first() {
+        Some((&d, _)) => d,
+        None => (true, 0),
+    }
+}
+
+fn dyes_from(out: &[Dye], keep: usize) -> &[Dye]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn beside(out: &[Dye], id: usize, own: u32) -> Dye
+    ensures { result ≡ specs.beside out.now id own }
+{
+    if id == 0 {
+        return (true, own);
+    }
+    first_dye(dyes_from(out, id - 1))
+}
+
+fn dyed(c: (u8, u32), parent: Dye, own: u32) -> Dye
+    ensures { result ≡ specs.dyed c parent own }
+{
+    if c.0 == 1 {
+        return (false, c.1);
+    }
+    if c.0 == 30 {
+        if parent.0 {
+            return (true, own);
+        }
+        return parent;
+    }
+    (true, own)
+}
+
+fn dye(author: &[Node], out: &[Dye], e: Event, links: &[Link], ours: &[Best], own: u32) -> Dye
+    ensures { result ≡ specs.dye author.now out.now e links.now ours.now own }
+{
+    if is_start(e) {
+        return dyed(stated(author, first_best(ours).2), beside(out, first_link(links).0, own), own);
+    }
+    (true, 0)
+}
+
+fn dyes(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], colors: &[u32]) -> Vec<Dye>
+    ensures { result ≡ specs.dyes author.now [] tree.now links.now authors.now colors.now }
+{
+    let mut out: Vec<Dye> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut tints = colors;
+    while let Some((&e, rest)) = left.split_first() {
+        let d = dye(author, out.as_slice(), e, joins, ours, first_number(tints));
+        out.push(d);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        tints = numbers_from(tints, 1);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the color of a side's border of the element that starts there, as `specs.hues` says.
+/// `colors` are the tree's, from `colors`, and the sides are 1 top, 2 right, 3 bottom and 4 left.
+pub fn hues(tree: &[Event], links: &[Link], author: &[Node], colors: &[u32], side: u8) -> Vec<Dye>
+    ensures { result ≡ specs.hues tree.now links.now author.now colors.now side }
+{
+    let ours = ready(author);
+    let authors = cascade::winners(tree, links, ours.as_slice(), color_of(side));
+    dyes(ours.as_slice(), tree, links, authors.as_slice(), colors)
+}
+
+/// Four numbers for an element's sides: top, right, bottom, left.
+pub type Four = (u32, u32, u32, u32);
+
+/// The colors of the four borders of each event's element, from `hues` for each side.
+pub fn quads(top: &[Dye], right: &[Dye], bottom: &[Dye], left: &[Dye]) -> Vec<Four>
+    ensures { result ≡ specs.quads top.now right.now bottom.now left.now }
+{
+    let mut out: Vec<Four> = Vec::new();
+    let mut rights = right;
+    let mut bottoms = bottom;
+    let mut lefts = left;
+    for &t in top {
+        out.push((t.1, first_dye(rights).1, first_dye(bottoms).1, first_dye(lefts).1));
+        rights = dyes_from(rights, 1);
+        bottoms = dyes_from(bottoms, 1);
+        lefts = dyes_from(lefts, 1);
+    }
+    out
+}
+
+/// The widths of the four borders of each box, in 64ths of a pixel.
+pub fn frames(boxes: &[Box]) -> Vec<Four>
+    ensures { result ≡ specs.frames boxes.now }
+{
+    let mut out: Vec<Four> = Vec::new();
+    for &b in boxes {
+        out.push((b.5.0.2, b.5.1.2, b.5.2.2, b.5.3.2));
+    }
+    out
 }
 
 #[test]

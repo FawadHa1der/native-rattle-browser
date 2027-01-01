@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Runs the picture program on tests/picture/sample.html and checks the image that it writes.
+"""Runs the picture program on tests/picture/sample.html and borders.html and checks the images that it writes.
 
 Usage: picture_paints.py PICTURE_BINARY, such as bazel-bin/crates/picture/picture.
 
-The colors below were worked out by hand from the sample's style sheet, not taken from the program. The script also
+The colors below were worked out by hand from the pages' style sheets, not taken from the program. The script also
 checks that the style sheet in the program's source is crates/style/ua.css, letter for letter.
 """
 import pathlib, subprocess, sys
@@ -14,11 +14,17 @@ literal = source.split('const UA: &[u8] = b"', 1)[1].split('";\n', 1)[0]
 if literal.replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\") != (root / "crates/style/ua.css").read_text():
     sys.exit("the style sheet in crates/picture/src/main.rt isn't crates/style/ua.css")
 
-done = subprocess.run([sys.argv[1]], input=(root / "tests/picture/sample.html").read_bytes(), capture_output=True)
-head = b"P6\n800 600\n255\n"
-if done.returncode or not done.stdout.startswith(head) or len(done.stdout) != len(head) + 800 * 600 * 3:
-    sys.exit(f"exit {done.returncode}, and {len(done.stdout)} bytes that start {done.stdout[:20]!r}")
-pixels = done.stdout[len(head):]
+
+
+def picture(name):
+    """The pixels of a page's picture: red, green and blue for each, row by row."""
+    done = subprocess.run([sys.argv[1]], input=(root / "tests/picture" / name).read_bytes(), capture_output=True)
+    head = b"P6\n800 600\n255\n"
+    if done.returncode or not done.stdout.startswith(head) or len(done.stdout) != len(head) + 800 * 600 * 3:
+        sys.exit(f"exit {done.returncode}, and {len(done.stdout)} bytes that start {done.stdout[:20]!r}")
+    return done.stdout[len(head):]
+
+
 PAPER, PURPLE, WHITE, BLUE, WARM, VEILED, SLATE, BLACK, GOLD = (
     (244, 239, 230), (102, 51, 153), (255, 255, 255), (70, 130, 180), (224, 122, 95), (168, 92, 71), (47, 79, 79), (0, 0, 0), (255, 215, 0))
 # The body is 800 by 580 with 20 of padding. The header is at 20,20 and 760 by 80. `main` is at 20,120, and 70% of 760
@@ -43,10 +49,30 @@ WANT = {
     # `painted`, which just fits, and the second starts with `by`: the third row of `b` is a dot, a gap and two dots.
     (37, 163): BLACK, (39, 163): BLUE, (41, 163): BLACK, (37, 139): BLUE, (41, 139): BLACK,
 }
+# borders.html: the body has 20 of padding, and its blocks are 760 wide at x 20. The card is at y 20: a border of 4 in
+# the text's color, 12 of padding and a line of 20, so 52 high, and its text starts at 36,36. After its margin of 20
+# the warning is at y 92: a border of 5, 16 on the left, and a line, so 30 high, with no background. The rule is at
+# y 122: its top border has a width and no style, so there is none, and its bottom border of 2 is under 20 of height.
+# The last block is at y 144, 228 wide and 46 high with borders of 2, 8, 14 and 20; its left border is half black.
+INK, ORANGE, SAND, RED, GREEN, PURE_BLUE, SHADE = (
+    (38, 70, 83), (231, 111, 81), (233, 196, 106), (255, 0, 0), (0, 128, 0), (0, 0, 255), (122, 119, 115))
+BORDERS = {
+    (19, 19): PAPER, (20, 20): INK, (23, 23): INK, (24, 24): WHITE, (400, 21): INK, (400, 67): WHITE, (400, 68): INK, (400, 71): INK,
+    (400, 72): PAPER, (779, 40): INK, (775, 40): WHITE, (780, 40): PAPER, (21, 40): INK,
+    (400, 91): PAPER, (400, 92): ORANGE, (400, 96): ORANGE, (700, 100): PAPER, (22, 100): SAND, (35, 100): SAND, (777, 100): ORANGE,
+    (774, 100): PAPER, (400, 117): ORANGE, (400, 121): ORANGE, (22, 119): ORANGE,
+    (400, 123): PAPER, (400, 141): PAPER, (400, 142): PURPLE, (400, 143): PURPLE, (779, 143): PURPLE,
+    (100, 144): RED, (100, 145): RED, (100, 146): PAPER, (100, 160): PAPER, (244, 160): GREEN, (240, 160): GREEN, (239, 160): PAPER,
+    (248, 160): PAPER, (100, 175): PAPER, (100, 176): PURE_BLUE, (100, 189): PURE_BLUE, (100, 190): PAPER, (30, 160): SHADE,
+    (39, 160): SHADE, (40, 160): PAPER,
+}
 wrong = 0
-for (x, y), color in WANT.items():
-    found = tuple(pixels[(y * 800 + x) * 3 : (y * 800 + x) * 3 + 3])
-    if any(abs(a - b) > 1 for a, b in zip(found, color)):
-        wrong += 1
-        print(f"the pixel at {x},{y} is {found}, not {color}")
-sys.exit(f"{wrong} pixels are wrong") if wrong else print(f"the picture of the sample is as expected at {len(WANT)} pixels")
+for name, want in (("sample.html", WANT), ("borders.html", BORDERS)):
+    pixels = picture(name)
+    for (x, y), color in want.items():
+        found = tuple(pixels[(y * 800 + x) * 3 : (y * 800 + x) * 3 + 3])
+        if any(abs(a - b) > 1 for a, b in zip(found, color)):
+            wrong += 1
+            print(f"{name}: the pixel at {x},{y} is {found}, not {color}")
+sys.exit(f"{wrong} pixels are wrong") if wrong else print(
+    f"the pictures are as expected at {len(WANT)} pixels of the sample and {len(BORDERS)} of the borders")

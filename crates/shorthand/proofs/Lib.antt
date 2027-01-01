@@ -2,10 +2,23 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.shorthand.crate.needs use expand-returns-goal
+from Rattle.shorthand.crate.needs use
+    expand-returns-goal, emit-returns-goal, skips-returns-goal, skips-returns-then-short-ne0-goal
 from std.List use append-nil, append_assoc
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
 pub expand-returns {𝓁} : expand-returns-goal {𝓁}
 expand-returns known = grind (known.loop-left.invariant, append-nil)
+
+pub emit-returns {𝓁} : emit-returns-goal {𝓁}
+unfolding Rattle.shorthand.specs.emitted
+emit-returns known = grind (auto, append-nil, append_assoc)
+
+pub skips-returns-then-short-ne0 {𝓁} : skips-returns-then-short-ne0-goal {𝓁}
+unfolding Rattle.shorthand.specs.skips
+skips-returns-then-short-ne0 known = grind (auto)
+
+pub skips-returns {𝓁} : skips-returns-goal {𝓁}
+unfolding Rattle.shorthand.specs.skips
+skips-returns known = grind (auto)

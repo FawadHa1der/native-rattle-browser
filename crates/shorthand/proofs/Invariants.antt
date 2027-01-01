@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.shorthand.crate.given use
-    expand-given, letters-given, names-given, past-given, piece-given, skip-given, unspace-given, weighty-given
+    expand-given, chars-given, spells-given, letters-given, names-given, past-given, piece-given, skip-given, unspace-given, weighty-given
 from Rattle.shorthand.specs use
-    expand as expands, expanded, letters as lettered, names as named_as, past as passed, piece as pieced, skip as skipped,
+    expand as expands, expanded, chars as charred, spells as spelling, letters as lettered, names as named_as, past as passed, piece as pieced, skip as skipped,
     unspace as unspaced, weighty as weighs
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
@@ -52,4 +52,15 @@ abbrev pub expand {𝓁} : expand-given {𝓁, _}
 expand = record {
   loop-left = λ now. now.out ++ expanded now.skipping now.left.now ≡ expands now.args.sheet.now;
   loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub spells {𝓁} : spells-given {𝓁, _}
+spells = record {
+  scan = λ now. spelling now.word.now now.left.now ≡ spelling now.args.letters.now now.args.value.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub chars {𝓁} : chars-given {𝓁, _}
+chars = record {
+  loop-c = λ now. now.out.old ++ charred now.c-iterator ≡ now.args.out.old ++ charred now.args.w.now;
 }

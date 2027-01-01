@@ -493,13 +493,32 @@ background_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 
 abbrev pub color_word : List ℕ
 color_word = (99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
 
+abbrev pub border_top_color_word : List ℕ
+border_top_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_right_color_word : List ℕ
+border_right_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_bottom_color_word : List ℕ
+border_bottom_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_left_color_word : List ℕ
+border_left_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+-- Whether a declaration's name is one of the four `border-color` properties.
+abbrev pub tinted : List Node → Bool
+tinted rest =
+  cond (names border_top_color_word rest) true
+    (cond (names border_right_color_word rest) true
+      (cond (names border_bottom_color_word rest) true (names border_left_color_word rest)))
+
 -- Whether a declaration can stay: its value is one that its property takes, or the property
 -- is none of these.
 abbrev pub fine : List Node → Bool
 fine rest =
   cond (names display_word rest) (cond (eqb (value rest) 0) false true)
     (cond (names font_size_word rest) (cond (eqb (pitch (past rest)).0 0) false true)
-    (cond (cond (names background_word rest) true (names color_word rest)) (cond (eqb (tint (past rest)).0 0) false true)
+    (cond (cond (names background_word rest) true (cond (names color_word rest) true (tinted rest))) (cond (eqb (tint (past rest)).0 0) false true)
     (cond (styles rest) (cond (eqb (lined rest) 0) false true)
       (cond (eqb (group rest) 0) true
         (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest))))))))
@@ -863,3 +882,60 @@ tones author out (e ∷ rest) links ours =
 abbrev pub colors : List Event → List Link → List Node → List ℕ
 colors tree links author =
   tones (ready author) [] tree links (winners tree links (ready author) color_word)
+
+-- The name of a side's `border-color`: 1 top, 2 right, 3 bottom, 4 left.
+abbrev pub color_of : ℕ → List ℕ
+color_of side =
+  cond (eqb side 1) border_top_color_word
+    (cond (eqb side 2) border_right_color_word
+      (cond (eqb side 3) border_bottom_color_word
+        (cond (eqb side 4) border_left_color_word [])))
+
+-- A border's color: (whether it is `currentcolor`, the color as red, green, blue and alpha).
+abbrev pub Dye : Type 0
+Dye = Bool × ℕ
+
+abbrev pub first_dye : List Dye → Dye
+first_dye [] = (true, 0)
+first_dye (d ∷ _) = d
+
+-- The border color of the element with an id, or `currentcolor` for none, with the color `own`.
+abbrev pub beside : List Dye → ℕ → ℕ → Dye
+beside out id own = cond (eqb id 0) (true, own) (first_dye (drop (id - 1) out))
+
+-- A border's color from what is declared, the parent's and the element's `color`. It is
+-- `currentcolor`, the element's own color, unless a color is declared; `inherit` takes the
+-- parent's, and a parent's `currentcolor` is inherited as the child's own color.
+abbrev pub dyed : ℕ × ℕ → Dye → ℕ → Dye
+dyed c parent own = cond (eqb c.0 1) (false, c.1) (cond (eqb c.0 30) (cond parent.0 (true, own) parent) (true, own))
+
+abbrev pub dye : List Node → List Dye → Event → List Link → List Best → ℕ → Dye
+dye author out e links ours own =
+  cond (is_start e) (dyed (stated author (first_best ours).2) (beside out (first_link links).0 own) own) (true, 0)
+
+abbrev pub dyes : List Node → List Dye → List Event → List Link → List Best → List ℕ → List Dye
+dyes author out [] links ours cs = []
+dyes author out (e ∷ rest) links ours cs =
+  dye author out e links ours (first_number cs)
+    ∷ dyes author (out ++ (dye author out e links ours (first_number cs) ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 cs)
+
+-- For each event of a tree, the color of a side's border of the element that starts there.
+-- `cs` are the tree's colors, from `colors`.
+abbrev pub hues : List Event → List Link → List Node → List ℕ → ℕ → List Dye
+hues tree links author cs side =
+  dyes (ready author) [] tree links (winners tree links (ready author) (color_of side)) cs
+
+-- Four numbers for an element's sides: top, right, bottom, left.
+abbrev pub Four : Type 0
+Four = ℕ × ℕ × ℕ × ℕ
+
+-- The colors of the four borders of each event's element.
+abbrev pub quads : List Dye → List Dye → List Dye → List Dye → List Four
+quads [] right bottom left = []
+quads (t ∷ top) right bottom left =
+  (t.1, (first_dye right).1, (first_dye bottom).1, (first_dye left).1) ∷ quads top (drop 1 right) (drop 1 bottom) (drop 1 left)
+
+-- The widths of the four borders of each box, in 64ths of a pixel.
+abbrev pub frames : List Box → List Four
+frames [] = []
+frames (b ∷ rest) = (b.5.0.2, b.5.1.2, b.5.2.2, b.5.3.2) ∷ frames rest

@@ -16,7 +16,8 @@ find = record {
 abbrev pub list {𝓁} : list-given {𝓁, _}
 list = record {
   loop-left = λ now.
-    (now.out ++ fills now.args.rects.now now.id now.left.now ≡ listed now.args.rects.now now.args.backgrounds.now)
+    (now.out ++ fills now.args.rects.now now.id now.left.now now.wide.now now.dyes.now
+      ≡ listed now.args.rects.now now.args.backgrounds.now now.args.widths.now now.args.colors.now)
     × (now.id + length now.left.now ≡ length now.args.backgrounds.now);
   loop-left-measure = λ now. length now.left;
 }
