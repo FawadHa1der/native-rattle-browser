@@ -11,8 +11,17 @@
 -- `Important` comes before `DeclEnd` when the value ends in `!important`. A piece that is
 -- passed on is wrapped in `Tok`. A declaration that isn't `name: value` gives nothing.
 --
--- What isn't here: every at-rule's block is read as rules, which is wrong for `@font-face` and
--- `@page`, whose blocks hold declarations. An at-rule inside a rule's block is skipped. `<!--`
+-- `declare` reads the value of a `style` attribute, which is a list of declarations with no
+-- block around it: it gives the declarations and then `RuleEnd`. A `}` that closes nothing
+-- doesn't end the list there. It is an error in the declaration that it is in, so `tame` first
+-- makes each such `}` a delimiter, which no value takes and which starts no declaration.
+--
+-- `Own n` is not written by this parser. It stands before the declarations of the `style`
+-- attribute of the element with the id `n`, in a list that gathers a page's attributes.
+--
+-- What isn't here: a declaration whose value has a `{}` block beside anything else is kept,
+-- and the standard now drops it. Every at-rule's block is read as rules, which is wrong for
+-- `@font-face` and `@page`, whose blocks hold declarations. An at-rule inside a rule's block is skipped. `<!--`
 -- and `-->` are skipped between rules at any depth, not only at the top.
 
 pub mod Lemmas
@@ -244,3 +253,14 @@ run stack mode (p ∷ rest) = (step stack mode p rest).1 ++ run (step stack mode
 
 abbrev pub parse : List Piece → List Node
 parse = run [] 0
+
+-- The pieces of a `style` attribute with each `}` that closes nothing made a delimiter.
+-- `stack` is what is open, as `nest` keeps it.
+abbrev pub tame : List ℕ → List Piece → List Piece
+tame stack [] = []
+tame stack (p ∷ rest) =
+  cond (cond (eqb (class p) 7) (eqb (length stack) 0) false) (Delim 125) p ∷ tame (nest stack (class p)) rest
+
+-- The declarations of a `style` attribute, from its value's pieces, and then `RuleEnd`.
+abbrev pub declare : List Piece → List Node
+declare pieces = run (11 ∷ []) 2 (tame [] pieces)

@@ -11,6 +11,9 @@ four values, and `border`, `border-top`, `border-right`, `border-bottom` and `bo
 color in any order. Many values are wrong on purpose, and a declaration with one must be ignored whole. The sheets
 also set `color`, which a border has when it has no color of its own, and `font-size`, for widths in em.
 
+Some elements have a `style` attribute with such declarations, which win over the sheet's of the same importance.
+A few attributes hold a `}` or a `{`, which must spoil only the declaration that they are in.
+
 For every element and each of its four sides, the spec's used border width, which is a whole number of pixels, its
 border style, and its border color must be what Chromium computes, and so must its `background-color`, which the
 sheets set with `currentcolor` and `inherit` too, and through `background` with one color.
@@ -30,6 +33,8 @@ def tree(counter, depth=0):
     attributes = {"data-n": str(counter[0])}
     if random.random() < 0.6:
         attributes["class"] = random.choice(["x", "y", "z", "x y"])
+    if random.random() < 0.3:
+        attributes["style"] = inline()
     children = [tree(counter, depth + 1) for _ in range(random.randint(1 if depth < 1 else 0, 2 if depth < 2 else 0))]
     return ("div", attributes, children)
 
@@ -94,6 +99,16 @@ def declaration():
     elif odd < 0.13:
         values = []
     return f"{name}: {' '.join(values)}"
+
+
+def inline():
+    """The value of a `style` attribute."""
+    parts = [declaration() + random.choice(["", "", "", " !important"]) for _ in range(random.randint(0, 3))]
+    odd = random.random()
+    if odd < 0.08:
+        parts.insert(random.randrange(len(parts) + 1), random.choice(["}", "color: red }", "{ color: red }", "} color: blue", "border: 2px solid !important }",
+                                                                       "div { color: red }", "@media x { } color: blue", "color: (}) red", "color"]))
+    return random.choice(["; ", ";", " ; "]).join(parts) + random.choice(["", "", ";", " "])
 
 
 def sheet():
@@ -175,7 +190,7 @@ with tempfile.TemporaryDirectory() as folder:
         spec = (crates / crate / "specs/Lib.antt").read_text().replace("pub mod Lemmas\n", "")
         for old, new in (("Rattle.ascii.specs", "Spec.Ascii"), ("Rattle.tokenizer.types", "Spec.Types"), ("Rattle.css.types", "Spec.Pieces"),
                          ("Rattle.selector.types", "Spec.Parts"), ("Rattle.sheet.types", "Spec.Nodes"),
-                         ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.cascade.specs", "Spec.Cascade"),
+                         ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.css.specs", "Spec.Css"), ("Rattle.sheet.specs", "Spec.Sheet"), ("Rattle.cascade.specs", "Spec.Cascade"),
                          ("Rattle.values.specs", "Spec.Values"), ("Rattle.shorthand.specs", "Spec.Shorthand")):
             spec = spec.replace(old, new)
         (source / f"{module}.antt").write_text(spec)
@@ -191,7 +206,7 @@ with tempfile.TemporaryDirectory() as folder:
             flatten(("html", {}, [("body", {}, [node])]), listed, ids)
             maps.append(ids)
             # The 7 in front keeps an empty result from printing as a bare `[]`.
-            terms.append(f"(7 ∷ case ({' ∷ '.join(listed)} ∷ []) (parse (pieces {number(css)})))")
+            terms.append(f"(7 ∷ styled ({' ∷ '.join(listed)} ∷ []) (parse (pieces {number(css)})))")
         (source / "Cases.antt").write_text(f"""from Prim.Native.Nat use ℕ, ◌+◌
 from native.Bool use eqb
 from std.Bool use Bool, cond
@@ -202,6 +217,7 @@ from Spec.Dom use links
 from Spec.Css use tokenize as pieces
 from Spec.Sheet use parse
 from Spec.Style use fonts, rims, lines, colors, hues, backgrounds, Dye
+from Spec.Cascade use inline
 from Spec.Values use Length
 
 agent : List Node
@@ -227,6 +243,10 @@ case : List Event → List Node → List ℕ
 case tree author =
   side tree author 1 ++ side tree author 2 ++ side tree author 3 ++ side tree author 4
     ++ backgrounds tree (links tree) author (colors tree (links tree) author)
+
+-- The author's style is the sheet and then the tree's `style` attributes.
+styled : List Event → List Node → List ℕ
+styled tree sheet = case tree (sheet ++ inline tree)
 
 pub cases : List (List ℕ)
 cases = [ {", ".join(terms)} ]

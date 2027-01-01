@@ -1,7 +1,8 @@
 //! Reads an HTML document from its input and writes a picture of it, 800 pixels by 600.
 //!
 //! It runs the proved crates in a row: UTF-8 decoding, newline normalization, the tokenizer, tree
-//! construction, the CSS tokenizer and parser on the text of the document's `style` elements,
+//! construction, the CSS tokenizer and parser on the text of the document's `style` elements
+//! and on its `style` attributes,
 //! computed style, layout of blocks and lines of text, the display list and the raster. What is proved of this file
 //! itself is that it can't crash or touch memory that isn't its own. That it finds the style
 //! sheets and writes the image in the form below is tested, not proved.
@@ -96,7 +97,8 @@ fn picture(bytes: &[u8]) -> Vec<u8> {
     let tree = tree::build(events.as_slice());
     let links = dom::links(tree.as_slice());
     let ua = sheet::parse(css::tokenize(utf8::decode(UA).as_slice()).as_slice());
-    let author = sheet::parse(css::tokenize(sheets(tree.as_slice()).as_slice()).as_slice());
+    let mut author = sheet::parse(css::tokenize(sheets(tree.as_slice()).as_slice()).as_slice());
+    author.extend_from_slice(cascade::inline(tree.as_slice()).as_slice());
     let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
     let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
     let rects = layout::layout(WIDTH * 64, tree.as_slice(), boxes.as_slice(), fonts.as_slice());

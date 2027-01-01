@@ -53,9 +53,11 @@ WANT = {
 # the text's color, 12 of padding and a line of 20, so 52 high, and its text starts at 36,36. After its margin of 20
 # the warning is at y 92: a border of 5, 16 on the left, and a line, so 30 high, with no background. The rule is at
 # y 122: its top border has a width and no style, so there is none, and its bottom border of 2 is under 20 of height.
-# The last block is at y 144, 228 wide and 46 high with borders of 2, 8, 14 and 20; its left border is half black.
-INK, ORANGE, SAND, RED, GREEN, PURE_BLUE, SHADE = (
-    (38, 70, 83), (231, 111, 81), (233, 196, 106), (255, 0, 0), (0, 128, 0), (0, 0, 255), (122, 119, 115))
+# The next block is at y 144, 228 wide and 46 high with borders of 2, 8, 14 and 20; its left border is half black.
+# The last block has a `style` attribute, which wins over its class's rule: after a margin of 10 it is at y 200, 54
+# wide and 14 high with a black border of 2 around teal.
+INK, ORANGE, SAND, RED, GREEN, PURE_BLUE, SHADE, TEAL = (
+    (38, 70, 83), (231, 111, 81), (233, 196, 106), (255, 0, 0), (0, 128, 0), (0, 0, 255), (122, 119, 115), (0, 128, 128))
 BORDERS = {
     (19, 19): PAPER, (20, 20): INK, (23, 23): INK, (24, 24): WHITE, (400, 21): INK, (400, 67): WHITE, (400, 68): INK, (400, 71): INK,
     (400, 72): PAPER, (779, 40): INK, (775, 40): WHITE, (780, 40): PAPER, (21, 40): INK,
@@ -65,6 +67,8 @@ BORDERS = {
     (100, 144): RED, (100, 145): RED, (100, 146): PAPER, (100, 160): PAPER, (244, 160): GREEN, (240, 160): GREEN, (239, 160): PAPER,
     (248, 160): PAPER, (100, 175): PAPER, (100, 176): PURE_BLUE, (100, 189): PURE_BLUE, (100, 190): PAPER, (30, 160): SHADE,
     (39, 160): SHADE, (40, 160): PAPER,
+    (30, 199): PAPER, (21, 201): BLACK, (30, 205): TEAL, (71, 205): TEAL, (73, 205): BLACK, (74, 205): PAPER, (30, 213): BLACK,
+    (30, 214): PAPER, (400, 205): PAPER,
 }
 wrong = 0
 for name, want in (("sample.html", WANT), ("borders.html", BORDERS)):

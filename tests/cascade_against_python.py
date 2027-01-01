@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory() as folder:
         for old, new in (("Rattle.ascii.specs", "Spec.Ascii"), ("Rattle.tokenizer.specs.Entities", "Spec.Entities"),
                          ("Rattle.tokenizer.types", "Spec.Types"), ("Rattle.css.types", "Spec.Pieces"),
                          ("Rattle.selector.types", "Spec.Parts"), ("Rattle.sheet.types", "Spec.Nodes"),
-                         ("Rattle.selector.specs", "Spec.Selector")):
+                         ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.css.specs", "Spec.Css"), ("Rattle.sheet.specs", "Spec.Sheet")):
             spec = spec.replace(old, new)
         (source / f"{module}.antt").write_text(spec)
     modules = ("Types", "Pieces", "Parts", "Nodes", "Ascii", "Entities", "Tokenizer", "Tree", "Dom", "Css", "Sheet", "Selector",

@@ -179,6 +179,7 @@ fn class(n: Node) -> u8
         Node::Important => 10,
         Node::DeclEnd => 11,
         Node::AtRule => 0,
+        Node::Own(_) => 12,
     }
 }
 
@@ -258,7 +259,35 @@ fn act(depth: usize, mode: u8, n: Node, rest: &[Node], property: &[u8]) -> u8
     if k == 5 || k == 6 {
         return 5;
     }
+    if k == 12 {
+        return 6;
+    }
     0
+}
+
+fn own(n: Node) -> u32
+    ensures { result ≡ specs.own n }
+{
+    match n {
+        Node::Own(id) => id,
+        _ => 0,
+    }
+}
+
+fn only(tree: &[Event], id: u32) -> Vec<u32>
+    ensures { result ≡ specs.only tree.now 0 id }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut at: usize = 0;
+    for &_e in tree {
+        at += 1;
+        if at == id as usize {
+            out.push(16777217);
+        } else {
+            out.push(0);
+        }
+    }
+    out
 }
 
 fn blanks(tree: &[Event]) -> Vec<Best>
@@ -307,6 +336,11 @@ pub fn winners(tree: &[Event], links: &[Link], sheet: &[Node], property: &[u8]) 
         if a == 5 {
             mode = 0;
         }
+        if a == 6 {
+            let marked = only(tree, own(n));
+            ws = marked;
+            mode = 2;
+        }
         if class(n) == 7 {
             depth += 1;
         } else if class(n) == 8 && depth > 0 {
@@ -315,6 +349,130 @@ pub fn winners(tree: &[Event], links: &[Link], sheet: &[Node], property: &[u8]) 
         left = rest;
     }
     best
+}
+
+fn ekind(e: Event) -> u8
+    ensures { result ≡ specs.ekind e }
+{
+    match e {
+        Event::StartTag => 1,
+        Event::Attribute => 2,
+        Event::Letter(_) => 3,
+        Event::Value(_) => 4,
+        Event::TagDone => 5,
+        Event::EndTag => 5,
+        Event::Text(_) => 5,
+        _ => 0,
+    }
+}
+
+fn ecode(e: Event) -> u32
+    ensures { result ≡ specs.ecode e }
+{
+    match e {
+        Event::Letter(c) => c,
+        Event::Value(c) => c,
+        _ => 0,
+    }
+}
+
+fn called(name: &[u8], rest: &[Event]) -> bool
+    ensures { result ≡ specs.called name.now rest.now }
+{
+    let mut word = name;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else {
+            let Some((&e, _)) = left.split_first() else { return true };
+            return ekind(e) != 3;
+        };
+        let Some((&e, others)) = left.split_first() else { return false };
+        if ekind(e) != 3 {
+            return false;
+        }
+        if ecode(e) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn seek(rest: &[Event]) -> &[Event]
+    ensures { result.now ≡ specs.seek rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return &[] };
+        if ekind(e) == 5 || ekind(e) == 1 {
+            return &[];
+        }
+        if ekind(e) == 2 && called(b"style", others) {
+            return others;
+        }
+        left = others;
+    }
+}
+
+fn unnamed(rest: &[Event]) -> &[Event]
+    ensures { result.now ≡ specs.unnamed rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return left };
+        if ekind(e) != 3 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn text(rest: &[Event]) -> Vec<u32>
+    ensures { result ≡ specs.text rest.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut left = rest;
+    while let Some((&e, others)) = left.split_first() {
+        if ekind(e) != 4 {
+            return out;
+        }
+        out.push(ecode(e));
+        left = others;
+    }
+    out
+}
+
+fn owned(id: usize, rest: &[Event], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.owned id rest.now }
+{
+    let found = seek(rest);
+    if found.is_empty() {
+        return;
+    }
+    if id > 4294967295 {
+        return;
+    }
+    out.push(Node::Own(id as u32));
+    let value = text(unnamed(found));
+    let pieces = css::tokenize(value.as_slice());
+    out.extend_from_slice(sheet::declare(pieces.as_slice()).as_slice());
+}
+
+/// A tree's `style` attributes as declarations, as `specs.inline` says: put them after the author's sheet.
+pub fn inline(tree: &[Event]) -> Vec<Node>
+    ensures { result ≡ specs.inline tree.now }
+{
+    let mut out: Vec<Node> = Vec::new();
+    let mut at: usize = 0;
+    let mut left = tree;
+    while let Some((&e, rest)) = left.split_first() {
+        at += 1;
+        if ekind(e) == 1 {
+            owned(at, rest, &mut out);
+        }
+        left = rest;
+    }
+    out
 }
 
 #[test]

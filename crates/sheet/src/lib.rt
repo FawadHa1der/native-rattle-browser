@@ -22,6 +22,8 @@ pub enum Node {
     AtRule,
     AtBlock,
     AtDone,
+    /// Before the declarations of the `style` attribute of the element with this id. `parse` never gives it.
+    Own(u32),
 }
 
 fn lower(c: u32) -> u32
@@ -548,6 +550,40 @@ pub fn parse(pieces: &[Piece]) -> Vec<Node>
     let mut stack: Vec<u8> = Vec::new();
     let mut mode: u8 = 0;
     let mut left = pieces;
+    while let Some((&p, rest)) = left.split_first() {
+        mode = step(&mut stack, mode, p, rest, &mut out);
+        left = rest;
+    }
+    finish(stack.as_slice(), mode, &mut out);
+    out
+}
+
+fn tame(pieces: &[Piece]) -> Vec<Piece>
+    ensures { result ≡ specs.tame [] pieces.now }
+{
+    let mut out: Vec<Piece> = Vec::new();
+    let mut stack: Vec<u8> = Vec::new();
+    for &p in pieces {
+        if class(p) == 7 && stack.len() == 0 {
+            out.push(Piece::Delim(125));
+        } else {
+            out.push(p);
+        }
+        nest(&mut stack, class(p));
+    }
+    out
+}
+
+/// Parses the declarations of a `style` attribute from its value's tokens. `RuleEnd` follows them.
+pub fn declare(pieces: &[Piece]) -> Vec<Node>
+    ensures { result ≡ specs.declare pieces.now }
+{
+    let tamed = tame(pieces);
+    let mut out = Vec::new();
+    let mut stack: Vec<u8> = Vec::new();
+    stack.push(11);
+    let mut mode: u8 = 2;
+    let mut left = tamed.as_slice();
     while let Some((&p, rest)) = left.split_first() {
         mode = step(&mut stack, mode, p, rest, &mut out);
         left = rest;

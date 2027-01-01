@@ -12,10 +12,10 @@ lays out its blocks and its text, and paints background colors and the text into
 | `crates/tokenizer` | WebCore `HTMLTokenizer` | HTML tags, attributes, comments, DOCTYPE, all 2,231 named and the numeric character references, and the text of title, textarea, style, script and the like. Not yet: `<!--` inside a script, and SVG or MathML content |
 | `crates/tree` | WebCore `HTMLTreeBuilder` | The document's tree, in document order: void elements, the end tags that p, li, dd, dt and option leave out, and an end tag's search for its element. Not yet: html, head and body where the page leaves them out, tables, forms, and the adoption agency for `<b><i></b>` |
 | `crates/css` | WebCore `CSSTokenizer` | The CSS tokenizer and its input preprocessing: identifiers, functions, URLs, strings, numbers, escapes and comments |
-| `crates/sheet` | WebCore `CSSParser` | A style sheet's rules, at-rules and declarations, with `!important`. Not yet: declarations inside `@font-face` and `@page`, and at-rules inside a rule |
+| `crates/sheet` | WebCore `CSSParser` | A style sheet's rules, at-rules and declarations, with `!important`, and the declarations of a `style` attribute. Not yet: declarations inside `@font-face` and `@page`, at-rules inside a rule, and the newer rule that drops a declaration with a `{}` block beside other things in its value |
 | `crates/dom` | WebCore `ContainerNode` links | Each element's parent and the element before it |
 | `crates/selector` | WebCore `CSSSelectorParser`, `SelectorChecker` | Reading a selector list, and marking the elements that it matches: types, `*`, ids, classes, the seven attribute tests, the four combinators, `:root` and `:first-child`. Not yet: the other pseudo-classes, pseudo-elements, namespaces |
-| `crates/cascade` | WebCore `StyleResolver`, `ElementRuleCollector` | Which declaration of a property wins for each element: `!important`, then specificity, then order. Not yet: rules inside `@media` and other at-rules, a user-agent sheet, the `style` attribute |
+| `crates/cascade` | WebCore `StyleResolver`, `ElementRuleCollector` | Which declaration of a property wins for each element: `!important`, then specificity, then order. A page's `style` attributes are gathered and win over its sheet's rules of the same importance. Not yet: rules inside `@media` and other at-rules |
 | `crates/shorthand` | WebCore `CSSPropertyParser` shorthands | `margin`, `padding`, a `background` that is one color, and the borders' shorthands, `border`, `border-top` and the like, `border-width`, `border-style` and `border-color`, written out as the properties they stand for. Not yet: every other shorthand |
 | `crates/style` | WebCore `StyleBuilder`, `html.css` | Each element's computed `display`, from `ua.css` for HTML's elements and the author's sheet, its `width`, `height`, margins and paddings, the widths, styles and colors of its borders, its `background-color` and its `color`, with `inherit`, `initial`, `unset`, `revert` and `currentcolor`. Declarations that aren't valid are dropped before the cascade. Its `font-size`, from lengths, percentages, em, rem and the keywords, which lengths in em and rem go by. The sizes, margins and paddings that `ua.css` gives `body`, `p`, `blockquote`, `figure`, the lists and the headings stand where the author says nothing. Not yet: `pre` and the other elements with a font of their own, every other property |
 | `crates/layout` | WebCore `RenderBlockFlow`, line layout | Where each block is and how big: widths that fill or are given, `auto` margins, percentages, heights from the children. Borders take their room beside the paddings. Top and bottom margins collapse: between blocks, into a parent, and through empty blocks; not around a `flow-root`. Text in lines: spaces collapse, and a line breaks at a space. Each character is set at its font size, three quarters of it wide, the characters of a line sit on one baseline, and the line is as high as its largest font asks. Not yet: negative margins, the exact top of an empty block whose margins collapse with its parent's, fonts, so every character is 12px by 20px, inline boxes, `white-space`, `text-align`, `br`, floats, positioning, tables, flex, grid |
@@ -50,7 +50,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 202 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 218 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:
@@ -87,7 +87,7 @@ python3 tests/outline_prints.py bazel-bin/crates/outline/outline   # compares th
 
 bazel build //crates/picture
 bazel-bin/crates/picture/picture < tests/picture/sample.html > sample.ppm   # tests/picture/sample.png is this picture
-python3 tests/picture_paints.py bazel-bin/crates/picture/picture   # checks 58 of its pixels, and 44 of tests/picture/borders.html
+python3 tests/picture_paints.py bazel-bin/crates/picture/picture   # checks 58 of its pixels, and 53 of tests/picture/borders.html
 ```
 
 Two things are slow, and neither is wrong: each `&` reads the whole table of names, and each tag reads every open

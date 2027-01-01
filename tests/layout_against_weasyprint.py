@@ -142,7 +142,7 @@ with tempfile.TemporaryDirectory() as folder:
         spec = (crates / crate / "specs/Lib.antt").read_text().replace("pub mod Lemmas\n", "")
         for old, new in (("Rattle.ascii.specs", "Spec.Ascii"), ("Rattle.tokenizer.types", "Spec.Types"), ("Rattle.css.types", "Spec.Pieces"),
                          ("Rattle.selector.types", "Spec.Parts"), ("Rattle.sheet.types", "Spec.Nodes"),
-                         ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.cascade.specs", "Spec.Cascade"),
+                         ("Rattle.selector.specs", "Spec.Selector"), ("Rattle.css.specs", "Spec.Css"), ("Rattle.sheet.specs", "Spec.Sheet"), ("Rattle.cascade.specs", "Spec.Cascade"),
                          ("Rattle.values.specs", "Spec.Values"), ("Rattle.shorthand.specs", "Spec.Shorthand"),
                          ("Rattle.style.specs", "Spec.Style")):
             spec = spec.replace(old, new)

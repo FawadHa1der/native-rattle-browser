@@ -6,6 +6,15 @@ Usage: sheet_against_tinycss2.py RATTLE_REPOSITORY ANTT_BINARY [COUNT], with tin
 Every at-rule's block is parsed as rules on both sides, as the spec does. tinycss2 gives blocks, not `)`, `]` and `}`,
 so those are left out of the pieces that are compared, and so is whitespace at the ends of a selector or a value.
 The inputs have no `<!--` and no at-rule that a rule's block would hold, which the spec says it treats apart.
+
+Each input with no `@` is also read as the value of a `style` attribute: the spec's `declare` must give the
+declarations of tinycss2's `parse_declaration_list`, and nothing else, whatever `{` and `}` the value holds. There
+a `}` that closes nothing stays in the spec's value as a delimiter, and tinycss2 marks it as an error, so it is left
+out of what is compared.
+
+One thing is left out on purpose. The standard now drops a declaration whose value has a `{}` block beside anything
+else, and tinycss2 does; the spec keeps it, as the standard of 2019 did, and no property that the engine reads takes
+such a value. So the spec's declarations with a `{}` block beside other pieces aren't compared.
 """
 import json, pathlib, random, re, subprocess, sys, tempfile
 import tinycss2
@@ -60,6 +69,22 @@ def flatten(nodes):
 
     walk(nodes)
     return out
+
+
+def blocked(value):
+    """Whether a value's pieces hold a `{}` block that isn't at the top, or isn't all of the value."""
+    value = [piece for piece in value if piece[0] != "Space"]
+    depth, first, last = [], None, None
+    for index, (name, _) in enumerate(value):
+        if name in ("OpenCurly", "OpenParen", "OpenSquare", "FunctionEnd"):
+            if name == "OpenCurly" and not depth and first is None:
+                first = index
+            depth.append({"OpenCurly": "CloseCurly", "OpenSquare": "CloseSquare"}.get(name, "CloseParen"))
+        elif depth and name == depth[-1]:
+            depth.pop()
+            if not depth and last is None and first is not None:
+                last = index
+    return first is not None and (first != 0 or last not in (None, len(value) - 1))
 
 
 def expected_rules(rules):
@@ -156,7 +181,9 @@ def rules_of(nodes, at=0, nested=False):
                         important = True
                     at += 1
                 at += 1
-                declarations.append((name, strip(tokens_of(value)), important))
+                # A `}` that closes nothing is a delimiter in an attribute, and an error that tinycss2 leaves out.
+                if not blocked(value):
+                    declarations.append((name, strip([token for token in tokens_of(value) if token != ("literal", "}")]), important))
             at += 1
             out.append(("rule", strip(tokens_of(held)), declarations))
         else:
@@ -187,7 +214,9 @@ def nodes_of(text):
     return out
 
 
-inputs = []
+# A few inputs by hand, for blocks in values and for a `}` that closes nothing, and then random ones.
+inputs = ["x{a:b{c:d};e:f}", "x{a:b{c:d}}", "x{a:{c:d};e:f}", "x{a:b{c:d}y;e:f}", "a:b{c:d};e:f", "a:b}c;e:f", "a:b!important};e:f",
+          "a:b!important}", "a:b;}c:d;e:f", "}a:b", "a:(});c:d", "a:b} div{c:d}", "a:{c:d} ;e:f", "a:({});e:f"][:count]
 while len(inputs) < count:
     text = "".join(random.choice(pieces) for _ in range(random.randint(1, 10)))
     # An at-rule inside a rule's block: the spec skips it, and tinycss2 reads on.
@@ -219,11 +248,12 @@ with tempfile.TemporaryDirectory() as folder:
     (source / "Lib.antt").write_text("".join(f"pub mod {m}\n" for m in ("Pieces", "Nodes", "Ascii", "Css", "Sheet", "Cases")))
     for first in range(0, count, 100):
         # The `Dropped` in front keeps an empty result from printing as a bare `[]`.
-        terms = ", ".join("(Dropped ∷ parse (tokenize (" + "".join(f"{ord(c)} ∷ " for c in text) + "[])))"
-                          for text in inputs[first:first + 100])
+        # The second term of each input reads it as an attribute, and is written as a rule with no selector.
+        terms = ", ".join(f"(Dropped ∷ parse (tokenize ({number})))" + f", (Dropped ∷ Rule ∷ Block ∷ declare (tokenize ({number})))"
+                          for number in ("".join(f"{ord(c)} ∷ " for c in text) + "[]" for text in inputs[first:first + 100]))
         (source / "Cases.antt").write_text(
-            "from std.List use List, [], ◌∷◌\nfrom Spec.Nodes use Node, Dropped\nfrom Spec.Css use tokenize\n"
-            f"from Spec.Sheet use parse\n\npub cases : List (List Node)\ncases = [ {terms} ]\n")
+            "from std.List use List, [], ◌∷◌\nfrom Spec.Nodes use Node, Dropped, Rule, Block\nfrom Spec.Css use tokenize\n"
+            f"from Spec.Sheet use parse, declare\n\npub cases : List (List Node)\ncases = [ {terms} ]\n")
         done = subprocess.run([antt, "nf", "--whole", "--step-limit", "4000000000", source / "Cases.antt", "cases"],
                               capture_output=True, text=True)
         if done.returncode:
@@ -240,13 +270,23 @@ for number, char in enumerate(output):
         depth -= 1
         if depth == 0:
             lists.append(output[at + 1 : number])
-wrong = 0
-for text, printed in zip(inputs, lists, strict=True):
+wrong, attributes, inside = 0, 0, 0
+for text, printed, attribute in zip(inputs, lists[::2], lists[1::2], strict=True):
     found = rules_of(nodes_of(printed))[0]
     if found != expected(text):
         wrong += 1
         print(f"{text!r}\n  spec     {found}\n  tinycss2 {expected(text)}")
+    if "@" not in text:
+        found = rules_of(nodes_of(attribute))[0]
+        want = [("rule", [], [(d.name, strip(flatten(d.value)), d.important)
+                              for d in tinycss2.parse_declaration_list(text, skip_comments=True, skip_whitespace=True) if d.type == "declaration"])]
+        attributes += 1
+        inside += len(want[0][2])
+        if found != want:
+            wrong += 1
+            print(f"as an attribute, {text!r}\n  spec     {found}\n  tinycss2 {want}")
 rules = sum(len(expected(text)) for text in inputs)
 declarations = sum(len(rule[2]) for text in inputs for rule in expected(text) if rule[0] == "rule")
 sys.exit(f"{wrong} of {count} inputs differ") if wrong else print(
-    f"{count} inputs give tinycss2's rules: {rules} rules at the top, with {declarations} declarations")
+    f"{count} inputs give tinycss2's rules: {rules} rules at the top, with {declarations} declarations; "
+    f"and {attributes} of them as attributes, with {inside} declarations")

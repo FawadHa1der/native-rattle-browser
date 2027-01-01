@@ -2,11 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.sheet.crate.given use
-    at_ends-given, declares-given, has_rule-given, parse-given, solid-given, spelled-given, unspace-given
+    at_ends-given, declare-given, tame-given, declares-given, has_rule-given, parse-given, solid-given, spelled-given, unspace-given
 from Rattle.sheet.specs use
-    at_ends as ended, declares as declared, has_rule as had_rule, parse as parsed, run, solid as solid_of,
+    at_ends as ended, declare as declaring, tame as tamed, declares as declared, has_rule as had_rule, parse as parsed, run, solid as solid_of,
     spelled as spelt, unspace as unspaced
-from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
 abbrev pub unspace {𝓁} : unspace-given {𝓁, _}
 unspace = record {
@@ -45,5 +45,16 @@ at_ends = record {
 abbrev pub parse {𝓁} : parse-given {𝓁, _}
 parse = record {
   loop-left = λ now. now.out ++ run now.stack now.mode now.left.now ≡ parsed now.args.pieces.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub tame {𝓁} : tame-given {𝓁, _}
+tame = record {
+  loop-p = λ now. now.out ++ tamed now.stack now.p-iterator ≡ tamed [] now.args.pieces.now;
+}
+
+abbrev pub declare {𝓁} : declare-given {𝓁, _}
+declare = record {
+  loop-left = λ now. now.out ++ run now.stack now.mode now.left.now ≡ declaring now.args.pieces.now;
   loop-left-measure = λ now. length now.left;
 }
