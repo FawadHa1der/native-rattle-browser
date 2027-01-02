@@ -13,7 +13,8 @@ borders.
 Chromium gives an element without a background or a border the boxes of its pieces of text, so the pages give every
 such element a background. Boxes that are next to each other on a line are compared as one, a box with no width is
 left out on both sides, and a box that starts above the page is compared from the page's top, which is where the
-spec keeps it. An element with a block inside it is left out: the spec gives it no boxes yet.
+spec keeps it. An element with a block inside it has boxes before the block and after it; Chromium lists one more
+around the block, for which it paints nothing, and that one is left out.
 """
 import ast, base64, json, os, pathlib, re, subprocess, sys, tempfile
 
@@ -36,17 +37,6 @@ else:
     sheets, pages = ast.literal_eval("\n".join(lines))
     inputs = inputs + [(node, sheets[which]) for node, which in pages]
 verbose = os.environ.get("INLINE_CASES")
-
-
-def holds_block(node, inside, out):
-    """The numbers of the `span` and `b` elements that have a `div` inside them."""
-    if isinstance(node, str):
-        return
-    name, attributes, children = node
-    if name == "div":
-        out.update(inside)
-    for child in children:
-        holds_block(child, inside + [int(attributes.get("data-n", 0))] if name in ("span", "b") else inside, out)
 
 
 output, maps = "", []
@@ -131,10 +121,6 @@ for (node, css), ids, printed, want in zip(inputs, maps, lists, wants, strict=Tr
         return out
     wanted = {int(k): [clip(r) for r in merged(v) if r[2]] for k, v in want.items()}
     wanted = {k: v for k, v in wanted.items() if v}
-    skipped = set()
-    holds_block(node, [], skipped)
-    found = {k: v for k, v in found.items() if k not in skipped}
-    wanted = {k: v for k, v in wanted.items() if k not in skipped}
     boxes += sum(len(v) for v in found.values()); split += sum(len(v) > 1 for v in found.values()); elements += len(found)
     alike = found.keys() == wanted.keys() and all(len(found[k]) == len(wanted[k]) and all(abs(a - b) <= 0.1 for fa, fb in zip(found[k], wanted[k]) for a, b in zip(fa, fb)) for k in found)
     wrong += not alike

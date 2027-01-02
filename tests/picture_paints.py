@@ -85,6 +85,12 @@ INLINE = {
     (20, 78): ORANGE, (20, 90): SAND, (19, 90): PAPER, (193, 90): SAND, (194, 90): ORANGE, (195, 90): ORANGE, (196, 90): PAPER,
     (100, 101): ORANGE, (100, 102): PAPER,
     (79, 160): PAPER, (80, 160): TEAL, (223, 161): TEAL, (224, 160): PAPER, (100, 162): PAPER, (81, 141): PAPER,
+    # The last block is at y 200, and its `span` has a block inside it. The part before the block starts after `aa `,
+    # at 56, and ends with `bb` at 88, with no right border. Nothing is painted around the block, which is the line
+    # at 220. The part after it is the line at 240: `cc`, 6 of padding and the right border, with no left border.
+    (57, 210): ORANGE, (60, 210): SAND, (89, 210): PAPER, (57, 199): ORANGE, (57, 197): PAPER,
+    (100, 230): PAPER, (57, 230): PAPER, (19, 250): PAPER, (20, 250): SAND, (45, 250): SAND, (50, 250): ORANGE, (52, 250): PAPER,
+    (30, 261): ORANGE, (30, 262): PAPER, (30, 239): ORANGE,
 }
 wrong = 0
 for name, want in (("sample.html", WANT), ("borders.html", BORDERS), ("inline.html", INLINE)):
