@@ -503,6 +503,23 @@ BUGS = [
     ('layout', '        heights = sizes_from(heights, 1);\n', '', "the line heights don't move on"),
     ('layout', 'minus(plus(r.2, told.0), ascent(size))', 'plus(r.2, minus(told.0, ascent(size)))', 'no character starts above its line'),
     ('layout', '    let flowed = flow(view.0, view.1, tree, boxes, fonts, leads);', '    let flowed = flow(view.0, view.1, tree, boxes, fonts, fonts);', 'font sizes are taken for line heights'),
+    ('layout', '        Event::Name(c) => c,', '        Event::Name(c) => 0,', "no event is a letter of a tag's name"),
+    ('layout', '        Some((&e, _)) => named(e),\n        None => 0,', '        Some((&e, _)) => named(e),\n        None => 98,', 'the end of the events reads as a `b`'),
+    ('layout', '    if letter(rest) == 98 {', '    if letter(rest) == 99 {', "a `cr` element breaks lines and a `br` doesn't"),
+    ('layout', '        if letter(events_from(rest, 1)) == 114 {', '        if letter(events_from(rest, 1)) == 115 {', 'a `bs` element breaks lines'),
+    ('layout', '        if letter(events_from(rest, 1)) == 114 {', '        if letter(events_from(rest, 0)) == 114 {', 'the second letter of `br` is read from the first'),
+    ('layout', '            return letter(events_from(rest, 2)) == 0;', '            return true;', 'every element whose name starts with `br` breaks lines'),
+    ('layout', '            if breaks(others) {\n                return n;\n            }\n', '', 'a word goes on past a `br`'),
+    ('layout', '    if p.0 == 3 || b.0 == 1 {\n        return false;\n    }\n    breaks(rest)', '    if p.0 == 3 {\n        return false;\n    }\n    breaks(rest)', 'a `br` with `display: none` breaks the line'),
+    ('layout', '    if p.0 == 3 || b.0 == 1 {\n        return false;\n    }\n    breaks(rest)', '    if b.0 == 1 {\n        return false;\n    }\n    breaks(rest)', 'a `br` inside a hidden element breaks the line'),
+    ('layout', '    (at.0, at.1, at.2, at.3, 0, both(at.5, strut), true)', '    (at.0, at.1, at.2, at.3, 0, at.5, true)', 'a line with only a `br` has no height'),
+    ('layout', '    (at.0, at.1, at.2, at.3, 0, both(at.5, strut), true)', '    (at.0, at.1, at.2, at.3, 0, both(at.5, strut), false)', 'a `br` on an empty line makes no line'),
+    ('layout', '    let at = based(pen);\n    (at.0, at.1, at.2, at.3, 0, both', '    let at = pen;\n    (at.0, at.1, at.2, at.3, 0, both', 'a `br` forgets the margin that waits'),
+    ('layout', '            relay(stack, view, true, plus(pen.0, pen.4));\n            stack.push((3, id', '            relay(stack, view, false, plus(pen.0, pen.4));\n            stack.push((3, id', "a `br` doesn't make its block's top known"),
+    ('layout', '            return (flush(open), (0, 0, 0, 0, 0), shut(p, open));', '            return (open, (0, 0, 0, 0, 0), shut(p, open));', 'a `br` leaves its line open'),
+    ('layout', '            return (flush(open), (0, 0, 0, 0, 0), shut(p, open));', '            return (flush(open), (0, 0, 0, 0, 0), shut(p, pen));', 'a `br` tells of the line as it was before'),
+    ('layout', '            let open = lined(pen, chain(all, tall, p));', '            let open = lined(pen, rise(size, lead));', "a `br`'s own font size and line height count"),
+    ('layout', '            stack.push((3, id, 0, 0, 0, 0, (0, 0, 4000000000, 0), 0, 0, 0, 0, 0));\n            return (flush(open)', '            stack.push((2, id, 0, 0, 0, 0, (0, 0, 4000000000, 0), 0, 0, 0, 0, 0));\n            return (flush(open)', 'a `br` is left open as an inline element'),
 ]
 
 

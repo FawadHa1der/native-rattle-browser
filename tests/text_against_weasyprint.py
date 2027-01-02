@@ -17,6 +17,8 @@ lines after a hyphen and the like, no element with `display: none` in the middle
 no styles but `font-size` on `span` and `b`, and no `span` or `b` without a word in it: WeasyPrint gives an empty one a line of
 its own, which CSS 2.1, section 9.4.2, says has no height.
 
+The trees have `br` elements too, after text, between words, at the start of a block and two in a row.
+
 The sheets also set `text-align` to `left`, `right`, `center`, `start` and `end`, to the keywords that every
 property takes and to values that it doesn't take, on blocks and on their ancestors, from which it is inherited.
 
@@ -80,6 +82,9 @@ def tree(counter, depth=0, inline=False):
     children = []
     for _ in range(random.randint(0 if depth else 1, 4 if depth < 3 else 2)):
         kind = random.random()
+        if random.random() < 0.12:
+            # A line break, and sometimes two, which leave an empty line.
+            children += [("br", {"data-n": "0"}, [])] * random.choice([1, 1, 1, 2])
         if kind < 0.5:
             children.append(words())
         elif kind < 0.75 and depth < 4:
@@ -105,8 +110,10 @@ def length():
     return random.choice(["30px", "60px", "100px", "150px", "200px", "333px", "500px", "10%", "25%", "50%", "80%", "7em", "auto"])
 
 
-def sheet():
+def sheet(aligned):
     out = ".hid { display: none }\n"
+    if random.random() < 0.08:
+        out += "br { display: none }\n"
     for _ in range(random.randint(0, 4)):
         selector = random.choice(["div", "div div", ".x", ".y", ".z", "div > div", "div.x", "div + div"])
         name = random.choice(["width", "width", "padding-left", "padding", "margin-left", "margin", "margin", "margin-top", "margin-bottom",
@@ -124,7 +131,7 @@ def sheet():
         sizes = (["8px", "12px", "20px", "24px", "32px", "16px", "x-large", "xx-large", "medium", "28px", "40px"]
                  if chromium else ["8px", "12px", "20px", "24px", "32px", "150%", "75%", "0.5em", "2em", "1.2em", "13px", "16px"])
         out += f"{selector} {{ font-size: {random.choice(sizes)} }}\n"
-    for _ in range(random.randint(0, 3)):
+    for _ in range(random.randint(0, 3) if aligned else 0):
         # Not `justify`, which the spec sets as `left`. WeasyPrint drops a declaration with `unset`, so only Chromium
         # is given that.
         selector = random.choice(["div", "div", ".x", ".y", ".z", "div div", "div > div", "span", "div + div", "div.x", "div:first-child"])
@@ -134,10 +141,11 @@ def sheet():
     for _ in range(random.randint(0, 3) if chromium else 0):
         # Line heights are for Chromium only: it sets the space above a line's text in whole pixels, and WeasyPrint
         # doesn't. The numbers are ones that a floating-point number holds exactly, or whose lines are nowhere near a
-        # whole pixel at these font sizes, since Chromium multiplies in floating point.
+        # whole pixel at these font sizes, since Chromium multiplies in floating point. No length is in rem: the spec is
+        # given the page's first `div` as its root, and Chromium's root is the `html` element.
         selector = random.choice(["div", "div", ".x", ".y", ".z", "div div", "div > div", "span", "span", "b", "span b", "div > span", "div + div"])
         value = random.choice(["normal", "1", "1.5", "1.5", "2", "2", "0.5", "1.25", "0.75", "3", "1.33", "1.19", "1.07", "1.21", "1.41", "0.93",
-                               "20px", "30px", "30px", "17px", "10px", "23.5px", "50px", "150%", "110%", "80%", "200%", "1.5em", "1.07em", "2rem",
+                               "20px", "30px", "30px", "17px", "10px", "23.5px", "50px", "150%", "110%", "80%", "200%", "1.5em", "1.07em", "3em",
                                "12pt", "inherit", "initial", "unset", "bogus", "-1", "-5px", "auto", "none", "0", "1.5 !important", "NORMAL",
                                "40px !important"])
         out += f"{selector} {{ line-height: {value} }}\n"
@@ -147,7 +155,7 @@ def sheet():
         out += f"{selector} {{ line-height: {random.choice(['2', '30px', '150%', '1.5em', '0.75', '2.5em'])} }}\n"
         out += (f"{random.choice([selector, selector, selector + ' span', selector + ' b', 'div div', 'span'])} "
                 f"{{ line-height: {random.choice(['bogus', '-1', '-5px', 'auto', 'initial', 'initial', 'inherit', 'unset', '1.5em', '2em', 'normal', '0.5em'])} }}\n")
-    if random.random() < 0.3:
+    if aligned and random.random() < 0.3:
         # An alignment for every block, and inner blocks that take their parent's or go back to the start.
         out += f"div {{ text-align: {random.choice(['right', 'center', 'end'])} }}\n"
         out += (f"{random.choice(['div div', 'div > div', 'div div div', '.x', '.y'])} "
@@ -159,6 +167,8 @@ def html(node):
     if isinstance(node, str):
         return node
     name, attributes, children = node
+    if name == "br":
+        return "<br>"
     return f"<{name}{''.join(f' {key}={value!r}' for key, value in attributes.items())}>{''.join(map(html, children))}</{name}>".replace("'", '"')
 
 
@@ -219,7 +229,12 @@ def expected(node, css, face):
     return blocks, places
 
 
-inputs = [(tree([0]), sheet()) for _ in range(count)]
+# WeasyPrint counts a space before a `br` in its line's width, which browsers don't, so with it a page with a `br`
+# has no `text-align`.
+inputs = []
+for _ in range(count):
+    node = tree([0])
+    inputs.append((node, sheet(chromium or "<br>" not in html(node))))
 output = ""
 with tempfile.TemporaryDirectory() as folder:
     source = pathlib.Path(folder, "src")

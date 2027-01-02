@@ -52,7 +52,7 @@ from native.Bool use eqb, leb, ltb
 from native.List use drop, length, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from Rattle.tokenizer.types use StartTag, EndTag, Text, Event
+from Rattle.tokenizer.types use StartTag, EndTag, Name, Text, Event
 from Rattle.values.specs use Length
 from Rattle.style.specs use Box
 
@@ -437,9 +437,23 @@ first_box [] =
    (no_length, no_length, no_length, no_length), (0, no_length, no_length, no_length, no_length, 0))
 first_box (b ∷ _) = b
 
+-- The letter of a tag's name that an event is, or 0.
+abbrev pub named : Event → ℕ
+named (Name c) = c
+named _ = 0
+
+abbrev pub letter : List Event → ℕ
+letter [] = 0
+letter (e ∷ _) = named e
+
+-- Whether the events after a start tag say that the element is a `br`.
+abbrev pub breaks : List Event → Bool
+breaks rest =
+  cond (eqb (letter rest) 98) (cond (eqb (letter (drop 1 rest)) 114) (eqb (letter (drop 2 rest)) 0) false) false
+
 -- How wide the rest of the word is, in 64000ths of a pixel, from the events after one of its characters, their
--- boxes and their font sizes: up to a space, a block's start or end, or an element that
--- gives nothing. `depth` is how many elements with no box of their own are open inside the
+-- boxes and their font sizes: up to a space, a block's start or end, a `br`, or an element
+-- that gives nothing. `depth` is how many elements with no box of their own are open inside the
 -- block.
 abbrev pub reach : List Event → List Box → List ℕ → ℕ → ℕ → ℕ
 reach [] boxes fonts depth n = n
@@ -447,7 +461,7 @@ reach (e ∷ rest) boxes fonts depth n =
   cond (eqb (kind e) 4) n
     (cond (eqb (kind e) 3) (reach rest (drop 1 boxes) (drop 1 fonts) depth (plus n (wide (first_size fonts))))
       (cond (eqb (kind e) 1)
-        (cond (pass (first_box boxes).0) (reach rest (drop 1 boxes) (drop 1 fonts) (bump depth) n) n)
+        (cond (pass (first_box boxes).0) (cond (breaks rest) n (reach rest (drop 1 boxes) (drop 1 fonts) (bump depth) n)) n)
         (cond (eqb (kind e) 2)
           (cond (eqb depth 0) n (reach rest (drop 1 boxes) (drop 1 fonts) (depth - 1) n))
           (reach rest (drop 1 boxes) (drop 1 fonts) depth n))))
@@ -535,6 +549,17 @@ after p pen = cond (blocky p) (flush pen) pen
 abbrev pub ended : Frame → Pen → Tell
 ended p pen = cond (blocky p) (shut p pen) (0, 0)
 
+-- Whether a start tag is a `br` that ends a line: not inside an element that gives nothing,
+-- and not with `display: none`. Its other styles don't count, as browsers have it.
+abbrev pub snaps : Frame → Box → List Event → Bool
+snaps p b rest = cond (eqb p.0 3) false (cond (eqb b.0 1) false (breaks rest))
+
+-- The line that a `br` ends, as an open one: below the margin that waits, and reaching as
+-- far as the chain around the `br` asks, even when nothing else is on it.
+abbrev pub lined : Pen → Rise → Pen
+lined pen strut =
+  ((based pen).0, (based pen).1, (based pen).2, (based pen).3, 0, both (based pen).5 strut, true)
+
 abbrev pub is_text : Event → Bool
 is_text (Text _) = true
 is_text _ = false
@@ -544,7 +569,7 @@ char (Text c) = c
 char _ = 0
 
 -- A step: (the open elements, the pen), and the event's rectangle with what the event tells
--- of the line before it. An element that ends with its top known makes its parent's known,
+-- of the line before it. A `br` ends its line, or makes an empty one, and gives nothing else. An element that ends with its top known makes its parent's known,
 -- and so does a character that is set. `size` is the event's font size and `lead` its line
 -- height, and `all` and `tall` are the tree's, where a block's are looked up.
 abbrev pub Moved : Type 0
@@ -552,7 +577,11 @@ Moved = (List Frame × Pen) × (Rect × Tell)
 
 abbrev pub step : View → ℕ → Event → Box → List Event → List Box → List ℕ → ℕ → ℕ → List ℕ → List ℕ → List Frame → Pen → Moved
 step view id e b rest boxes fonts size lead all tall stack pen =
-  cond (is_start e)
+  cond (cond (is_start e) (snaps (parent stack view) b rest) false)
+    ((relay stack view true (plus pen.0 pen.4) ++ ((3, id, 0, 0, 0, 0, (0, 0, 4000000000, 0), 0, 0, 0, 0, 0) ∷ []),
+      flush (lined pen (chain all tall (parent stack view)))),
+     (nothing, shut (parent stack view) (lined pen (chain all tall (parent stack view)))))
+  (cond (is_start e)
     ((stack ++ ((opened id b (parent stack view) (before (parent stack view) b pen) (both (chain all tall (parent stack view)) (rise size lead))).0 ∷ []),
       (opened id b (parent stack view) (before (parent stack view) b pen) (both (chain all tall (parent stack view)) (rise size lead))).1),
      (nothing, ends (parent stack view) b pen))
@@ -567,7 +596,7 @@ step view id e b rest boxes fonts size lead all tall stack pen =
           (write (parent stack view) pen (char e) rest boxes fonts size (rise size lead) (chain all tall (parent stack view))).0.0.0),
          ((write (parent stack view) pen (char e) rest boxes fonts size (rise size lead) (chain all tall (parent stack view))).0.0.1,
           (write (parent stack view) pen (char e) rest boxes fonts size (rise size lead) (chain all tall (parent stack view))).1))
-        ((stack, pen), (nothing, (0, 0)))))
+        ((stack, pen), (nothing, (0, 0))))))
 
 -- After the last event comes one more entry, which ends the line that may still be open.
 -- `fonts` and `leads` are the font sizes and line heights from the event on, and `all` and

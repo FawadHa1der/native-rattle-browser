@@ -628,6 +628,45 @@ fn later(boxes: &[Box]) -> &[Box]
     }
 }
 
+fn named(e: Event) -> u32
+    ensures { result ≡ specs.named e }
+{
+    match e {
+        Event::Name(c) => c,
+        _ => 0,
+    }
+}
+
+fn letter(rest: &[Event]) -> u32
+    ensures { result ≡ specs.letter rest.now }
+{
+    match rest.split_first() {
+        Some((&e, _)) => named(e),
+        None => 0,
+    }
+}
+
+fn events_from(rest: &[Event], keep: usize) -> &[Event]
+    ensures { result.now ≡ drop keep rest.now }
+{
+    match rest.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn breaks(rest: &[Event]) -> bool
+    ensures { result ≡ specs.breaks rest.now }
+{
+    if letter(rest) == 98 {
+        if letter(events_from(rest, 1)) == 114 {
+            return letter(events_from(rest, 2)) == 0;
+        }
+        return false;
+    }
+    false
+}
+
 fn reach(rest: &[Event], boxes: &[Box], fonts: &[u32], depth: u32) -> u32
     ensures { result ≡ specs.reach rest.now boxes.now fonts.now depth 0 }
 {
@@ -646,6 +685,9 @@ fn reach(rest: &[Event], boxes: &[Box], fonts: &[u32], depth: u32) -> u32
             n = plus(n, wide(first_size(sizes)));
         } else if k == 1 {
             if !pass(first_box(styles).0) {
+                return n;
+            }
+            if breaks(others) {
                 return n;
             }
             depth = bump(depth);
@@ -792,6 +834,22 @@ fn ended(p: Frame, pen: Pen) -> Tell
     if blocky(p) { shut(p, pen) } else { (0, 0) }
 }
 
+fn snaps(p: Frame, b: Box, rest: &[Event]) -> bool
+    ensures { result ≡ specs.snaps p b rest.now }
+{
+    if p.0 == 3 || b.0 == 1 {
+        return false;
+    }
+    breaks(rest)
+}
+
+fn lined(pen: Pen, strut: Rise) -> Pen
+    ensures { result ≡ specs.lined pen strut }
+{
+    let at = based(pen);
+    (at.0, at.1, at.2, at.3, 0, both(at.5, strut), true)
+}
+
 fn is_text(e: Event) -> bool
     ensures { result ≡ specs.is_text e }
 {
@@ -818,6 +876,12 @@ fn step(view: View, id: usize, e: Event, b: Box, rest: &[Event], boxes: &[Box], 
 {
     let p = parent(stack.as_slice(), view);
     if is_start(e) {
+        if snaps(p, b, rest) {
+            let open = lined(pen, chain(all, tall, p));
+            relay(stack, view, true, plus(pen.0, pen.4));
+            stack.push((3, id, 0, 0, 0, 0, (0, 0, 4000000000, 0), 0, 0, 0, 0, 0));
+            return (flush(open), (0, 0, 0, 0, 0), shut(p, open));
+        }
         let o = opened(id, b, p, before(p, b, pen), both(chain(all, tall, p), rise(size, lead)));
         stack.push(o.0);
         return (o.1, (0, 0, 0, 0, 0), ends(p, b, pen));
@@ -995,4 +1059,23 @@ fn makes_a_line_higher() {
     assert!(leads[5] == 2560 && leads[0] == 2560);
     assert!(rects[5].1 == 0 && rects[5].2 == 640 && rects[5].4 == 1280 && rects[6].1 == 768 && rects[6].2 == 640);
     assert!(rects[7].0 == 1 && rects[7].2 == 0 && rects[7].4 == 2560);
+}
+
+#[test]
+#[partial]
+fn breaks_a_line_at_a_br() {
+    // `<div>a<br><br>b</div>`: `a` is on the first line, the second is empty, and `b` is on the third.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 60, 98, 114, 62, 60, 98, 114, 62, 98, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice());
+    // `a` is event 5, each `br` is five events, `b` is event 16 and the div ends at 17.
+    assert!(rects.len() == 18);
+    assert!(rects[5].1 == 0 && rects[5].2 == 0 && rects[5].3 == 768);
+    assert!(rects[16].1 == 0 && rects[16].2 == 2560 && rects[16].3 == 768);
+    assert!(rects[17].0 == 1 && rects[17].4 == 3840);
 }
