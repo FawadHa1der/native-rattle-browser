@@ -1,0 +1,27 @@
+//! The input stream that the HTML tokenizer reads.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Turns CR LF and CR into LF. Text in, text out: code points or UTF-8 bytes give the same result.
+pub fn normalize(text: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.normalize text.now }
+{
+    let mut lines = Vec::new();
+    let mut after = false;
+    for &c in text {
+        if c == 13 {
+            lines.push(10);
+        } else if c != 10 || !after {
+            lines.push(c);
+        }
+        after = c == 13;
+    }
+    lines
+}
+
+#[test]
+#[partial]
+fn joins_each_kind_of_line_break() {
+    assert!(normalize(&[13, 10, 65, 13, 13, 10, 10, 13]).as_slice() == [10, 65, 10, 10, 10, 10].as_slice());
+}

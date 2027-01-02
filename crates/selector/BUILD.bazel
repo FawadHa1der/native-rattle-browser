@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "selector",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/ascii",
+        "//crates/css",
+        "//crates/dom",
+        "//crates/tokenizer",
+        "//crates/tree",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "selector_test",
+    crate = ":selector",
+)

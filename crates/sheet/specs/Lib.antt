@@ -1,0 +1,266 @@
+-- The CSS parser of CSS Syntax Level 3, section 5: a style sheet's rules and their declarations.
+--
+-- The input is the tokenizer's pieces. The output is a list that nests:
+--
+--   Rule, the selector's pieces, Block, declarations, RuleEnd     a style rule
+--   Rule, pieces, Dropped                                         a rule with no block, to ignore
+--   Decl, the name's letters, the value's pieces, DeclEnd         a declaration
+--   AtRule, the name's and the prelude's pieces, AtDone           an at-rule that ends in `;`
+--   AtRule, pieces, AtBlock, rules, AtDone                        an at-rule with a block
+--
+-- `Important` comes before `DeclEnd` when the value ends in `!important`. A piece that is
+-- passed on is wrapped in `Tok`. A declaration that isn't `name: value` gives nothing.
+--
+-- `declare` reads the value of a `style` attribute, which is a list of declarations with no
+-- block around it: it gives the declarations and then `RuleEnd`. A `}` that closes nothing
+-- doesn't end the list there. It is an error in the declaration that it is in, so `tame` first
+-- makes each such `}` a delimiter, which no value takes and which starts no declaration.
+--
+-- `Own n` is not written by this parser. It stands before the declarations of the `style`
+-- attribute of the element with the id `n`, in a list that gathers a page's attributes.
+--
+-- What isn't here: a declaration whose value has a `{}` block beside anything else is kept,
+-- and the standard now drops it. Every at-rule's block is read as rules, which is wrong for
+-- `@font-face` and `@page`, whose blocks hold declarations. An at-rule inside a rule's block is skipped. `<!--`
+-- and `-->` are skipped between rules at any depth, not only at the top.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use between, lower
+from Rattle.css.types use
+    Name, At, Char, IdentEnd, FunctionEnd, Delim, Space, Cdo, Cdc, Colon, Semi,
+    OpenSquare, CloseSquare, OpenParen, CloseParen, OpenCurly, CloseCurly, Piece
+from Rattle.sheet.types use
+    Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
+
+-- What a piece is to the parser: 1 whitespace, 2 to 4 what opens `(`, `[` and `{`, 5 to 7 what
+-- closes them, 8 `;`, 9 `:`, 10 the start of an at-keyword, 11 the start of a name, 12 `<!--`
+-- or `-->`, 13 a character, 14 the end of an identifier, and 0 anything else.
+abbrev pub class : Piece → ℕ
+class Space = 1
+class OpenParen = 2
+class FunctionEnd = 2
+class OpenSquare = 3
+class OpenCurly = 4
+class CloseParen = 5
+class CloseSquare = 6
+class CloseCurly = 7
+class Semi = 8
+class Colon = 9
+class At = 10
+class Name = 11
+class Cdo = 12
+class Cdc = 12
+class (Char _) = 13
+class IdentEnd = 14
+class _ = 0
+
+abbrev pub letter : Piece → ℕ
+letter (Char c) = c
+letter _ = 0
+
+abbrev pub is_bang : Piece → Bool
+is_bang (Delim c) = eqb c 33
+is_bang _ = false
+
+abbrev pub head : List ℕ → ℕ
+head [] = 0
+head (x ∷ _) = x
+
+-- The stack of what is open: 1 to 3 for `(`, `[` and `{` inside a selector or a value, 10 for
+-- an at-rule's block and 11 for a style rule's block. The innermost is last.
+abbrev pub top : List ℕ → ℕ
+top stack = cond (eqb (length stack) 0) 0 (head (drop (length stack - 1) stack))
+
+abbrev pub pop : List ℕ → List ℕ
+pop stack = cond (ltb 0 (length stack)) (take (length stack - 1) stack) stack
+
+-- A piece inside a selector or a value opens a bracket, or closes the innermost one.
+abbrev pub nest : List ℕ → ℕ → List ℕ
+nest stack c =
+  cond (between 2 4 c) (stack ++ ((c - 1) ∷ []))
+    (cond (cond (between 5 7 c) (eqb (top stack) (c - 4)) false) (pop stack) stack)
+
+-- No bracket is open inside the rule.
+abbrev pub flat : List ℕ → Bool
+flat stack = cond (leb 10 (top stack)) true (eqb (top stack) 0)
+
+-- The pieces after any whitespace.
+abbrev pub unspace : List Piece → List Piece
+unspace [] = []
+unspace (p ∷ rest) = cond (eqb (class p) 1) (unspace rest) (p ∷ rest)
+
+-- The class of the first piece that isn't whitespace, or 99 at the end.
+abbrev pub solid : List Piece → ℕ
+solid [] = 99
+solid (p ∷ rest) = cond (eqb (class p) 1) (solid rest) (class p)
+
+-- Whether a name's pieces are followed by a colon, so that this is a declaration.
+abbrev pub declares : List Piece → Bool
+declares [] = false
+declares (p ∷ rest) =
+  cond (eqb (class p) 13) (declares rest)
+    (cond (eqb (class p) 14) (eqb (solid rest) 9) false)
+
+-- What can come after a value: `;`, `}` or the end.
+abbrev pub closing : ℕ → Bool
+closing c = cond (eqb c 8) true (cond (eqb c 7) true (eqb c 99))
+
+-- Whether the pieces spell a word, whatever their case, end the identifier, and end the value.
+abbrev pub spelled : List ℕ → List Piece → Bool
+spelled [] [] = false
+spelled [] (p ∷ rest) = cond (eqb (class p) 14) (closing (solid rest)) false
+spelled (w ∷ word) [] = false
+spelled (w ∷ word) (p ∷ rest) =
+  cond (eqb (class p) 13) (cond (eqb (lower (letter p)) w) (spelled word rest) false) false
+
+abbrev pub important_word : List ℕ
+important_word = (105 ∷ 109 ∷ 112 ∷ 111 ∷ 114 ∷ 116 ∷ 97 ∷ 110 ∷ 116 ∷ [])
+
+abbrev pub named_important : List Piece → Bool
+named_important [] = false
+named_important (p ∷ rest) = cond (eqb (class p) 11) (spelled important_word rest) false
+
+-- Whether what follows a `!` is `important` and then the end of the value.
+abbrev pub important : List Piece → Bool
+important rest = named_important (unspace rest)
+
+-- Whether what follows whitespace, with that whitespace gone, ends the value.
+abbrev pub ends_value : List Piece → Bool
+ends_value [] = true
+ends_value (p ∷ rest) = cond (closing (class p)) true (cond (is_bang p) (important rest) false)
+
+abbrev pub trails : List Piece → Bool
+trails rest = ends_value (unspace rest)
+
+-- A step: (the stack, the mode), and what to emit. The modes are 0 between rules, 1 in a
+-- selector, 2 between declarations, 3 in a declaration's name, 4 before a value and 8 in it,
+-- 9 after `!important`, 5 in a declaration to ignore, 6 in an at-rule's prelude, 7 in an
+-- at-rule to skip and 10 in that at-rule's block.
+abbrev pub Moved : Type 0
+Moved = (List ℕ × ℕ) × List Node
+
+abbrev pub rules : List ℕ → Piece → Moved
+rules stack p =
+  cond (cond (eqb (class p) 1) true (eqb (class p) 12)) ((stack, 0), [])
+    (cond (cond (eqb (class p) 7) (eqb (top stack) 10) false) ((pop stack, 0), (AtDone ∷ []))
+      (cond (eqb (class p) 10) ((stack, 6), (AtRule ∷ Tok p ∷ []))
+        (cond (eqb (class p) 4) ((stack ++ (11 ∷ []), 2), (Rule ∷ Block ∷ []))
+          ((nest stack (class p), 1), (Rule ∷ Tok p ∷ [])))))
+
+abbrev pub prelude : List ℕ → Piece → Moved
+prelude stack p =
+  cond (cond (flat stack) (eqb (class p) 4) false) ((stack ++ (11 ∷ []), 2), (Block ∷ []))
+    (cond (cond (eqb (class p) 7) (eqb (top stack) 10) false) ((pop stack, 0), (Dropped ∷ AtDone ∷ []))
+      ((nest stack (class p), 1), (Tok p ∷ [])))
+
+abbrev pub at_prelude : List ℕ → Piece → Moved
+at_prelude stack p =
+  cond (cond (flat stack) (eqb (class p) 8) false) ((stack, 0), (AtDone ∷ []))
+    (cond (cond (flat stack) (eqb (class p) 4) false) ((stack ++ (10 ∷ []), 0), (AtBlock ∷ []))
+      (cond (cond (eqb (class p) 7) (eqb (top stack) 10) false) ((pop stack, 0), (AtDone ∷ AtDone ∷ []))
+        ((nest stack (class p), 6), (Tok p ∷ []))))
+
+abbrev pub declarations : List ℕ → Piece → List Piece → Moved
+declarations stack p rest =
+  cond (cond (eqb (class p) 1) true (eqb (class p) 8)) ((stack, 2), [])
+    (cond (eqb (class p) 7) ((pop stack, 0), (RuleEnd ∷ []))
+      (cond (cond (eqb (class p) 11) (declares rest) false) ((stack, 3), (Decl ∷ []))
+        (cond (eqb (class p) 10) ((stack, 7), [])
+          ((nest stack (class p), 5), []))))
+
+abbrev pub name : List ℕ → Piece → Moved
+name stack p =
+  cond (eqb (class p) 13) ((stack, 3), (Letter (letter p) ∷ []))
+    (cond (eqb (class p) 9) ((stack, 4), []) ((stack, 3), []))
+
+abbrev pub value : List ℕ → ℕ → Piece → List Piece → Moved
+value stack mode p rest =
+  cond (eqb (top stack) 11)
+    (cond (eqb (class p) 8) ((stack, 2), (DeclEnd ∷ []))
+      (cond (eqb (class p) 7) ((pop stack, 0), (DeclEnd ∷ RuleEnd ∷ []))
+        (cond (cond (is_bang p) (important rest) false) ((stack, 9), (Important ∷ []))
+          (cond (eqb (class p) 1)
+            (cond (cond (eqb mode 4) true (trails rest)) ((stack, mode), []) ((stack, 8), (Tok p ∷ [])))
+            ((nest stack (class p), 8), (Tok p ∷ []))))))
+    ((nest stack (class p), 8), (Tok p ∷ []))
+
+abbrev pub after_important : List ℕ → Piece → Moved
+after_important stack p =
+  cond (eqb (class p) 8) ((stack, 2), (DeclEnd ∷ []))
+    (cond (eqb (class p) 7) ((pop stack, 0), (DeclEnd ∷ RuleEnd ∷ []))
+      ((stack, 9), []))
+
+abbrev pub ignored : List ℕ → Piece → Moved
+ignored stack p =
+  cond (eqb (top stack) 11)
+    (cond (eqb (class p) 8) ((stack, 2), [])
+      (cond (eqb (class p) 7) ((pop stack, 0), (RuleEnd ∷ []))
+        ((nest stack (class p), 5), [])))
+    ((nest stack (class p), 5), [])
+
+abbrev pub at_skip : List ℕ → Piece → Moved
+at_skip stack p =
+  cond (eqb (top stack) 11)
+    (cond (eqb (class p) 8) ((stack, 2), [])
+      (cond (eqb (class p) 7) ((pop stack, 0), (RuleEnd ∷ []))
+        (cond (eqb (class p) 4) ((stack ++ (3 ∷ []), 10), [])
+          ((nest stack (class p), 7), []))))
+    ((nest stack (class p), 7), [])
+
+abbrev pub block_skip : List ℕ → Piece → Moved
+block_skip stack p = ((nest stack (class p), cond (eqb (top (nest stack (class p))) 11) 2 10), [])
+
+abbrev pub step : List ℕ → ℕ → Piece → List Piece → Moved
+step stack mode p rest =
+  cond (eqb mode 0) (rules stack p)
+    (cond (eqb mode 1) (prelude stack p)
+      (cond (eqb mode 2) (declarations stack p rest)
+        (cond (eqb mode 3) (name stack p)
+          (cond (eqb mode 5) (ignored stack p)
+            (cond (eqb mode 6) (at_prelude stack p)
+              (cond (eqb mode 7) (at_skip stack p)
+                (cond (eqb mode 9) (after_important stack p)
+                  (cond (eqb mode 10) (block_skip stack p)
+                    (value stack mode p rest)))))))))
+
+-- What the end of the input closes: the rule or declaration that it is in, and then every block.
+abbrev pub has_rule : List ℕ → Bool
+has_rule [] = false
+has_rule (frame ∷ stack) = cond (eqb frame 11) true (has_rule stack)
+
+abbrev pub at_ends : List ℕ → List Node
+at_ends [] = []
+at_ends (frame ∷ stack) = cond (eqb frame 10) (AtDone ∷ at_ends stack) (at_ends stack)
+
+abbrev pub unfinished : ℕ → List Node
+unfinished mode =
+  cond (eqb mode 1) (Dropped ∷ [])
+    (cond (eqb mode 6) (AtDone ∷ [])
+      (cond (cond (eqb mode 4) true (cond (eqb mode 8) true (eqb mode 9))) (DeclEnd ∷ []) []))
+
+abbrev pub finish : List ℕ → ℕ → List Node
+finish stack mode = unfinished mode ++ (cond (has_rule stack) (RuleEnd ∷ []) [] ++ at_ends stack)
+
+abbrev pub run : List ℕ → ℕ → List Piece → List Node
+run stack mode [] = finish stack mode
+run stack mode (p ∷ rest) = (step stack mode p rest).1 ++ run (step stack mode p rest).0.0 (step stack mode p rest).0.1 rest
+
+abbrev pub parse : List Piece → List Node
+parse = run [] 0
+
+-- The pieces of a `style` attribute with each `}` that closes nothing made a delimiter.
+-- `stack` is what is open, as `nest` keeps it.
+abbrev pub tame : List ℕ → List Piece → List Piece
+tame stack [] = []
+tame stack (p ∷ rest) =
+  cond (cond (eqb (class p) 7) (eqb (length stack) 0) false) (Delim 125) p ∷ tame (nest stack (class p)) rest
+
+-- The declarations of a `style` attribute, from its value's pieces, and then `RuleEnd`.
+abbrev pub declare : List Piece → List Node
+declare pieces = run (11 ∷ []) 2 (tame [] pieces)

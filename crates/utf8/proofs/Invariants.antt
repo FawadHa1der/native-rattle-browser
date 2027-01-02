@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.utf8.crate.given use decode-given
+from Rattle.utf8.specs use Valid, decode as decoded, decode_from
+from RattleGenerated.Prelude use ◌++◌, ◌≡◌
+
+-- What is left to read, in the state so far, gives what is left of the result.
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  loop-b = λ now.
+    Valid now.state × (now.text ++ decode_from now.state now.b-iterator ≡ decoded now.bytes.now);
+}

@@ -1,0 +1,1428 @@
+-- Computed style, so far each element's `display` and the lengths of its box.
+--
+-- `keep` drops from a style sheet the declarations of `display` whose value isn't one of
+-- CSS Display Level 3's keywords, as a declaration that isn't valid must be ignored before
+-- the cascade. `display` then takes a tree with its links, a user-agent style sheet and the
+-- author's. For each event that starts an element it gives the keyword's number:
+--
+-- 1 `none`, 2 `block`, 3 `inline`, 4 `inline-block`, 5 `list-item`, 6 `flex`, 7 `inline-flex`,
+-- 8 `grid`, 9 `inline-grid`, 10 `table`, 11 `inline-table`, 12 `table-row`, 13 `table-cell`,
+-- 14 `table-row-group`, 15 `table-header-group`, 16 `table-footer-group`, 17 `table-column`,
+-- 18 `table-column-group`, 19 `table-caption`, 20 `flow-root`, 21 `contents`, 30 `inherit`, 31
+-- `initial`, 32 `unset`, 33 `revert`, 34 `revert-layer`
+--
+-- and 0 for the other events. The author's winning declaration says which, then the
+-- user-agent's, and with neither an element is `inline`. `inherit` takes the parent's, or
+-- `inline` at the top, `initial` and `unset` give `inline`, and `revert` gives what the
+-- user-agent's sheet says.
+--
+-- `fonts` gives for each event the `font-size` of the element that starts there, or that
+-- the event is inside, in 64000ths of a pixel. It reads lengths, percentages, em and rem,
+-- the keywords from `xx-small` to `xxx-large`, with the sizes browsers give them, and
+-- `smaller` and `larger`, which go by 1.2. The property is inherited, and it is 16px at the
+-- top. The author's declaration says which, then the user agent's.
+-- Where the `font-family` is `monospace` alone, text is smaller, as browsers have it: `medium`
+-- is 13px there, and a size changes where the family does unless a length fixed it.
+--
+-- `sizes` takes a tree with its links, the two style sheets, the tree's font sizes and a property's number:
+-- 1 `width`, 2 `height`, 3 `margin-top`, 4 `margin-right`, 5 `margin-bottom`,
+-- 6 `margin-left`, 7 `padding-top`, 8 `padding-right`, 9 `padding-bottom`, 10 `padding-left`,
+-- 11 to 14 the widths of the borders, 15 `min-width`, 16 `max-width`, 17 `min-height` and
+-- 18 `max-height`, where `none` is written (6, false, 0).
+-- For each event that starts an element it gives the property's computed value as
+-- `values.length` writes one: `auto`, a length or a percentage. A length in em is that many
+-- of the element's font size, and one in rem of the first element's. `inherit` takes the
+-- parent's. With no declaration of the author's, and for `revert`, the user agent's stands.
+-- With neither, and for `initial` and `unset`, `width` and `height` are `auto` and the rest
+-- are zero. `keep` also drops the declarations of these properties that
+-- aren't a length, a negative `width`, `height` or padding, and a padding of `auto`.
+--
+-- `backgrounds` gives each element's `background-color` as red, green, blue and alpha in the
+-- four bytes of a number. It is transparent, which is 0, unless a declaration says otherwise,
+-- `inherit` takes the parent's, and `currentcolor` is the element's `color`; a parent's
+-- `currentcolor` is inherited as the child's own color.
+--
+-- `hues` gives the color of one of each element's four borders in the same way, but a border
+-- with no color declared has the element's `color`.
+--
+-- `colors` gives for each event the `color` of the element that starts there, or that the
+-- event is inside, so that a character has its color. The property is inherited: a color
+-- that is declared is taken, `initial` is black, and everything else, `currentcolor` too,
+-- takes the parent's, which is black at the top.
+--
+-- The shorthands `margin`, `padding` and `background` in the author's sheet are written out
+-- first, as the `shorthand` crate says.
+--
+-- What isn't here: a minimum font size, `math` and the font-relative keywords of other
+-- properties, every other property, values of two keywords, such as `inline flow`, `!important` in the
+-- user-agent's sheet, and the changes that floating, positioning and a flex or grid parent
+-- make to the computed value.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from native.List use drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use lower
+from Rattle.css.types use Name, Char, IdentEnd, Space, Str, StrEnd, Comma, Piece
+from Rattle.tokenizer.types use StartTag, Event
+from Rattle.selector.specs use Link
+from Rattle.cascade.specs use winners, Best
+from Rattle.shorthand.specs use expand
+from Rattle.values.specs use color as tint, factor, length as measure, Length
+from Rattle.sheet.types use
+    Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
+
+abbrev pub pkind : Piece → ℕ
+pkind Space = 1
+pkind Name = 2
+pkind (Char _) = 3
+pkind IdentEnd = 4
+pkind _ = 0
+
+-- What a node is to a value: 1 whitespace, 2 the start of a name, 3 a character, 4 the end of
+-- an identifier, 0 another piece, 9 a letter of the declaration's name, 10 `!important`,
+-- 11 the declaration's end, 13 its start and 12 anything else.
+abbrev pub kind : Node → ℕ
+kind (Tok p) = pkind p
+kind (Letter _) = 9
+kind Important = 10
+kind DeclEnd = 11
+kind Decl = 13
+kind _ = 12
+
+abbrev pub pchar : Piece → ℕ
+pchar (Char c) = c
+pchar _ = 0
+
+abbrev pub char : Node → ℕ
+char (Tok p) = pchar p
+char (Letter c) = c
+char _ = 0
+
+-- Whether whitespace, if any, and then the declaration's end follow.
+abbrev pub closes : List Node → Bool
+closes [] = true
+closes (n ∷ rest) = cond (eqb (kind n) 1) (closes rest) (cond (eqb (kind n) 10) true (eqb (kind n) 11))
+
+abbrev pub ended : List Node → Bool
+ended [] = false
+ended (n ∷ rest) = cond (eqb (kind n) 4) (closes rest) false
+
+-- Whether the characters spell the word, whatever their case, and the value ends there.
+abbrev pub spelled : List ℕ → List Node → Bool
+spelled [] rest = ended rest
+spelled (w ∷ word) [] = false
+spelled (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 3) (cond (eqb (lower (char n)) w) (spelled word rest) false) false
+
+abbrev pub none_word : List ℕ
+none_word = (110 ∷ 111 ∷ 110 ∷ 101 ∷ [])
+
+abbrev pub block_word : List ℕ
+block_word = (98 ∷ 108 ∷ 111 ∷ 99 ∷ 107 ∷ [])
+
+abbrev pub inline_word : List ℕ
+inline_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ [])
+
+abbrev pub inline_block_word : List ℕ
+inline_block_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 98 ∷ 108 ∷ 111 ∷ 99 ∷ 107 ∷ [])
+
+abbrev pub list_item_word : List ℕ
+list_item_word = (108 ∷ 105 ∷ 115 ∷ 116 ∷ 45 ∷ 105 ∷ 116 ∷ 101 ∷ 109 ∷ [])
+
+abbrev pub flex_word : List ℕ
+flex_word = (102 ∷ 108 ∷ 101 ∷ 120 ∷ [])
+
+abbrev pub inline_flex_word : List ℕ
+inline_flex_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 102 ∷ 108 ∷ 101 ∷ 120 ∷ [])
+
+abbrev pub grid_word : List ℕ
+grid_word = (103 ∷ 114 ∷ 105 ∷ 100 ∷ [])
+
+abbrev pub inline_grid_word : List ℕ
+inline_grid_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 103 ∷ 114 ∷ 105 ∷ 100 ∷ [])
+
+abbrev pub table_word : List ℕ
+table_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub inline_table_word : List ℕ
+inline_table_word = (105 ∷ 110 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub table_row_word : List ℕ
+table_row_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 114 ∷ 111 ∷ 119 ∷ [])
+
+abbrev pub table_cell_word : List ℕ
+table_cell_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 99 ∷ 101 ∷ 108 ∷ 108 ∷ [])
+
+abbrev pub table_row_group_word : List ℕ
+table_row_group_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 114 ∷ 111 ∷ 119 ∷ 45 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ [])
+
+abbrev pub table_header_group_word : List ℕ
+table_header_group_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 104 ∷ 101 ∷ 97 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ [])
+
+abbrev pub table_footer_group_word : List ℕ
+table_footer_group_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 102 ∷ 111 ∷ 111 ∷ 116 ∷ 101 ∷ 114 ∷ 45 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ [])
+
+abbrev pub table_column_word : List ℕ
+table_column_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 117 ∷ 109 ∷ 110 ∷ [])
+
+abbrev pub table_column_group_word : List ℕ
+table_column_group_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 117 ∷ 109 ∷ 110 ∷ 45 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ [])
+
+abbrev pub table_caption_word : List ℕ
+table_caption_word = (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ 45 ∷ 99 ∷ 97 ∷ 112 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ [])
+
+abbrev pub flow_root_word : List ℕ
+flow_root_word = (102 ∷ 108 ∷ 111 ∷ 119 ∷ 45 ∷ 114 ∷ 111 ∷ 111 ∷ 116 ∷ [])
+
+abbrev pub contents_word : List ℕ
+contents_word = (99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ [])
+
+abbrev pub inherit_word : List ℕ
+inherit_word = (105 ∷ 110 ∷ 104 ∷ 101 ∷ 114 ∷ 105 ∷ 116 ∷ [])
+
+abbrev pub initial_word : List ℕ
+initial_word = (105 ∷ 110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ [])
+
+abbrev pub unset_word : List ℕ
+unset_word = (117 ∷ 110 ∷ 115 ∷ 101 ∷ 116 ∷ [])
+
+abbrev pub revert_word : List ℕ
+revert_word = (114 ∷ 101 ∷ 118 ∷ 101 ∷ 114 ∷ 116 ∷ [])
+
+abbrev pub revert_layer_word : List ℕ
+revert_layer_word = (114 ∷ 101 ∷ 118 ∷ 101 ∷ 114 ∷ 116 ∷ 45 ∷ 108 ∷ 97 ∷ 121 ∷ 101 ∷ 114 ∷ [])
+
+-- The number of the keyword that the characters spell, or 0.
+abbrev pub word : List Node → ℕ
+word rest =
+  (cond (spelled none_word rest) 1
+    (cond (spelled block_word rest) 2
+    (cond (spelled inline_word rest) 3
+    (cond (spelled inline_block_word rest) 4
+    (cond (spelled list_item_word rest) 5
+    (cond (spelled flex_word rest) 6
+    (cond (spelled inline_flex_word rest) 7
+    (cond (spelled grid_word rest) 8
+    (cond (spelled inline_grid_word rest) 9
+    (cond (spelled table_word rest) 10
+    (cond (spelled inline_table_word rest) 11
+    (cond (spelled table_row_word rest) 12
+    (cond (spelled table_cell_word rest) 13
+    (cond (spelled table_row_group_word rest) 14
+    (cond (spelled table_header_group_word rest) 15
+    (cond (spelled table_footer_group_word rest) 16
+    (cond (spelled table_column_word rest) 17
+    (cond (spelled table_column_group_word rest) 18
+    (cond (spelled table_caption_word rest) 19
+    (cond (spelled flow_root_word rest) 20
+    (cond (spelled contents_word rest) 21
+    (cond (spelled inherit_word rest) 30
+    (cond (spelled initial_word rest) 31
+    (cond (spelled unset_word rest) 32
+    (cond (spelled revert_word rest) 33
+    (cond (spelled revert_layer_word rest) 34 0))))))))))))))))))))))))))
+
+abbrev pub unspace : List Node → List Node
+unspace [] = []
+unspace (n ∷ rest) = cond (eqb (kind n) 1) (unspace rest) (n ∷ rest)
+
+abbrev pub named : List Node → ℕ
+named [] = 0
+named (n ∷ rest) = cond (eqb (kind n) 2) (word rest) 0
+
+abbrev pub past : List Node → List Node
+past [] = []
+past (n ∷ rest) = cond (eqb (kind n) 9) (past rest) (n ∷ rest)
+
+-- The keyword of the declaration whose name's letters start the nodes, or 0.
+abbrev pub value : List Node → ℕ
+value rest = named (unspace (past rest))
+
+-- Whether a declaration's name, which its letters give, is the property's.
+abbrev pub names : List ℕ → List Node → Bool
+names [] [] = true
+names [] (n ∷ _) = cond (eqb (kind n) 9) false true
+names (w ∷ word) [] = false
+names (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 9) (cond (eqb (lower (char n)) w) (names word rest) false) false
+
+abbrev pub display_word : List ℕ
+display_word = (100 ∷ 105 ∷ 115 ∷ 112 ∷ 108 ∷ 97 ∷ 121 ∷ [])
+
+abbrev pub width_word : List ℕ
+width_word = (119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub height_word : List ℕ
+height_word = (104 ∷ 101 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub margin_top_word : List ℕ
+margin_top_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub margin_right_word : List ℕ
+margin_right_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub margin_bottom_word : List ℕ
+margin_bottom_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub margin_left_word : List ℕ
+margin_left_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub padding_top_word : List ℕ
+padding_top_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub padding_right_word : List ℕ
+padding_right_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub padding_bottom_word : List ℕ
+padding_bottom_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub padding_left_word : List ℕ
+padding_left_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub hidden_word : List ℕ
+hidden_word = (104 ∷ 105 ∷ 100 ∷ 100 ∷ 101 ∷ 110 ∷ [])
+
+abbrev pub dotted_word : List ℕ
+dotted_word = (100 ∷ 111 ∷ 116 ∷ 116 ∷ 101 ∷ 100 ∷ [])
+
+abbrev pub dashed_word : List ℕ
+dashed_word = (100 ∷ 97 ∷ 115 ∷ 104 ∷ 101 ∷ 100 ∷ [])
+
+abbrev pub solid_word : List ℕ
+solid_word = (115 ∷ 111 ∷ 108 ∷ 105 ∷ 100 ∷ [])
+
+abbrev pub double_word : List ℕ
+double_word = (100 ∷ 111 ∷ 117 ∷ 98 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub groove_word : List ℕ
+groove_word = (103 ∷ 114 ∷ 111 ∷ 111 ∷ 118 ∷ 101 ∷ [])
+
+abbrev pub ridge_word : List ℕ
+ridge_word = (114 ∷ 105 ∷ 100 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub inset_word : List ℕ
+inset_word = (105 ∷ 110 ∷ 115 ∷ 101 ∷ 116 ∷ [])
+
+abbrev pub outset_word : List ℕ
+outset_word = (111 ∷ 117 ∷ 116 ∷ 115 ∷ 101 ∷ 116 ∷ [])
+
+abbrev pub thin_word : List ℕ
+thin_word = (116 ∷ 104 ∷ 105 ∷ 110 ∷ [])
+
+abbrev pub thick_word : List ℕ
+thick_word = (116 ∷ 104 ∷ 105 ∷ 99 ∷ 107 ∷ [])
+
+abbrev pub border_top_width_word : List ℕ
+border_top_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_right_width_word : List ℕ
+border_right_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_bottom_width_word : List ℕ
+border_bottom_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_left_width_word : List ℕ
+border_left_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_top_style_word : List ℕ
+border_top_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub border_right_style_word : List ℕ
+border_right_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub border_bottom_style_word : List ℕ
+border_bottom_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub border_left_style_word : List ℕ
+border_left_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub content_box_word : List ℕ
+content_box_word = (99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 98 ∷ 111 ∷ 120 ∷ [])
+
+abbrev pub border_box_word : List ℕ
+border_box_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 120 ∷ [])
+
+abbrev pub box_sizing_word : List ℕ
+box_sizing_word = (98 ∷ 111 ∷ 120 ∷ 45 ∷ 115 ∷ 105 ∷ 122 ∷ 105 ∷ 110 ∷ 103 ∷ [])
+
+abbrev pub min_width_word : List ℕ
+min_width_word = (109 ∷ 105 ∷ 110 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub max_width_word : List ℕ
+max_width_word = (109 ∷ 97 ∷ 120 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub min_height_word : List ℕ
+min_height_word = (109 ∷ 105 ∷ 110 ∷ 45 ∷ 104 ∷ 101 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub max_height_word : List ℕ
+max_height_word = (109 ∷ 97 ∷ 120 ∷ 45 ∷ 104 ∷ 101 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub medium_word : List ℕ
+medium_word = (109 ∷ 101 ∷ 100 ∷ 105 ∷ 117 ∷ 109 ∷ [])
+
+-- A `border-style` keyword: 1 `none`, 2 `hidden`, 3 `dotted`, 4 `dashed`, 5 `solid`, 6 `double`,
+-- 7 `groove`, 8 `ridge`, 9 `inset`, 10 `outset`, 30 to 34 the ones that every property takes,
+-- and 0 for any other. The keywords of `box-sizing` are read here too: 11 `content-box` and
+-- 12 `border-box`.
+abbrev pub stroke_word : List Node → ℕ
+stroke_word rest =
+    (cond (spelled none_word rest) 1
+    (cond (spelled hidden_word rest) 2
+    (cond (spelled dotted_word rest) 3
+    (cond (spelled dashed_word rest) 4
+    (cond (spelled solid_word rest) 5
+    (cond (spelled double_word rest) 6
+    (cond (spelled groove_word rest) 7
+    (cond (spelled ridge_word rest) 8
+    (cond (spelled inset_word rest) 9
+    (cond (spelled outset_word rest) 10
+    (cond (spelled content_box_word rest) 11
+    (cond (spelled border_box_word rest) 12
+    (cond (spelled inherit_word rest) 30
+    (cond (spelled initial_word rest) 31
+    (cond (spelled unset_word rest) 32
+    (cond (spelled revert_word rest) 33
+    (cond (spelled revert_layer_word rest) 34 0)))))))))))))))))
+
+abbrev pub stroked : List Node → ℕ
+stroked [] = 0
+stroked (n ∷ rest) = cond (eqb (kind n) 2) (stroke_word rest) 0
+
+-- The `border-style` keyword of the declaration whose name's letters start the nodes, or 0.
+abbrev pub lined : List Node → ℕ
+lined rest = stroked (unspace (past rest))
+
+-- A border's width as a keyword: `thin` is 1px, `medium` 3px and `thick` 5px, as browsers have them.
+abbrev pub girth_word : List Node → Length
+girth_word rest =
+  cond (spelled thin_word rest) (2, false, 64)
+    (cond (spelled medium_word rest) (2, false, 192)
+      (cond (spelled thick_word rest) (2, false, 320) (0, false, 0)))
+
+abbrev pub girth : List Node → Length
+girth [] = (0, false, 0)
+girth (n ∷ rest) = cond (eqb (kind n) 2) (girth_word rest) (0, false, 0)
+
+-- A declaration's value as a border's width: a keyword or a length.
+abbrev pub edge : List Node → Length
+edge value = cond (eqb (girth (unspace value)).0 0) (measure value) (girth (unspace value))
+
+-- Whether a declaration's name is one of the four `border-style` properties.
+abbrev pub styles : List Node → Bool
+styles rest =
+  cond (names border_top_style_word rest) true
+    (cond (names border_right_style_word rest) true
+      (cond (names border_bottom_style_word rest) true (names border_left_style_word rest)))
+
+-- What a declaration's name asks of a length: 1 `width`, `height`, `min-width` and
+-- `min-height`, which can be `auto` and not negative, 2 a margin, which can be both, 3 a
+-- padding, which can be neither, 4 a border's width, which can be neither, nor a percentage,
+-- 5 `max-width` and `max-height`, which are as a padding or `none`, 0 another name.
+abbrev pub group : List Node → ℕ
+group rest =
+  (cond (names width_word rest) 1
+    (cond (names height_word rest) 1
+    (cond (names margin_top_word rest) 2
+    (cond (names margin_right_word rest) 2
+    (cond (names margin_bottom_word rest) 2
+    (cond (names margin_left_word rest) 2
+    (cond (names padding_top_word rest) 3
+    (cond (names padding_right_word rest) 3
+    (cond (names padding_bottom_word rest) 3
+    (cond (names padding_left_word rest) 3
+    (cond (names border_top_width_word rest) 4
+    (cond (names border_right_width_word rest) 4
+    (cond (names border_bottom_width_word rest) 4
+    (cond (names border_left_width_word rest) 4
+    (cond (names min_width_word rest) 1
+    (cond (names min_height_word rest) 1
+    (cond (names max_width_word rest) 5
+    (cond (names max_height_word rest) 5 0))))))))))))))))))
+
+-- Whether a value is a length that the group takes.
+abbrev pub allowed : ℕ → Length → Bool
+allowed g l =
+  cond (eqb l.0 0) false
+    (cond (leb 30 l.0) true
+      (cond (eqb l.0 1) (cond (leb 3 g) false true)
+        (cond l.1 (eqb g 2)
+          (cond (eqb l.0 3) (cond (eqb g 4) false true) true))))
+
+abbrev pub xx_small_word : List ℕ
+xx_small_word = (120 ∷ 120 ∷ 45 ∷ 115 ∷ 109 ∷ 97 ∷ 108 ∷ 108 ∷ [])
+
+abbrev pub x_small_word : List ℕ
+x_small_word = (120 ∷ 45 ∷ 115 ∷ 109 ∷ 97 ∷ 108 ∷ 108 ∷ [])
+
+abbrev pub small_word : List ℕ
+small_word = (115 ∷ 109 ∷ 97 ∷ 108 ∷ 108 ∷ [])
+
+abbrev pub large_word : List ℕ
+large_word = (108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub x_large_word : List ℕ
+x_large_word = (120 ∷ 45 ∷ 108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub xx_large_word : List ℕ
+xx_large_word = (120 ∷ 120 ∷ 45 ∷ 108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub xxx_large_word : List ℕ
+xxx_large_word = (120 ∷ 120 ∷ 120 ∷ 45 ∷ 108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub smaller_word : List ℕ
+smaller_word = (115 ∷ 109 ∷ 97 ∷ 108 ∷ 108 ∷ 101 ∷ 114 ∷ [])
+
+abbrev pub larger_word : List ℕ
+larger_word = (108 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ 114 ∷ [])
+
+abbrev pub font_size_word : List ℕ
+font_size_word = (102 ∷ 111 ∷ 110 ∷ 116 ∷ 45 ∷ 115 ∷ 105 ∷ 122 ∷ 101 ∷ [])
+
+-- A `font-size`: (kind, size). The kinds are 0 not one, 1 a size in 64000ths of a pixel, 2 a
+-- number of em, in thousandths, 3 a percentage, in 64ths of a percent, 5 a number of rem, in
+-- thousandths, 6 an absolute keyword, with its number, 18 `smaller`, 19 `larger`, and 30 to 34
+-- as for a length.
+abbrev pub Pitch : Type 0
+Pitch = ℕ × ℕ
+
+-- The keyword that the characters spell: the absolute ones are kind 6, numbered 1 `xx-small` to
+-- 8 `xxx-large`.
+abbrev pub font_word : List Node → Pitch
+font_word rest =
+    (cond (spelled xx_small_word rest) (6, 1)
+    (cond (spelled x_small_word rest) (6, 2)
+    (cond (spelled small_word rest) (6, 3)
+    (cond (spelled medium_word rest) (6, 4)
+    (cond (spelled large_word rest) (6, 5)
+    (cond (spelled x_large_word rest) (6, 6)
+    (cond (spelled xx_large_word rest) (6, 7)
+    (cond (spelled xxx_large_word rest) (6, 8)
+    (cond (spelled smaller_word rest) (18, 0)
+    (cond (spelled larger_word rest) (19, 0) (0, 0)))))))))))
+
+abbrev pub keyed : List Node → Pitch
+keyed [] = (0, 0)
+keyed (n ∷ rest) = cond (eqb (kind n) 2) (font_word rest) (0, 0)
+
+abbrev pub most : ℕ → ℕ
+most v = cond (ltb 4000000000 v) 4000000000 v
+
+-- A length as a `font-size`, which can't be negative or `auto`.
+abbrev pub lengthy : Length → Pitch
+lengthy l =
+  cond l.1 (0, 0)
+    (cond (eqb l.0 2) (1, most (l.2 * 1000))
+      (cond (eqb l.0 3) (3, l.2)
+        (cond (eqb l.0 4) (2, l.2)
+          (cond (eqb l.0 5) (5, l.2)
+            (cond (leb 30 l.0) (l.0, 0) (0, 0))))))
+
+-- A declaration's value as a `font-size`.
+abbrev pub pitch : List Node → Pitch
+pitch value = cond (eqb (keyed (unspace value)).0 0) (lengthy (measure value)) (keyed (unspace value))
+
+abbrev pub background_word : List ℕ
+background_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub color_word : List ℕ
+color_word = (99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_top_color_word : List ℕ
+border_top_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_right_color_word : List ℕ
+border_right_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_bottom_color_word : List ℕ
+border_bottom_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_left_color_word : List ℕ
+border_left_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+-- Whether a declaration's name is one of the four `border-color` properties.
+abbrev pub tinted : List Node → Bool
+tinted rest =
+  cond (names border_top_color_word rest) true
+    (cond (names border_right_color_word rest) true
+      (cond (names border_bottom_color_word rest) true (names border_left_color_word rest)))
+
+abbrev pub left_word : List ℕ
+left_word = (108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub right_word : List ℕ
+right_word = (114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub center_word : List ℕ
+center_word = (99 ∷ 101 ∷ 110 ∷ 116 ∷ 101 ∷ 114 ∷ [])
+
+abbrev pub justify_word : List ℕ
+justify_word = (106 ∷ 117 ∷ 115 ∷ 116 ∷ 105 ∷ 102 ∷ 121 ∷ [])
+
+abbrev pub start_word : List ℕ
+start_word = (115 ∷ 116 ∷ 97 ∷ 114 ∷ 116 ∷ [])
+
+abbrev pub end_word : List ℕ
+end_word = (101 ∷ 110 ∷ 100 ∷ [])
+
+abbrev pub text_align_word : List ℕ
+text_align_word = (116 ∷ 101 ∷ 120 ∷ 116 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 103 ∷ 110 ∷ [])
+
+-- A `text-align` keyword: 1 `left`, 2 `right`, 3 `center`, 4 `justify`, 5 `start`, 6 `end`,
+-- 30 to 34 the ones that every property takes, and 0 for any other.
+abbrev pub lean_word : List Node → ℕ
+lean_word rest =
+    (cond (spelled left_word rest) 1
+    (cond (spelled right_word rest) 2
+    (cond (spelled center_word rest) 3
+    (cond (spelled justify_word rest) 4
+    (cond (spelled start_word rest) 5
+    (cond (spelled end_word rest) 6
+    (cond (spelled inherit_word rest) 30
+    (cond (spelled initial_word rest) 31
+    (cond (spelled unset_word rest) 32
+    (cond (spelled revert_word rest) 33
+    (cond (spelled revert_layer_word rest) 34 0)))))))))))
+
+abbrev pub leaned : List Node → ℕ
+leaned [] = 0
+leaned (n ∷ rest) = cond (eqb (kind n) 2) (lean_word rest) 0
+
+-- The `text-align` keyword of the declaration whose name's letters start the nodes, or 0.
+abbrev pub leaning : List Node → ℕ
+leaning rest = leaned (unspace (past rest))
+
+abbrev pub nowrap_word : List ℕ
+nowrap_word = (110 ∷ 111 ∷ 119 ∷ 114 ∷ 97 ∷ 112 ∷ [])
+
+abbrev pub pre_word : List ℕ
+pre_word = (112 ∷ 114 ∷ 101 ∷ [])
+
+abbrev pub pre_wrap_word : List ℕ
+pre_wrap_word = (112 ∷ 114 ∷ 101 ∷ 45 ∷ 119 ∷ 114 ∷ 97 ∷ 112 ∷ [])
+
+abbrev pub pre_line_word : List ℕ
+pre_line_word = (112 ∷ 114 ∷ 101 ∷ 45 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ [])
+
+abbrev pub white_space_word : List ℕ
+white_space_word = (119 ∷ 104 ∷ 105 ∷ 116 ∷ 101 ∷ 45 ∷ 115 ∷ 112 ∷ 97 ∷ 99 ∷ 101 ∷ [])
+
+abbrev pub normal_word : List ℕ
+normal_word = (110 ∷ 111 ∷ 114 ∷ 109 ∷ 97 ∷ 108 ∷ [])
+
+abbrev pub line_height_word : List ℕ
+line_height_word = (108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 104 ∷ 101 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub normal : List Node → Bool
+normal [] = false
+normal (n ∷ rest) = cond (eqb (kind n) 2) (spelled normal_word rest) false
+
+-- A `line-height` from the nodes after the property's name, as a length whose kind says
+-- what it is: 2 a length in 64ths of a pixel, 3 a percentage, 4 and 5 lengths in em and rem,
+-- 7 a number, in thousandths, 8 `normal`, 30 to 34 the keywords that every property takes,
+-- and 0 for anything else, such as a negative length.
+abbrev pub pace : List Node → Length
+pace value =
+  cond (cond (leb 2 (measure value).0) (leb (measure value).0 5) false)
+    (cond (measure value).1 (0, false, 0) (measure value))
+    (cond (leb 30 (measure value).0) (measure value)
+      (cond (eqb (factor value).0 1) (7, false, (factor value).1)
+        (cond (normal (unspace value)) (8, false, 0) (0, false, 0))))
+
+-- A `white-space` keyword: 1 `normal`, 2 `nowrap`, 3 `pre`, 4 `pre-wrap`, 5 `pre-line`, 30 to 34
+-- the ones that every property takes, and 0 for any other.
+abbrev pub fold_word : List Node → ℕ
+fold_word rest =
+    (cond (spelled normal_word rest) 1
+    (cond (spelled nowrap_word rest) 2
+    (cond (spelled pre_word rest) 3
+    (cond (spelled pre_wrap_word rest) 4
+    (cond (spelled pre_line_word rest) 5
+    (cond (spelled inherit_word rest) 30
+    (cond (spelled initial_word rest) 31
+    (cond (spelled unset_word rest) 32
+    (cond (spelled revert_word rest) 33
+    (cond (spelled revert_layer_word rest) 34 0))))))))))
+
+abbrev pub folded : List Node → ℕ
+folded [] = 0
+folded (n ∷ rest) = cond (eqb (kind n) 2) (fold_word rest) 0
+
+-- The `white-space` keyword of the declaration whose name's letters start the nodes, or 0.
+abbrev pub folding : List Node → ℕ
+folding rest = folded (unspace (past rest))
+
+abbrev pub font_family_word : List ℕ
+font_family_word = (102 ∷ 111 ∷ 110 ∷ 116 ∷ 45 ∷ 102 ∷ 97 ∷ 109 ∷ 105 ∷ 108 ∷ 121 ∷ [])
+
+abbrev pub monospace_word : List ℕ
+monospace_word = (109 ∷ 111 ∷ 110 ∷ 111 ∷ 115 ∷ 112 ∷ 97 ∷ 99 ∷ 101 ∷ [])
+
+abbrev pub default_word : List ℕ
+default_word = (100 ∷ 101 ∷ 102 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ [])
+
+-- What a node is to a `font-family`: as `kind` has it, and 5 the start of a string, 6 its end
+-- and 7 a comma.
+abbrev pub pfkind : Piece → ℕ
+pfkind Space = 1
+pfkind Name = 2
+pfkind (Char _) = 3
+pfkind IdentEnd = 4
+pfkind Str = 5
+pfkind StrEnd = 6
+pfkind Comma = 7
+pfkind _ = 0
+
+abbrev pub fkind : Node → ℕ
+fkind (Tok p) = pfkind p
+fkind (Letter _) = 9
+fkind Important = 10
+fkind DeclEnd = 11
+fkind Decl = 13
+fkind _ = 12
+
+-- Whether a family's name stops here: after whitespace, if any, a comma or the value's end.
+abbrev pub stops : List Node → Bool
+stops [] = true
+stops (n ∷ rest) =
+  cond (eqb (fkind n) 1) (stops rest) (cond (eqb (fkind n) 7) true (cond (eqb (fkind n) 10) true (eqb (fkind n) 11)))
+
+abbrev pub halted : List Node → Bool
+halted [] = false
+halted (n ∷ rest) = cond (eqb (kind n) 4) (stops rest) false
+
+-- Whether the characters spell the word, whatever their case, and the family's name is that
+-- word alone.
+abbrev pub alone : List ℕ → List Node → Bool
+alone [] rest = halted rest
+alone (w ∷ word) [] = false
+alone (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 3) (cond (eqb (lower (char n)) w) (alone word rest) false) false
+
+-- A family's name can't be one of these words alone, without quotes.
+abbrev pub reserved : List Node → Bool
+reserved rest =
+  cond (alone inherit_word rest) true
+    (cond (alone initial_word rest) true
+    (cond (alone unset_word rest) true
+    (cond (alone revert_word rest) true
+    (cond (alone revert_layer_word rest) true (alone default_word rest)))))
+
+-- Reading a list of families, a state is 0 before a name, 1 in a word of a name, 2 after a
+-- word, 3 in a string and 4 after a string. `turn` gives the state after a node of kind `k`,
+-- or 9 for a node that can't come there; `bad` says that a word starts here that is reserved.
+-- A name is a string, or words with whitespace between.
+abbrev pub turn : ℕ → ℕ → Bool → ℕ
+turn s k bad =
+  cond (eqb s 0) (cond (eqb k 1) 0 (cond (eqb k 2) (cond bad 9 1) (cond (eqb k 5) 3 9)))
+  (cond (eqb s 1) (cond (eqb k 3) 1 (cond (eqb k 4) 2 9))
+  (cond (eqb s 2) (cond (eqb k 1) 2 (cond (eqb k 2) 1 (cond (eqb k 7) 0 9)))
+  (cond (eqb s 3) (cond (eqb k 6) 4 3)
+    (cond (eqb k 1) 4 (cond (eqb k 7) 0 9)))))
+
+abbrev pub done : ℕ → Bool
+done s = cond (eqb s 2) true (eqb s 4)
+
+-- Whether the nodes, read from a state, are a list of families: names with commas between.
+abbrev pub listed : ℕ → List Node → Bool
+listed s [] = done s
+listed s (n ∷ rest) =
+  cond (cond (eqb (fkind n) 10) true (eqb (fkind n) 11)) (done s)
+    (cond (eqb (turn s (fkind n) (reserved rest)) 9) false (listed (turn s (fkind n) (reserved rest)) rest))
+
+abbrev pub monod : List Node → Bool
+monod [] = false
+monod (n ∷ rest) = cond (eqb (kind n) 2) (spelled monospace_word rest) false
+
+-- A declaration's value as a `font-family`: 0 not one, 2 the word `monospace` alone, 1 any
+-- other list of families, and 30 to 34 the keywords that every property takes. What the
+-- families are isn't kept: the engine has one font, and `monospace` alone changes font sizes.
+abbrev pub family : List Node → ℕ
+family value =
+  cond (leb 30 (named (unspace value))) (named (unspace value))
+    (cond (listed 0 (unspace value)) (cond (monod (unspace value)) 2 1) 0)
+
+-- Whether a keyword is one that `border-style` takes.
+abbrev pub sound : ℕ → Bool
+sound k = cond (eqb k 0) false (cond (eqb k 11) false (cond (eqb k 12) false true))
+
+-- Whether a declaration can stay: its value is one that its property takes, or the property
+-- is none of these.
+abbrev pub fine : List Node → Bool
+fine rest =
+  cond (names display_word rest) (cond (eqb (value rest) 0) false true)
+    (cond (names font_size_word rest) (cond (eqb (pitch (past rest)).0 0) false true)
+    (cond (cond (names background_word rest) true (cond (names color_word rest) true (tinted rest))) (cond (eqb (tint (past rest)).0 0) false true)
+    (cond (styles rest) (sound (lined rest))
+    (cond (names box_sizing_word rest) (leb 11 (lined rest))
+    (cond (names text_align_word rest) (cond (eqb (leaning rest) 0) false true)
+    (cond (names line_height_word rest) (cond (eqb (pace (past rest)).0 0) false true)
+    (cond (names white_space_word rest) (cond (eqb (folding rest) 0) false true)
+    (cond (names font_family_word rest) (cond (eqb (family (past rest)) 0) false true)
+      (cond (eqb (group rest) 0) true
+        (cond (eqb (group rest) 5) (cond (eqb (value rest) 1) true (allowed 3 (measure (past rest))))
+          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest))))))))))))))
+
+abbrev pub dropped : Bool → Node → List Node → Bool
+dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
+
+abbrev pub kept : Bool → List Node → List Node
+kept dropping [] = []
+kept dropping (n ∷ rest) =
+  cond (dropped dropping n rest) [] (n ∷ [])
+    ++ kept (cond (eqb (kind n) 11) false (dropped dropping n rest)) rest
+
+-- A style sheet without the declarations that aren't valid.
+abbrev pub keep : List Node → List Node
+keep = kept false
+
+-- The author's style sheet as the cascade takes it: shorthands written out, and without the
+-- declarations that aren't valid.
+abbrev pub ready : List Node → List Node
+ready author = keep (expand author)
+
+-- The keyword of the declaration at a place, which is one more than the index of its `Decl`.
+abbrev pub pick : List Node → ℕ → ℕ
+pick sheet place = cond (eqb place 0) 0 (value (drop place sheet))
+
+abbrev pub head : List ℕ → ℕ
+head [] = 0
+head (x ∷ _) = x
+
+-- The display of the element with an id, or `inline` for none.
+abbrev pub at : List ℕ → ℕ → ℕ
+at out id = cond (eqb id 0) 3 (head (drop (id - 1) out))
+
+abbrev pub is_start : Event → Bool
+is_start StartTag = true
+is_start _ = false
+
+abbrev pub first_link : List Link → Link
+first_link [] = (0, 0)
+first_link (l ∷ _) = l
+
+abbrev pub first_best : List Best → Best
+first_best [] = (0, 0, 0)
+first_best (b ∷ _) = b
+
+-- What the user-agent's declaration says, or `inline`.
+abbrev pub usual : ℕ → ℕ
+usual u = cond (cond (leb 1 u) (leb u 21) false) u 3
+
+-- An element's display, from the author's keyword `a`, the user-agent's `u` and the parent's.
+abbrev pub settle : ℕ → ℕ → ℕ → ℕ
+settle a u parent =
+  cond (cond (leb 1 a) (leb a 21) false) a
+    (cond (eqb a 30) parent
+      (cond (cond (eqb a 31) true (eqb a 32)) 3 (usual u)))
+
+abbrev pub one : List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
+one ua author out e links ours us =
+  cond (is_start e)
+    (settle (pick author (first_best ours).2) (pick ua (first_best us).2) (at out (first_link links).0))
+    0
+
+-- Through the tree, with what the two cascades say of each event. `out` is the result so far.
+abbrev pub shown : List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+shown ua author out [] links ours us = []
+shown ua author out (e ∷ rest) links ours us =
+  one ua author out e links ours us
+    ∷ shown ua author (out ++ (one ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, the display of the element that starts there, and 0 otherwise.
+abbrev pub display : List Event → List Link → List Node → List Node → List ℕ
+display tree links ua author =
+  shown (keep ua) (ready author) [] tree links
+    (winners tree links (ready author) display_word) (winners tree links (keep ua) display_word)
+
+-- The name of the property with a number.
+abbrev pub name_of : ℕ → List ℕ
+name_of which =
+  (cond (eqb which 1) width_word
+    (cond (eqb which 2) height_word
+    (cond (eqb which 3) margin_top_word
+    (cond (eqb which 4) margin_right_word
+    (cond (eqb which 5) margin_bottom_word
+    (cond (eqb which 6) margin_left_word
+    (cond (eqb which 7) padding_top_word
+    (cond (eqb which 8) padding_right_word
+    (cond (eqb which 9) padding_bottom_word
+    (cond (eqb which 10) padding_left_word
+    (cond (eqb which 11) border_top_width_word
+    (cond (eqb which 12) border_right_width_word
+    (cond (eqb which 13) border_bottom_width_word
+    (cond (eqb which 14) border_left_width_word
+    (cond (eqb which 15) min_width_word
+    (cond (eqb which 16) max_width_word
+    (cond (eqb which 17) min_height_word
+    (cond (eqb which 18) max_height_word []))))))))))))))))))
+
+-- What a property is with no declaration: `auto` for `width`, `height`, `min-width` and
+-- `min-height`, `none`, which is written (6, false, 0), for `max-width` and `max-height`,
+-- `medium` for a border's width, and zero.
+abbrev pub initial : ℕ → Length
+initial which =
+  cond (leb which 2) (1, false, 0)
+    (cond (eqb which 15) (1, false, 0)
+      (cond (eqb which 17) (1, false, 0)
+        (cond (leb 15 which) (6, false, 0) (cond (leb 11 which) (2, false, 192) (2, false, 0)))))
+
+abbrev pub first_length : List Length → Length
+first_length [] = (0, false, 0)
+first_length (l ∷ _) = l
+
+-- The length of the element with an id, or the initial one for none.
+abbrev pub held : ℕ → List Length → ℕ → Length
+held which out id = cond (eqb id 0) (initial which) (first_length (drop (id - 1) out))
+
+-- The length of the declaration at a place, or not one for no place.
+abbrev pub declared : ℕ → List Node → ℕ → Length
+declared which sheet place =
+  cond (eqb place 0) (0, false, 0)
+    (cond (leb 15 which)
+      (cond (eqb (value (drop place sheet)) 1) (6, false, 0) (measure (past (drop place sheet))))
+      (cond (leb 11 which) (edge (past (drop place sheet))) (measure (past (drop place sheet)))))
+
+abbrev pub first_number : List ℕ → ℕ
+first_number [] = 0
+first_number (x ∷ _) = x
+
+-- `a` times `n` thousandths.
+abbrev pub thousandths : ℕ → ℕ → ℕ
+thousandths a n = most (a * n / 1000)
+
+-- `a` times `n` 64ths of a percent.
+abbrev pub percent : ℕ → ℕ → ℕ
+percent a n = most (a * n / 6400)
+
+-- The keyword of the declaration at a place: of `font-family` for 1, as `family` numbers
+-- them, and of `white-space` for 0.
+abbrev pub crease : ℕ → List Node → ℕ → ℕ
+crease which sheet place =
+  cond (eqb place 0) 0 (cond (eqb which 1) (family (past (drop place sheet))) (folding (drop place sheet)))
+
+-- The `white-space` of the element with an id, or `normal` for none.
+abbrev pub wider : List ℕ → ℕ → ℕ
+wider out id = cond (eqb id 0) 1 (head (drop (id - 1) out))
+
+-- An element's `white-space`, from the author's keyword `a`, the user agent's `u` and the
+-- parent's. The property is inherited, so with no declaration, and for `inherit` and
+-- `unset`, the parent's stands; `initial` is `normal`. A `font-family` goes the same way, with
+-- its two numbers.
+abbrev pub pleat : ℕ → ℕ → ℕ → ℕ
+pleat a u parent =
+  cond (cond (leb 1 a) (leb a 5) false) a
+    (cond (eqb a 31) 1
+      (cond (cond (eqb a 30) true (eqb a 32)) parent
+        (cond (cond (leb 1 u) (leb u 5) false) u (cond (eqb u 31) 1 parent))))
+
+-- An event's `white-space`: its element's, or that of the element it is inside.
+abbrev pub tuck : ℕ → List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
+tuck which ua author out e links ours us =
+  cond (is_start e)
+    (pleat (crease which author (first_best ours).2) (crease which ua (first_best us).2) (wider out (first_link links).0))
+    (wider out (first_link links).0)
+
+abbrev pub tucks : ℕ → List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+tucks which ua author out [] links ours us = []
+tucks which ua author out (e ∷ rest) links ours us =
+  tuck which ua author out e links ours us
+    ∷ tucks which ua author (out ++ (tuck which ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, whether the `font-family` of the element that starts there, or that
+-- the event is inside, is `monospace` alone: 2 when it is and 1 when not. The style sheets are
+-- as `ready` leaves them.
+abbrev pub monos : List Event → List Link → List Node → List Node → List ℕ
+monos tree links ua author =
+  tucks 1 ua author [] tree links (winners tree links author font_family_word) (winners tree links ua font_family_word)
+
+-- The size of an absolute keyword, in 64000ths of a pixel, which is fine enough for a size
+-- such as 19.2px: as browsers have them when `medium` is 16px, and, for a family that is
+-- `monospace` alone, when it is 13px.
+abbrev pub worded : ℕ → ℕ → ℕ
+worded k m =
+  cond (eqb m 2)
+    (cond (eqb k 1) 576000 (cond (eqb k 2) 640000 (cond (eqb k 3) 768000 (cond (eqb k 4) 832000
+      (cond (eqb k 5) 1024000 (cond (eqb k 6) 1280000 (cond (eqb k 7) 1664000 2496000)))))))
+    (cond (eqb k 1) 576000 (cond (eqb k 2) 640000 (cond (eqb k 3) 832000 (cond (eqb k 4) 1024000
+      (cond (eqb k 5) 1152000 (cond (eqb k 6) 1536000 (cond (eqb k 7) 2048000 3072000)))))))
+
+-- An element's font size with how it came about, which its descendants inherit: (size, tag).
+-- The tag is the number of the absolute keyword that gave the size, or 0, and 16 for a size
+-- that is fixed: one that a length such as 20px gave, or that was worked out from such a one.
+abbrev pub Face : Type 0
+Face = ℕ × ℕ
+
+abbrev pub stuck : ℕ → ℕ
+stuck t = cond (leb 16 t) 16 0
+
+-- A font size from a `font-size`, the parent's and the root element's size, before the family
+-- is looked at: `m` is 2 for a family that is `monospace` alone. `smaller` and `larger` go by
+-- 1.2, as browsers do. Whatever isn't a size takes the parent's: the property is inherited.
+abbrev pub raw : Pitch → Face → ℕ → ℕ → Face
+raw c p root m =
+  cond (eqb c.0 1) (c.1, 16)
+    (cond (eqb c.0 2) (thousandths p.0 c.1, stuck p.1)
+      (cond (eqb c.0 3) (percent p.0 c.1, stuck p.1)
+        (cond (eqb c.0 5) (thousandths root c.1, 16)
+          (cond (eqb c.0 6) (worded c.1 m, c.1)
+            (cond (eqb c.0 18) (most (p.0 * 5 / 6), stuck p.1)
+              (cond (eqb c.0 19) (most (p.0 * 6 / 5), stuck p.1)
+                (cond (eqb c.0 31) (worded 4 m, 4) p)))))))
+
+-- A size as the other kind of family has it: 13 sixteenths for `monospace`, and back.
+abbrev pub turned : ℕ → ℕ → ℕ
+turned s m = cond (eqb m 2) (s * 13 / 16) (most (s * 16 / 13))
+
+-- Browsers make text in a family that is `monospace` alone smaller: where an element's family
+-- is of the other kind than its parent's, `pm`, a size that isn't fixed is the keyword's for
+-- the new kind, or, with no keyword, is turned.
+abbrev pub suited : Face → ℕ → ℕ → Face
+suited f m pm =
+  cond (eqb m pm) f (cond (leb 16 f.1) f (cond (eqb f.1 0) (turned f.0 m, 0) (worded f.1 m, f.1)))
+
+abbrev pub font : Pitch → Face → ℕ → ℕ → ℕ → Face
+font c p root m pm = suited (raw c p root m) m pm
+
+-- The author's `font-size`, or the user agent's when the author has none or says `revert`.
+abbrev pub chosen : Pitch → Pitch → Pitch
+chosen a u = cond (cond (eqb a.0 0) true (leb 33 a.0)) u a
+
+-- The `font-size` of the declaration at a place, or not one for no place.
+abbrev pub pitched : List Node → ℕ → Pitch
+pitched sheet place = cond (eqb place 0) (0, 0) (pitch (past (drop place sheet)))
+
+-- The font size of the first element of a tree, among the sizes found so far, or 16px when
+-- it isn't there yet: what rem goes by.
+abbrev pub base : List Event → List ℕ → ℕ
+base [] out = 1024000
+base (e ∷ tree) [] = 1024000
+base (e ∷ tree) (f ∷ out) = cond (is_start e) f (base tree out)
+
+abbrev pub first_face : List Face → Face
+first_face [] = (0, 0)
+first_face (f ∷ _) = f
+
+-- The font size of the element with an id, or `medium` for none.
+abbrev pub elder : List Face → ℕ → Face
+elder out id = cond (eqb id 0) (1024000, 4) (first_face (drop (id - 1) out))
+
+-- The font size of the first element of a tree, among the sizes found so far, or 16px when
+-- it isn't there yet: what rem goes by.
+abbrev pub rooted : List Event → List Face → ℕ
+rooted [] out = 1024000
+rooted (e ∷ tree) [] = 1024000
+rooted (e ∷ tree) (f ∷ out) = cond (is_start e) f.0 (rooted tree out)
+
+-- `all` are the tree's families as `monos` gives them, and `monos` those from this event on.
+abbrev pub face : List Node → List Node → List Event → List Face → Event → List Link → List Best → List Best → List ℕ → List ℕ → Face
+face ua author tree out e links ours us all monos =
+  cond (is_start e)
+    (font (chosen (pitched author (first_best ours).2) (pitched ua (first_best us).2)) (elder out (first_link links).0) (rooted tree out)
+      (head monos) (wider all (first_link links).0))
+    (elder out (first_link links).0)
+
+abbrev pub faces : List Node → List Node → List Event → List Face → List Event → List Link → List Best → List Best → List ℕ → List ℕ → List Face
+faces ua author tree out [] links ours us all monos = []
+faces ua author tree out (e ∷ rest) links ours us all monos =
+  face ua author tree out e links ours us all monos
+    ∷ faces ua author tree (out ++ (face ua author tree out e links ours us all monos ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+        all (drop 1 monos)
+
+abbrev pub sizes_only : List Face → List ℕ
+sizes_only [] = []
+sizes_only (f ∷ rest) = f.0 ∷ sizes_only rest
+
+-- For each event of a tree, the font size, in 64000ths of a pixel, of the element that starts
+-- there or that the event is inside.
+abbrev pub fonts : List Event → List Link → List Node → List Node → List ℕ
+fonts tree links ua author =
+  sizes_only (faces (ready ua) (ready author) tree [] tree links
+    (winners tree links (ready author) font_size_word) (winners tree links (ready ua) font_size_word)
+    (monos tree links (ready ua) (ready author)) (monos tree links (ready ua) (ready author)))
+
+-- Thousandths of a font size, as 64ths of a pixel.
+abbrev pub ems : ℕ → ℕ → ℕ
+ems size n = most (size * n / 1000000)
+
+-- A length in em or rem as one in pixels, with the element's font size and the root's.
+abbrev pub fixed : Length → ℕ → ℕ → Length
+fixed l size root =
+  cond (eqb l.0 4) (2, cond (eqb (ems size l.2) 0) false l.1, ems size l.2)
+    (cond (eqb l.0 5) (2, cond (eqb (ems root l.2) 0) false l.1, ems root l.2) l)
+
+-- What the user agent's declaration `u` says, or the initial length.
+abbrev pub plain : ℕ → Length → Length
+plain which u = cond (cond (leb 1 u.0) (leb u.0 6) false) u (initial which)
+
+-- An element's length, from the author's declaration `l`, the user agent's `u` and the
+-- parent's length. `initial` and `unset` give the initial length, since none of these
+-- properties is inherited. With no declaration of the author's, and with `revert` and
+-- `revert-layer`, the user agent's stands.
+abbrev pub resolve : ℕ → Length → Length → Length → Length
+resolve which l u parent =
+  cond (cond (leb 1 l.0) (leb l.0 6) false) l
+    (cond (eqb l.0 30) parent
+      (cond (cond (eqb l.0 31) true (eqb l.0 32)) (initial which) (plain which u)))
+
+-- `font` is the element's font size and `root` the root element's, for em and rem.
+abbrev pub size : ℕ → List Node → List Node → List Length → Event → List Link → List Best → List Best → ℕ → ℕ → Length
+size which ua author out e links ours us font root =
+  cond (is_start e)
+    (fixed (resolve which (declared which author (first_best ours).2) (declared which ua (first_best us).2) (held which out (first_link links).0))
+      font root)
+    (0, false, 0)
+
+abbrev pub sized : ℕ → List Node → List Node → List Length → List Event → List Link → List Best → List Best → List ℕ → ℕ → List Length
+sized which ua author out [] links ours us fonts root = []
+sized which ua author out (e ∷ rest) links ours us fonts root =
+  size which ua author out e links ours us (first_number fonts) root
+    ∷ sized which ua author (out ++ (size which ua author out e links ours us (first_number fonts) root ∷ [])) rest
+        (drop 1 links) (drop 1 ours) (drop 1 us) (drop 1 fonts) root
+
+-- For each event of a tree, a length of the box of the element that starts there, from
+-- the user agent's style sheet and the author's. `fonts` are the tree's font sizes, as
+-- `fonts` gives them: a length in em goes by its element's, and one in rem by the first
+-- element's.
+abbrev pub sizes : List Event → List Link → List Node → List Node → List ℕ → ℕ → List Length
+sizes tree links ua author fonts which =
+  sized which (ready ua) (ready author) [] tree links
+    (winners tree links (ready author) (name_of which)) (winners tree links (ready ua) (name_of which)) fonts (base tree fonts)
+
+-- For each event of a tree, the `white-space` of the element that starts there or that the
+-- event is inside: 1 `normal`, 2 `nowrap`, 3 `pre`, 4 `pre-wrap`, 5 `pre-line`.
+abbrev pub whites : List Event → List Link → List Node → List Node → List ℕ
+whites tree links ua author =
+  tucks 0 (ready ua) (ready author) [] tree links
+    (winners tree links (ready author) white_space_word) (winners tree links (ready ua) white_space_word)
+
+-- `a` times `n` of `unit` parts, to the nearest whole, a half upward.
+abbrev pub near : ℕ → ℕ → ℕ → ℕ
+near a n unit = most ((a * n + unit / 2) / unit)
+
+-- A `line-height` that a declaration gives, as it is computed for an element with a font
+-- size, in 64000ths of a pixel: a number stays a number, in thousandths, and everything
+-- else becomes a length in 64ths of a pixel. A percentage and a length in em go by the
+-- element's font size, and a length in rem by the root's. `normal` is the number 1.25,
+-- which is what the engine's one font asks.
+abbrev pub stride : Length → ℕ → ℕ → Length
+stride d font root =
+  cond (eqb d.0 8) (7, false, 1250)
+    (cond (eqb d.0 3) (2, false, near font d.2 6400000)
+      (cond (eqb d.0 4) (2, false, near font d.2 1000000)
+        (cond (eqb d.0 5) (2, false, near root d.2 1000000) d)))
+
+-- Whether a `line-height` is a value of its own, not a keyword that every property takes.
+abbrev pub owned : Length → Bool
+owned d = cond (leb 2 d.0) (leb d.0 8) false
+
+-- An element's computed `line-height`, from the author's declaration `a`, the user agent's
+-- `u` and the parent's computed one. The property is inherited, so with no declaration,
+-- and for `inherit` and `unset`, the parent's stands: a number as the number, which then
+-- goes by this element's font size, and a length as the length. `initial` is `normal`.
+abbrev pub gait : Length → Length → Length → ℕ → ℕ → Length
+gait a u parent font root =
+  cond (owned a) (stride a font root)
+    (cond (eqb a.0 31) (7, false, 1250)
+      (cond (cond (eqb a.0 30) true (eqb a.0 32)) parent
+        (cond (owned u) (stride u font root) (cond (eqb u.0 31) (7, false, 1250) parent))))
+
+-- The `line-height` of the declaration at a place, or none for no place.
+abbrev pub paced : List Node → ℕ → Length
+paced sheet place = cond (eqb place 0) (0, false, 0) (pace (past (drop place sheet)))
+
+-- The computed `line-height` of the element with an id, or `normal` for none.
+abbrev pub outer : List Length → ℕ → Length
+outer out id = cond (eqb id 0) (7, false, 1250) (first_length (drop (id - 1) out))
+
+-- An event's computed `line-height`: its element's, or that of the element it is inside.
+abbrev pub tread : List Node → List Node → List Length → Event → List Link → List Best → List Best → ℕ → ℕ → Length
+tread ua author out e links ours us font root =
+  cond (is_start e)
+    (gait (paced author (first_best ours).2) (paced ua (first_best us).2) (outer out (first_link links).0) font root)
+    (outer out (first_link links).0)
+
+abbrev pub treads : List Node → List Node → List Length → List Event → List Link → List Best → List Best → List ℕ → ℕ → List Length
+treads ua author out [] links ours us fonts root = []
+treads ua author out (e ∷ rest) links ours us fonts root =
+  tread ua author out e links ours us (first_number fonts) root
+    ∷ treads ua author (out ++ (tread ua author out e links ours us (first_number fonts) root ∷ [])) rest
+        (drop 1 links) (drop 1 ours) (drop 1 us) (drop 1 fonts) root
+
+-- A computed `line-height` as a height in 64ths of a pixel, for a font size: a number is
+-- that many times the font size, cut to a 64th.
+abbrev pub lead : Length → ℕ → ℕ
+lead l font = cond (eqb l.0 7) (ems font l.2) l.2
+
+abbrev pub led : List Length → List ℕ → List ℕ
+led [] fonts = []
+led (l ∷ rest) fonts = lead l (first_number fonts) ∷ led rest (drop 1 fonts)
+
+-- For each event of a tree, the `line-height`, in 64ths of a pixel, of the element that
+-- starts there or that the event is inside. `fonts` are the tree's font sizes, as `fonts`
+-- gives them.
+abbrev pub leads : List Event → List Link → List Node → List Node → List ℕ → List ℕ
+leads tree links ua author fonts =
+  led (treads (ready ua) (ready author) [] tree links
+        (winners tree links (ready author) line_height_word) (winners tree links (ready ua) line_height_word) fonts (base tree fonts))
+      fonts
+
+-- The name of a side's `border-style`: 1 top, 2 right, 3 bottom, 4 left. And 5 is
+-- `box-sizing`, whose keyword goes the same way.
+abbrev pub style_of : ℕ → List ℕ
+style_of side =
+  cond (eqb side 1) border_top_style_word
+    (cond (eqb side 2) border_right_style_word
+      (cond (eqb side 3) border_bottom_style_word
+        (cond (eqb side 4) border_left_style_word
+          (cond (eqb side 5) box_sizing_word []))))
+
+-- The `border-style` keyword of the declaration at a place.
+abbrev pub trim : List Node → ℕ → ℕ
+trim sheet place = cond (eqb place 0) 0 (lined (drop place sheet))
+
+-- A side's `border-style`, from the author's keyword `a`, the user agent's `u` and the
+-- parent's: `none` unless one of them says otherwise. For `box-sizing` that 1 stands for
+-- `content-box`: only 12 is `border-box`.
+abbrev pub stroke : ℕ → ℕ → ℕ → ℕ
+stroke a u parent =
+  cond (cond (leb 1 a) (leb a 12) false) a
+    (cond (eqb a 30) parent
+      (cond (cond (eqb a 31) true (eqb a 32)) 1 (cond (cond (leb 1 u) (leb u 12) false) u 1)))
+
+abbrev pub hem : List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
+hem ua author out e links ours us =
+  cond (is_start e)
+    (stroke (trim author (first_best ours).2) (trim ua (first_best us).2) (at out (first_link links).0))
+    0
+
+abbrev pub hems : List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+hems ua author out [] links ours us = []
+hems ua author out (e ∷ rest) links ours us =
+  hem ua author out e links ours us
+    ∷ hems ua author (out ++ (hem ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, the `border-style` keyword of a side of the element that starts
+-- there, and 0 otherwise. With 5 for the side, the keyword is the element's `box-sizing`.
+abbrev pub lines : List Event → List Link → List Node → List Node → ℕ → List ℕ
+lines tree links ua author side =
+  hems (ready ua) (ready author) [] tree links
+    (winners tree links (ready author) (style_of side)) (winners tree links (ready ua) (style_of side))
+
+-- The `text-align` keyword of the declaration at a place.
+abbrev pub tilt : List Node → ℕ → ℕ
+tilt sheet place = cond (eqb place 0) 0 (leaning (drop place sheet))
+
+-- A `text-align` as it is used: text runs from the left here, so `start` is `left` and
+-- `end` is `right`.
+abbrev pub sided : ℕ → ℕ
+sided k = cond (eqb k 5) 1 (cond (eqb k 6) 2 k)
+
+-- The `text-align` of the element with an id, or `left` for none.
+abbrev pub upper : List ℕ → ℕ → ℕ
+upper out id = cond (eqb id 0) 1 (head (drop (id - 1) out))
+
+-- An element's `text-align`, from the author's keyword `a`, the user agent's `u` and the
+-- parent's. The property is inherited, so with no declaration, and for `inherit` and
+-- `unset`, the parent's stands; `initial` is `left`.
+abbrev pub lean : ℕ → ℕ → ℕ → ℕ
+lean a u parent =
+  cond (cond (leb 1 a) (leb a 6) false) (sided a)
+    (cond (eqb a 31) 1
+      (cond (cond (eqb a 30) true (eqb a 32)) parent
+        (cond (cond (leb 1 u) (leb u 6) false) (sided u) (cond (eqb u 31) 1 parent))))
+
+abbrev pub tip : List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
+tip ua author out e links ours us =
+  cond (is_start e)
+    (lean (tilt author (first_best ours).2) (tilt ua (first_best us).2) (upper out (first_link links).0))
+    0
+
+abbrev pub tips : List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+tips ua author out [] links ours us = []
+tips ua author out (e ∷ rest) links ours us =
+  tip ua author out e links ours us
+    ∷ tips ua author (out ++ (tip ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, the `text-align` of the element that starts there, as 1 `left`,
+-- 2 `right`, 3 `center` or 4 `justify`, and 0 otherwise.
+abbrev pub aligns : List Event → List Link → List Node → List Node → List ℕ
+aligns tree links ua author =
+  tips (ready ua) (ready author) [] tree links
+    (winners tree links (ready author) text_align_word) (winners tree links (ready ua) text_align_word)
+
+-- A length snapped as a border's width, after CSS Values Level 4, section 6.2.1: down to
+-- whole pixels, but to one pixel when it is less and isn't zero.
+abbrev pub snap : Length → Length
+snap l = (2, false, cond (eqb l.2 0) 0 (cond (ltb l.2 64) 64 (l.2 / 64 * 64)))
+
+-- A border's width as it is used: zero when the border's style is `none` or `hidden`, and
+-- snapped.
+abbrev pub used : List ℕ → List Length → List Length
+used [] widths = []
+used (k ∷ styles) widths =
+  cond (leb k 2) (2, false, 0) (snap (first_length widths)) ∷ used styles (drop 1 widths)
+
+-- For each event of a tree, the width of a side's border of the element that starts there.
+abbrev pub rims : List Event → List Link → List Node → List Node → List ℕ → ℕ → List Length
+rims tree links ua author fs side =
+  used (lines tree links ua author side) (sizes tree links ua author fs (side + 10))
+
+-- The four lengths of a margin, a padding or a border: top, right, bottom, left.
+abbrev pub Edges : Type 0
+Edges = Length × Length × Length × Length
+
+abbrev pub edges : List Length → List Length → List Length → List Length → List Edges
+edges [] right bottom left = []
+edges (t ∷ top) right bottom left =
+  (t, first_length right, first_length bottom, first_length left)
+    ∷ edges top (drop 1 right) (drop 1 bottom) (drop 1 left)
+
+-- How an element's sizes are bounded, and how its lines are set: (`box-sizing`, `min-width`,
+-- `max-width`, `min-height`, `max-height`, `text-align`). The first is 12 for `border-box`.
+abbrev pub Limits : Type 0
+Limits = ℕ × Length × Length × Length × Length × ℕ
+
+abbrev pub bounds : List ℕ → List Length → List Length → List Length → List Length → List ℕ → List Limits
+bounds [] least most low high leans = []
+bounds (k ∷ kinds) least most low high leans =
+  (k, first_length least, first_length most, first_length low, first_length high, head leans)
+    ∷ bounds kinds (drop 1 least) (drop 1 most) (drop 1 low) (drop 1 high) (drop 1 leans)
+
+abbrev pub first_limits : List Limits → Limits
+first_limits [] = (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0), 0)
+first_limits (l ∷ _) = l
+
+-- What layout needs of an element: (display, width, height, margin, padding, border, limits).
+abbrev pub Box : Type 0
+Box = ℕ × Length × Length × Edges × Edges × Edges × Limits
+
+abbrev pub no_length : Length
+no_length = (0, false, 0)
+
+abbrev pub first_edges : List Edges → Edges
+first_edges [] = (no_length, no_length, no_length, no_length)
+first_edges (e ∷ _) = e
+
+abbrev pub pack : List ℕ → List Length → List Length → List Edges → List Edges → List Edges → List Limits → List Box
+pack [] widths heights margins paddings borders limits = []
+pack (d ∷ shown) widths heights margins paddings borders limits =
+  (d, first_length widths, first_length heights, first_edges margins, first_edges paddings, first_edges borders, first_limits limits)
+    ∷ pack shown (drop 1 widths) (drop 1 heights) (drop 1 margins) (drop 1 paddings) (drop 1 borders) (drop 1 limits)
+
+-- For each event of a tree, the display and the box lengths of the element that starts there.
+abbrev pub boxes : List Event → List Link → List Node → List Node → List Box
+boxes tree links ua author =
+  pack (display tree links ua author) (sizes tree links ua author (fonts tree links ua author) 1) (sizes tree links ua author (fonts tree links ua author) 2)
+    (edges (sizes tree links ua author (fonts tree links ua author) 3) (sizes tree links ua author (fonts tree links ua author) 4) (sizes tree links ua author (fonts tree links ua author) 5) (sizes tree links ua author (fonts tree links ua author) 6))
+    (edges (sizes tree links ua author (fonts tree links ua author) 7) (sizes tree links ua author (fonts tree links ua author) 8) (sizes tree links ua author (fonts tree links ua author) 9) (sizes tree links ua author (fonts tree links ua author) 10))
+    (edges (rims tree links ua author (fonts tree links ua author) 1) (rims tree links ua author (fonts tree links ua author) 2)
+      (rims tree links ua author (fonts tree links ua author) 3) (rims tree links ua author (fonts tree links ua author) 4))
+    (bounds (lines tree links ua author 5) (sizes tree links ua author (fonts tree links ua author) 15) (sizes tree links ua author (fonts tree links ua author) 16)
+      (sizes tree links ua author (fonts tree links ua author) 17) (sizes tree links ua author (fonts tree links ua author) 18)
+      (aligns tree links ua author))
+
+-- The color of the declaration at a place, as `values.color` gives it, or not one for no place.
+abbrev pub stated : List Node → ℕ → ℕ × ℕ
+stated sheet place = cond (eqb place 0) (0, 0) (tint (past (drop place sheet)))
+
+-- The color of the element with an id, or black for none.
+abbrev pub above : List ℕ → ℕ → ℕ
+above out id = cond (eqb id 0) 255 (first_number (drop (id - 1) out))
+
+-- An element's color from what is declared and its parent's.
+abbrev pub hue : ℕ × ℕ → ℕ → ℕ
+hue c parent = cond (eqb c.0 1) c.1 (cond (eqb c.0 31) 255 parent)
+
+abbrev pub tone : List Node → List ℕ → Event → List Link → List Best → ℕ
+tone author out e links ours =
+  cond (is_start e) (hue (stated author (first_best ours).2) (above out (first_link links).0)) (above out (first_link links).0)
+
+abbrev pub tones : List Node → List ℕ → List Event → List Link → List Best → List ℕ
+tones author out [] links ours = []
+tones author out (e ∷ rest) links ours =
+  tone author out e links ours
+    ∷ tones author (out ++ (tone author out e links ours ∷ [])) rest (drop 1 links) (drop 1 ours)
+
+-- For each event of a tree, the color of the element that starts there or that it is inside.
+abbrev pub colors : List Event → List Link → List Node → List ℕ
+colors tree links author =
+  tones (ready author) [] tree links (winners tree links (ready author) color_word)
+
+-- The name of a side's `border-color`: 1 top, 2 right, 3 bottom, 4 left.
+abbrev pub color_of : ℕ → List ℕ
+color_of side =
+  cond (eqb side 1) border_top_color_word
+    (cond (eqb side 2) border_right_color_word
+      (cond (eqb side 3) border_bottom_color_word
+        (cond (eqb side 4) border_left_color_word [])))
+
+-- A border's color: (whether it is `currentcolor`, the color as red, green, blue and alpha).
+abbrev pub Dye : Type 0
+Dye = Bool × ℕ
+
+abbrev pub first_dye : List Dye → Dye
+first_dye [] = (true, 0)
+first_dye (d ∷ _) = d
+
+-- What a color is with nothing declared: transparent for a background, which is `bare`,
+-- and `currentcolor`, the element's own color, for a border.
+abbrev pub blank : Bool → ℕ → Dye
+blank bare own = cond bare (false, 0) (true, own)
+
+-- The color of the element with an id, or the plain one for none.
+abbrev pub beside : List Dye → ℕ → ℕ → Bool → Dye
+beside out id own bare = cond (eqb id 0) (blank bare own) (first_dye (drop (id - 1) out))
+
+-- A background's or a border's color from what is declared, the parent's and the element's
+-- `color`. `currentcolor` is the element's own color; `inherit` takes the parent's, and a
+-- parent's `currentcolor` is inherited as the child's own color.
+abbrev pub dyed : ℕ × ℕ → Dye → ℕ → Bool → Dye
+dyed c parent own bare =
+  cond (eqb c.0 1) (false, c.1)
+    (cond (eqb c.0 2) (true, own)
+      (cond (eqb c.0 30) (cond parent.0 (true, own) parent) (blank bare own)))
+
+abbrev pub dye : List Node → List Dye → Event → List Link → List Best → ℕ → Bool → Dye
+dye author out e links ours own bare =
+  cond (is_start e) (dyed (stated author (first_best ours).2) (beside out (first_link links).0 own bare) own bare) (blank bare 0)
+
+abbrev pub dyes : List Node → List Dye → List Event → List Link → List Best → List ℕ → Bool → List Dye
+dyes author out [] links ours cs bare = []
+dyes author out (e ∷ rest) links ours cs bare =
+  dye author out e links ours (first_number cs) bare
+    ∷ dyes author (out ++ (dye author out e links ours (first_number cs) bare ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 cs) bare
+
+-- For each event of a tree, the color of a side's border of the element that starts there.
+-- `cs` are the tree's colors, from `colors`.
+abbrev pub hues : List Event → List Link → List Node → List ℕ → ℕ → List Dye
+hues tree links author cs side =
+  dyes (ready author) [] tree links (winners tree links (ready author) (color_of side)) cs false
+
+abbrev pub tints : List Dye → List ℕ
+tints [] = []
+tints (d ∷ rest) = d.1 ∷ tints rest
+
+-- For each event of a tree, the background color of the element that starts there. `cs` are
+-- the tree's colors, from `colors`.
+abbrev pub backgrounds : List Event → List Link → List Node → List ℕ → List ℕ
+backgrounds tree links author cs =
+  tints (dyes (ready author) [] tree links (winners tree links (ready author) background_word) cs true)
+
+-- Four numbers for an element's sides: top, right, bottom, left.
+abbrev pub Four : Type 0
+Four = ℕ × ℕ × ℕ × ℕ
+
+-- The colors of the four borders of each event's element.
+abbrev pub quads : List Dye → List Dye → List Dye → List Dye → List Four
+quads [] right bottom left = []
+quads (t ∷ top) right bottom left =
+  (t.1, (first_dye right).1, (first_dye bottom).1, (first_dye left).1) ∷ quads top (drop 1 right) (drop 1 bottom) (drop 1 left)
+
+-- The widths of the four borders of each box, in 64ths of a pixel.
+abbrev pub frames : List Box → List Four
+frames [] = []
+frames (b ∷ rest) = (b.5.0.2, b.5.1.2, b.5.2.2, b.5.3.2) ∷ frames rest

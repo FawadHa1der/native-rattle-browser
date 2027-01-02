@@ -1,0 +1,14 @@
+-- Origins, and when two are the same, from the HTML Standard, section 7.1.1.
+
+pub mod Lemmas
+
+from std.Path use ◌≡◌
+from Rattle.origin.types use Opaque, Origin, Tuple
+
+-- Opaque origins are the same only if they are one origin, which their ids tell. Tuple origins are
+-- the same if schemes, hosts and ports are. An opaque origin is never the same as a tuple.
+abbrev pub Same : Origin → Origin → Type 0
+Same (Opaque a) (Opaque b) = a ≡ b
+Same (Tuple s h p) (Tuple t i q) = (s ≡ t) × (h ≡ i) × (p ≡ q)
+Same (Opaque _) (Tuple _ _ _) = ⊥
+Same (Tuple _ _ _) (Opaque _) = ⊥

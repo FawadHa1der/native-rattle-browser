@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.tokenizer.crate.contracts use entities-PART0-value, entities-PART1-value, entities-PART2-value
+from Rattle.tokenizer.crate.needs use find-returns-goal
+from Rattle.tokenizer.specs use Found, part0, part1, part2, scan, start
+from std.List use List, append-nil, append_assoc
+from std.Path use refl, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- The code's table of named references is the spec's.
+same0 {𝓁} : entities-PART0-value {𝓁} ≡ part0
+same0 = refl
+
+same1 {𝓁} : entities-PART1-value {𝓁} ≡ part1
+same1 = refl
+
+same2 {𝓁} : entities-PART2-value {𝓁} ≡ part2
+same2 = refl
+
+chain : (text t0 t1 t2 v0 v1 v2 : List ℕ) (a b c : Found) → v0 ≡ t0 → v1 ≡ t1 → v2 ≡ t2
+  → a ≡ (scan text (start (0, 0, 0, 0, 0)) v0).6 → b ≡ (scan text (start a) v1).6 → c ≡ (scan text (start b) v2).6
+  → c ≡ (scan text (start (scan text (start (scan text (start (0, 0, 0, 0, 0)) t0).6) t1).6) t2).6
+chain text t0 t1 t2 v0 v1 v2 a b c e0 e1 e2 ea eb ec = grind
+
+pub find-returns {𝓁} : find-returns-goal {𝓁}
+unfolding Rattle.tokenizer.specs.find
+find-returns known =
+  chain _ part0 part1 part2 _ _ _ _ _ _
+    (known.as_slice.ensures.value ∙ same0 {𝓁}) (known.as_slice-2.ensures.value ∙ same1 {𝓁})
+    (known.as_slice-3.ensures.value ∙ same2 {𝓁})
+    known.part-a.ensures.value known.part-b.ensures.value known.part.ensures.value

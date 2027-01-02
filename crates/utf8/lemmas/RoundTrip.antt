@@ -1,0 +1,47 @@
+-- Decoding what was encoded gives the same text back, so valid UTF-8 never becomes U+FFFD.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Rattle.utf8.specs use All, Scalar, decode, decode_from, encode, encode_one, idle
+
+pub one : (c : ℕ) (rest : List ℕ) → c < 128
+  → decode_from idle (c ∷ rest) ≡ c ∷ decode_from idle rest
+one c rest small = grind
+
+pub two : (c : ℕ) (rest : List ℕ) → 128 ≤ c → c < 2048
+  → decode_from idle ((192 + c / 64) ∷ (128 + c % 64) ∷ rest) ≡ c ∷ decode_from idle rest
+two c rest low high = grind
+
+pub three : (c : ℕ) (rest : List ℕ) → 2048 ≤ c → c < 65536 → Scalar c
+  → decode_from idle ((224 + c / 4096) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ rest) ≡ c ∷ decode_from idle rest
+three c rest low high scalar = grind
+
+pub four : (c : ℕ) (rest : List ℕ) → 65536 ≤ c → Scalar c
+  → decode_from idle ((240 + c / 262144) ∷ (128 + c / 4096 % 64) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ rest)
+    ≡ c ∷ decode_from idle rest
+four c rest low scalar = grind
+
+pub character : (c : ℕ) (rest : List ℕ) → Scalar c
+  → decode_from idle (encode_one c ++ rest) ≡ c ∷ decode_from idle rest
+character c rest scalar = go (ltb c 128) (ltb c 2048) (ltb c 65536) refl refl refl
+  where
+    go : (x y z : Bool) → ltb c 128 ≡ x → ltb c 2048 ≡ y → ltb c 65536 ≡ z
+      → decode_from idle
+          (cond x (c ∷ [])
+            (cond y ((192 + c / 64) ∷ (128 + c % 64) ∷ [])
+              (cond z ((224 + c / 4096) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [])
+                ((240 + c / 262144) ∷ (128 + c / 4096 % 64) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [])))
+            ++ rest)
+        ≡ c ∷ decode_from idle rest
+    go true _ _ p _ _ = one c rest (grind only (p))
+    go false true _ p q _ = two c rest (grind only (p)) (grind only (q))
+    go false false true _ q r = three c rest (grind only (q)) (grind only (r)) scalar
+    go false false false _ _ r = four c rest (grind only (r)) scalar
+
+pub round-trip : (text : List ℕ) → All Scalar text → decode (encode text) ≡ text
+round-trip [] _ = refl
+round-trip (c ∷ rest) (scalar, scalars) =
+  character c (encode rest) scalar ∙ ap (λ after. c ∷ after) (round-trip rest scalars)

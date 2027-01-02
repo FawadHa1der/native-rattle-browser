@@ -1,0 +1,604 @@
+//! The CSS parser of CSS Syntax Level 3, section 5: a style sheet's rules and declarations.
+//!
+//! `parse` is proved equal to `specs.parse`, which says how the rules are written as a list.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use css::Piece;
+
+/// A piece of a style sheet's structure.
+#[derive(Drop, Clone, Copy)]
+pub enum Node {
+    Rule,
+    Tok(Piece),
+    Block,
+    Decl,
+    Letter(u32),
+    Important,
+    DeclEnd,
+    RuleEnd,
+    Dropped,
+    AtRule,
+    AtBlock,
+    AtDone,
+    /// Before the declarations of the `style` attribute of the element with this id. `parse` never gives it.
+    Own(u32),
+}
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn class(p: Piece) -> u8
+    ensures { result ≡ specs.class p }
+{
+    match p {
+        Piece::Space => 1,
+        Piece::OpenParen => 2,
+        Piece::FunctionEnd => 2,
+        Piece::OpenSquare => 3,
+        Piece::OpenCurly => 4,
+        Piece::CloseParen => 5,
+        Piece::CloseSquare => 6,
+        Piece::CloseCurly => 7,
+        Piece::Semi => 8,
+        Piece::Colon => 9,
+        Piece::At => 10,
+        Piece::Name => 11,
+        Piece::Cdo => 12,
+        Piece::Cdc => 12,
+        Piece::Char(_) => 13,
+        Piece::IdentEnd => 14,
+        _ => 0,
+    }
+}
+
+fn letter(p: Piece) -> u32
+    ensures { result ≡ specs.letter p }
+{
+    match p {
+        Piece::Char(c) => c,
+        _ => 0,
+    }
+}
+
+fn is_bang(p: Piece) -> bool
+    ensures { result ≡ specs.is_bang p }
+{
+    match p {
+        Piece::Delim(c) => c == 33,
+        _ => false,
+    }
+}
+
+fn head(stack: &[u8]) -> u8
+    ensures { result ≡ specs.head stack.now }
+{
+    match stack.split_first() {
+        Some((&x, _)) => x,
+        None => 0,
+    }
+}
+
+fn beyond(stack: &[u8], keep: usize) -> &[u8]
+    ensures { result.now ≡ drop keep stack.now }
+{
+    match stack.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+/// The innermost thing that is open, or zero.
+fn top(stack: &[u8]) -> u8
+    ensures { result ≡ specs.top stack.now }
+{
+    let n = stack.len();
+    if n == 0 {
+        return 0;
+    }
+    head(beyond(stack, n - 1))
+}
+
+fn pop(stack: &mut Vec<u8>)
+    ensures { stack.new ≡ specs.pop stack.old }
+{
+    let n = stack.len();
+    if n > 0 {
+        stack.truncate(n - 1);
+    }
+}
+
+fn nest(stack: &mut Vec<u8>, c: u8)
+    ensures { stack.new ≡ specs.nest stack.old c }
+{
+    if c >= 2 && c <= 4 {
+        stack.push(c - 1);
+    } else if c >= 5 && c <= 7 && top(stack.as_slice()) == c - 4 {
+        pop(stack);
+    }
+}
+
+fn flat(stack: &[u8]) -> bool
+    ensures { result ≡ specs.flat stack.now }
+{
+    top(stack) >= 10 || top(stack) == 0
+}
+
+fn unspace(rest: &[Piece]) -> &[Piece]
+    ensures { result.now ≡ specs.unspace rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&p, others)) = left.split_first() else { return left };
+        if class(p) != 1 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn solid(rest: &[Piece]) -> u8
+    ensures { result ≡ specs.solid rest.now }
+{
+    for &p in rest {
+        if class(p) != 1 {
+            return class(p);
+        }
+    }
+    99
+}
+
+fn declares(rest: &[Piece]) -> bool
+    ensures { result ≡ specs.declares rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&p, others)) = left.split_first() else { return false };
+        if class(p) != 13 {
+            if class(p) == 14 {
+                return solid(others) == 9;
+            }
+            return false;
+        }
+        left = others;
+    }
+}
+
+fn closing(c: u8) -> bool
+    ensures { result ≡ specs.closing c }
+{
+    c == 8 || c == 7 || c == 99
+}
+
+fn spelled(word: &[u8], rest: &[Piece]) -> bool
+    ensures { result ≡ specs.spelled word.now rest.now }
+{
+    let mut word = word;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else {
+            let Some((&p, others)) = left.split_first() else { return false };
+            if class(p) == 14 {
+                return closing(solid(others));
+            }
+            return false;
+        };
+        let Some((&p, others)) = left.split_first() else { return false };
+        if class(p) != 13 {
+            return false;
+        }
+        if lower(letter(p)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn named_important(rest: &[Piece]) -> bool
+    ensures { result ≡ specs.named_important rest.now }
+{
+    match rest.split_first() {
+        Some((&p, others)) if class(p) == 11 => spelled(b"important", others),
+        _ => false,
+    }
+}
+
+fn important(rest: &[Piece]) -> bool
+    ensures { result ≡ specs.important rest.now }
+{
+    named_important(unspace(rest))
+}
+
+fn ends_value(rest: &[Piece]) -> bool
+    ensures { result ≡ specs.ends_value rest.now }
+{
+    match rest.split_first() {
+        Some((&p, others)) => {
+            if closing(class(p)) {
+                return true;
+            }
+            if is_bang(p) {
+                return important(others);
+            }
+            false
+        }
+        None => true,
+    }
+}
+
+fn trails(rest: &[Piece]) -> bool
+    ensures { result ≡ specs.trails rest.now }
+{
+    ends_value(unspace(rest))
+}
+
+fn rules(stack: &mut Vec<u8>, p: Piece, out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.rules stack.old p).0.1 }
+    ensures stack { stack.new ≡ (specs.rules stack.old p).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.rules stack.old p).1 }
+{
+    let c = class(p);
+    if c == 1 || c == 12 {
+        return 0;
+    }
+    if c == 7 && top(stack.as_slice()) == 10 {
+        pop(stack);
+        out.push(Node::AtDone);
+        return 0;
+    }
+    if c == 10 {
+        out.push(Node::AtRule);
+        out.push(Node::Tok(p));
+        return 6;
+    }
+    out.push(Node::Rule);
+    if c == 4 {
+        stack.push(11);
+        out.push(Node::Block);
+        return 2;
+    }
+    nest(stack, c);
+    out.push(Node::Tok(p));
+    1
+}
+
+fn prelude(stack: &mut Vec<u8>, p: Piece, out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.prelude stack.old p).0.1 }
+    ensures stack { stack.new ≡ (specs.prelude stack.old p).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.prelude stack.old p).1 }
+{
+    let c = class(p);
+    if flat(stack.as_slice()) && c == 4 {
+        stack.push(11);
+        out.push(Node::Block);
+        return 2;
+    }
+    if c == 7 && top(stack.as_slice()) == 10 {
+        pop(stack);
+        out.push(Node::Dropped);
+        out.push(Node::AtDone);
+        return 0;
+    }
+    nest(stack, c);
+    out.push(Node::Tok(p));
+    1
+}
+
+fn at_prelude(stack: &mut Vec<u8>, p: Piece, out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.at_prelude stack.old p).0.1 }
+    ensures stack { stack.new ≡ (specs.at_prelude stack.old p).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.at_prelude stack.old p).1 }
+{
+    let c = class(p);
+    if flat(stack.as_slice()) && c == 8 {
+        out.push(Node::AtDone);
+        return 0;
+    }
+    if flat(stack.as_slice()) && c == 4 {
+        stack.push(10);
+        out.push(Node::AtBlock);
+        return 0;
+    }
+    if c == 7 && top(stack.as_slice()) == 10 {
+        pop(stack);
+        out.push(Node::AtDone);
+        out.push(Node::AtDone);
+        return 0;
+    }
+    nest(stack, c);
+    out.push(Node::Tok(p));
+    6
+}
+
+fn declarations(stack: &mut Vec<u8>, p: Piece, rest: &[Piece], out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.declarations stack.old p rest.now).0.1 }
+    ensures stack { stack.new ≡ (specs.declarations stack.old p rest.now).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.declarations stack.old p rest.now).1 }
+{
+    let c = class(p);
+    if c == 1 || c == 8 {
+        return 2;
+    }
+    if c == 7 {
+        pop(stack);
+        out.push(Node::RuleEnd);
+        return 0;
+    }
+    if c == 11 && declares(rest) {
+        out.push(Node::Decl);
+        return 3;
+    }
+    if c == 10 {
+        return 7;
+    }
+    nest(stack, c);
+    5
+}
+
+fn name(p: Piece, out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.name [] p).0.1 }
+    ensures out { out.new ≡ out.old ++ (specs.name [] p).1 }
+{
+    let c = class(p);
+    if c == 13 {
+        out.push(Node::Letter(letter(p)));
+        return 3;
+    }
+    if c == 9 {
+        return 4;
+    }
+    3
+}
+
+fn value(stack: &mut Vec<u8>, mode: u8, p: Piece, rest: &[Piece], out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.value stack.old mode p rest.now).0.1 }
+    ensures stack { stack.new ≡ (specs.value stack.old mode p rest.now).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.value stack.old mode p rest.now).1 }
+{
+    let c = class(p);
+    if top(stack.as_slice()) == 11 {
+        if c == 8 {
+            out.push(Node::DeclEnd);
+            return 2;
+        }
+        if c == 7 {
+            pop(stack);
+            out.push(Node::DeclEnd);
+            out.push(Node::RuleEnd);
+            return 0;
+        }
+        if is_bang(p) && important(rest) {
+            out.push(Node::Important);
+            return 9;
+        }
+        if c == 1 {
+            if mode == 4 || trails(rest) {
+                return mode;
+            }
+            out.push(Node::Tok(p));
+            return 8;
+        }
+    }
+    nest(stack, c);
+    out.push(Node::Tok(p));
+    8
+}
+
+fn after_important(stack: &mut Vec<u8>, p: Piece, out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.after_important stack.old p).0.1 }
+    ensures stack { stack.new ≡ (specs.after_important stack.old p).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.after_important stack.old p).1 }
+{
+    let c = class(p);
+    if c == 8 {
+        out.push(Node::DeclEnd);
+        return 2;
+    }
+    if c == 7 {
+        pop(stack);
+        out.push(Node::DeclEnd);
+        out.push(Node::RuleEnd);
+        return 0;
+    }
+    9
+}
+
+fn ignored(stack: &mut Vec<u8>, p: Piece, out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.ignored stack.old p).0.1 }
+    ensures stack { stack.new ≡ (specs.ignored stack.old p).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.ignored stack.old p).1 }
+{
+    let c = class(p);
+    if top(stack.as_slice()) == 11 {
+        if c == 8 {
+            return 2;
+        }
+        if c == 7 {
+            pop(stack);
+            out.push(Node::RuleEnd);
+            return 0;
+        }
+    }
+    nest(stack, c);
+    5
+}
+
+fn at_skip(stack: &mut Vec<u8>, p: Piece, out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.at_skip stack.old p).0.1 }
+    ensures stack { stack.new ≡ (specs.at_skip stack.old p).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.at_skip stack.old p).1 }
+{
+    let c = class(p);
+    if top(stack.as_slice()) == 11 {
+        if c == 8 {
+            return 2;
+        }
+        if c == 7 {
+            pop(stack);
+            out.push(Node::RuleEnd);
+            return 0;
+        }
+        if c == 4 {
+            stack.push(3);
+            return 10;
+        }
+    }
+    nest(stack, c);
+    7
+}
+
+fn block_skip(stack: &mut Vec<u8>, p: Piece, out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.block_skip stack.old p).0.1 }
+    ensures stack { stack.new ≡ (specs.block_skip stack.old p).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.block_skip stack.old p).1 }
+{
+    nest(stack, class(p));
+    if top(stack.as_slice()) == 11 {
+        return 2;
+    }
+    10
+}
+
+fn step(stack: &mut Vec<u8>, mode: u8, p: Piece, rest: &[Piece], out: &mut Vec<Node>) -> u8
+    ensures mode { result ≡ (specs.step stack.old mode p rest.now).0.1 }
+    ensures stack { stack.new ≡ (specs.step stack.old mode p rest.now).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.step stack.old mode p rest.now).1 }
+{
+    if mode == 0 {
+        return rules(stack, p, out);
+    }
+    if mode == 1 {
+        return prelude(stack, p, out);
+    }
+    if mode == 2 {
+        return declarations(stack, p, rest, out);
+    }
+    if mode == 3 {
+        return name(p, out);
+    }
+    if mode == 5 {
+        return ignored(stack, p, out);
+    }
+    if mode == 6 {
+        return at_prelude(stack, p, out);
+    }
+    if mode == 7 {
+        return at_skip(stack, p, out);
+    }
+    if mode == 9 {
+        return after_important(stack, p, out);
+    }
+    if mode == 10 {
+        return block_skip(stack, p, out);
+    }
+    value(stack, mode, p, rest, out)
+}
+
+fn has_rule(stack: &[u8]) -> bool
+    ensures { result ≡ specs.has_rule stack.now }
+{
+    for &frame in stack {
+        if frame == 11 {
+            return true;
+        }
+    }
+    false
+}
+
+fn at_ends(stack: &[u8], out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.at_ends stack.now }
+{
+    for &frame in stack {
+        if frame == 10 {
+            out.push(Node::AtDone);
+        }
+    }
+}
+
+fn unfinished(mode: u8, out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.unfinished mode }
+{
+    if mode == 1 {
+        out.push(Node::Dropped);
+    } else if mode == 6 {
+        out.push(Node::AtDone);
+    } else if mode == 4 || mode == 8 || mode == 9 {
+        out.push(Node::DeclEnd);
+    }
+}
+
+fn finish(stack: &[u8], mode: u8, out: &mut Vec<Node>)
+    ensures { out.new ≡ out.old ++ specs.finish stack.now mode }
+{
+    unfinished(mode, out);
+    if has_rule(stack) {
+        out.push(Node::RuleEnd);
+    }
+    at_ends(stack, out);
+}
+
+/// Parses a style sheet from its tokens.
+pub fn parse(pieces: &[Piece]) -> Vec<Node>
+    ensures { result ≡ specs.parse pieces.now }
+{
+    let mut out = Vec::new();
+    let mut stack: Vec<u8> = Vec::new();
+    let mut mode: u8 = 0;
+    let mut left = pieces;
+    while let Some((&p, rest)) = left.split_first() {
+        mode = step(&mut stack, mode, p, rest, &mut out);
+        left = rest;
+    }
+    finish(stack.as_slice(), mode, &mut out);
+    out
+}
+
+fn tame(pieces: &[Piece]) -> Vec<Piece>
+    ensures { result ≡ specs.tame [] pieces.now }
+{
+    let mut out: Vec<Piece> = Vec::new();
+    let mut stack: Vec<u8> = Vec::new();
+    for &p in pieces {
+        if class(p) == 7 && stack.len() == 0 {
+            out.push(Piece::Delim(125));
+        } else {
+            out.push(p);
+        }
+        nest(&mut stack, class(p));
+    }
+    out
+}
+
+/// Parses the declarations of a `style` attribute from its value's tokens. `RuleEnd` follows them.
+pub fn declare(pieces: &[Piece]) -> Vec<Node>
+    ensures { result ≡ specs.declare pieces.now }
+{
+    let tamed = tame(pieces);
+    let mut out = Vec::new();
+    let mut stack: Vec<u8> = Vec::new();
+    stack.push(11);
+    let mut mode: u8 = 2;
+    let mut left = tamed.as_slice();
+    while let Some((&p, rest)) = left.split_first() {
+        mode = step(&mut stack, mode, p, rest, &mut out);
+        left = rest;
+    }
+    finish(stack.as_slice(), mode, &mut out);
+    out
+}
+
+#[test]
+#[partial]
+fn reads_a_rule() {
+    // `a{b:c}`: Rule, 3 pieces of selector, Block, Decl, a letter, 3 pieces of value, DeclEnd, RuleEnd.
+    let sheet = parse(css::tokenize(&[97, 123, 98, 58, 99, 125]).as_slice());
+    assert!(sheet.len() == 12);
+    assert!(matches!(sheet[0], Node::Rule));
+    assert!(matches!(sheet[6], Node::Letter(98)));
+    assert!(matches!(sheet[11], Node::RuleEnd));
+}

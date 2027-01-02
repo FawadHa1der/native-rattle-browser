@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "cascade",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/ascii",
+        "//crates/css",
+        "//crates/dom",
+        "//crates/selector",
+        "//crates/sheet",
+        "//crates/tokenizer",
+        "//crates/tree",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "cascade_test",
+    crate = ":cascade",
+)

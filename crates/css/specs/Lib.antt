@@ -1,0 +1,371 @@
+-- The CSS tokenizer of CSS Syntax Level 3, section 4, as a function on code points.
+--
+-- A token comes as a run of pieces, so that no state needs a buffer. `Name, Char 97, IdentEnd`
+-- is the identifier `a`. What a name turns out to be is said by the piece that ends it:
+-- `IdentEnd`, `FunctionEnd` for `a(`, or `UrlStart`, after which come the URL's characters and
+-- `UrlEnd` or `BadUrlEnd`. A number is `Num`, its digits as they were written, and then
+-- `NumberEnd`, `PercentEnd`, or `UnitStart`, the unit's characters and `DimensionEnd`.
+--
+-- The input is expected to have been through `preprocess`, which leaves LF as the only newline.
+-- Comments give no pieces. The end of the input is the code point 1114112 here, one past the
+-- last real one.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use between, is_alpha, is_digit, lower
+from Rattle.css.types use
+    Name, At, Hash, HashId, Str, Num, Char, Digit, IdentEnd, FunctionEnd, UrlStart, UrlEnd, BadUrlEnd, AtEnd, HashEnd,
+    StrEnd, BadStrEnd, NumberEnd, PercentEnd, UnitStart, DimensionEnd, Delim, Space, Cdo, Cdc, Colon, Semi, Comma,
+    OpenSquare, CloseSquare, OpenParen, CloseParen, OpenCurly, CloseCurly, Piece
+
+-- Section 3.3: CR, FF and CR LF become LF, and NUL and surrogates become U+FFFD. `after` says
+-- that the character before was a CR, whose LF is then dropped.
+abbrev pub clean : ℕ → ℕ
+clean c = cond (eqb c 12) 10 (cond (eqb c 13) 10 (cond (eqb c 0) 65533 (cond (between 55296 57343 c) 65533 c)))
+
+abbrev pub preprocess_from : Bool → List ℕ → List ℕ
+preprocess_from after [] = []
+preprocess_from after (c ∷ rest) =
+  cond (cond after (eqb c 10) false) (preprocess_from false rest)
+    (clean c ∷ preprocess_from (eqb c 13) rest)
+
+abbrev pub preprocess : List ℕ → List ℕ
+preprocess = preprocess_from false
+
+abbrev pub end : ℕ
+end = 1114112
+
+abbrev pub first : List ℕ → ℕ
+first [] = end
+first (c ∷ _) = c
+
+abbrev pub second : List ℕ → ℕ
+second [] = end
+second (_ ∷ rest) = first rest
+
+abbrev pub third : List ℕ → ℕ
+third [] = end
+third (_ ∷ rest) = second rest
+
+abbrev pub is_ws : ℕ → Bool
+is_ws c = cond (eqb c 10) true (cond (eqb c 9) true (eqb c 32))
+
+-- A letter, `_`, or anything from U+0080 on.
+abbrev pub is_name_start : ℕ → Bool
+is_name_start c = cond (is_alpha c) true (cond (eqb c 95) true (between 128 1114111 c))
+
+abbrev pub is_name : ℕ → Bool
+is_name c = cond (is_name_start c) true (cond (is_digit c) true (eqb c 45))
+
+abbrev pub non_printable : ℕ → Bool
+non_printable c = cond (leb c 8) true (cond (eqb c 11) true (cond (between 14 31 c) true (eqb c 127)))
+
+-- A hex digit's value, or 99.
+abbrev pub hex : ℕ → ℕ
+hex c = cond (is_digit c) (c - 48) (cond (between 97 102 c) (c - 87) (cond (between 65 70 c) (c - 55) 99))
+
+-- Section 4.3.8 to 4.3.10, on the next code points.
+abbrev pub valid_escape : ℕ → ℕ → Bool
+valid_escape a b = cond (eqb a 92) (cond (eqb b 10) false true) false
+
+abbrev pub starts_ident : ℕ → ℕ → ℕ → Bool
+starts_ident a b c =
+  cond (eqb a 45) (cond (is_name_start b) true (cond (eqb b 45) true (valid_escape b c)))
+    (cond (is_name_start a) true (valid_escape a b))
+
+abbrev pub starts_number : ℕ → ℕ → ℕ → Bool
+starts_number a b c =
+  cond (cond (eqb a 43) true (eqb a 45)) (cond (is_digit b) true (cond (eqb b 46) (is_digit c) false))
+    (cond (eqb a 46) (is_digit b) (is_digit a))
+
+-- The first character that isn't whitespace.
+abbrev pub solid : List ℕ → ℕ
+solid [] = end
+solid (c ∷ rest) = cond (is_ws c) (solid rest) c
+
+-- The tokenizer's memory: (state, kind, back, quote, code, count, url, skip).
+-- The states are 0 between tokens, 1 in a comment, 2 in a name, 3 in an escape's hex digits,
+-- 4 before an escaped character, 5 in a string, 6 to 8 in a URL, before it, in it and after it,
+-- 9 in a bad URL, 10 to 13 in a number's digits, fraction, exponent sign and exponent, and 14
+-- in whitespace. `kind` is what a name is: 0 an identifier, 1 an at-keyword, 2 a hash, 3 a unit.
+-- `back` is the state that an escape returns to. `url` counts the letters of `url` that an
+-- identifier has matched, and is 4 once it can't be `url`.
+abbrev pub Machine : Type 0
+Machine = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Step : Type 0
+Step = Machine × List Piece
+
+abbrev pub fresh : ℕ → Machine
+fresh state = (state, 0, 0, 0, 0, 0, 0, 0)
+
+abbrev pub skipping : ℕ → ℕ → Machine
+skipping state skip = (state, 0, 0, 0, 0, 0, 0, skip)
+
+abbrev pub naming : ℕ → ℕ → Machine
+naming kind url = (2, kind, 0, 0, 0, 0, url, 0)
+
+abbrev pub quoting : ℕ → Machine
+quoting quote = (5, 0, 0, quote, 0, 0, 0, 0)
+
+-- Emits first, and then does another step. The standard calls this "reconsume".
+abbrev pub after : List Piece → Step → Step
+after first step = (step.0, first ++ step.1)
+
+abbrev pub progress : ℕ → ℕ → ℕ
+progress url c =
+  cond (eqb url 0) (cond (eqb (lower c) 117) 1 4)
+    (cond (eqb url 1) (cond (eqb (lower c) 114) 2 4)
+      (cond (eqb url 2) (cond (eqb (lower c) 108) 3 4) 4))
+
+abbrev pub name_end : ℕ → Piece
+name_end kind = cond (eqb kind 0) IdentEnd (cond (eqb kind 1) AtEnd (cond (eqb kind 2) HashEnd DimensionEnd))
+
+-- After a `\`: state 3 if hex digits follow, and state 4 if one character does.
+abbrev pub escaped : ℕ → ℕ → ℕ → ℕ → List ℕ → Machine
+escaped kind back quote url rest = (cond (ltb (hex (first rest)) 16) 3 4, kind, back, quote, 0, 0, url, 0)
+
+abbrev pub punct : ℕ → Step
+punct c =
+  cond (eqb c 40) (fresh 0, (OpenParen ∷ []))
+    (cond (eqb c 41) (fresh 0, (CloseParen ∷ []))
+      (cond (eqb c 44) (fresh 0, (Comma ∷ []))
+        (cond (eqb c 58) (fresh 0, (Colon ∷ []))
+          (cond (eqb c 59) (fresh 0, (Semi ∷ []))
+            (cond (eqb c 91) (fresh 0, (OpenSquare ∷ []))
+              (cond (eqb c 93) (fresh 0, (CloseSquare ∷ []))
+                (cond (eqb c 123) (fresh 0, (OpenCurly ∷ []))
+                  (cond (eqb c 125) (fresh 0, (CloseCurly ∷ []))
+                    (fresh 0, (Delim c ∷ []))))))))))
+
+abbrev pub hash : List ℕ → Step
+hash rest =
+  cond (cond (is_name (first rest)) true (valid_escape (first rest) (second rest)))
+    (naming 2 4, (cond (starts_ident (first rest) (second rest) (third rest)) HashId Hash ∷ []))
+    (fresh 0, (Delim 35 ∷ []))
+
+abbrev pub plus : List ℕ → Step
+plus rest =
+  cond (starts_number 43 (first rest) (second rest)) (fresh 10, (Num ∷ Digit 43 ∷ []))
+    (fresh 0, (Delim 43 ∷ []))
+
+abbrev pub dot : List ℕ → Step
+dot rest =
+  cond (is_digit (first rest)) (fresh 11, (Num ∷ Digit 46 ∷ []))
+    (fresh 0, (Delim 46 ∷ []))
+
+abbrev pub minus : List ℕ → Step
+minus rest =
+  cond (starts_number 45 (first rest) (second rest)) (fresh 10, (Num ∷ Digit 45 ∷ []))
+    (cond (cond (eqb (first rest) 45) (eqb (second rest) 62) false) (skipping 0 2, (Cdc ∷ []))
+      (cond (starts_ident 45 (first rest) (second rest)) (naming 0 4, (Name ∷ Char 45 ∷ []))
+        (fresh 0, (Delim 45 ∷ []))))
+
+abbrev pub less : List ℕ → Step
+less rest =
+  cond (cond (eqb (first rest) 33) (cond (eqb (second rest) 45) (eqb (third rest) 45) false) false)
+    (skipping 0 3, (Cdo ∷ []))
+    (fresh 0, (Delim 60 ∷ []))
+
+abbrev pub at : List ℕ → Step
+at rest =
+  cond (starts_ident (first rest) (second rest) (third rest)) (naming 1 4, (At ∷ []))
+    (fresh 0, (Delim 64 ∷ []))
+
+abbrev pub backslash : List ℕ → Step
+backslash rest =
+  cond (valid_escape 92 (first rest)) (escaped 0 2 0 0 rest, (Name ∷ []))
+    (fresh 0, (Delim 92 ∷ []))
+
+abbrev pub slash : List ℕ → Step
+slash rest =
+  cond (eqb (first rest) 42) (skipping 1 1, [])
+    (fresh 0, (Delim 47 ∷ []))
+
+-- Between tokens.
+abbrev pub top : ℕ → List ℕ → Step
+top c rest =
+  cond (is_ws c) (fresh 14, (Space ∷ []))
+    (cond (eqb c 34) (quoting 34, (Str ∷ []))
+      (cond (eqb c 39) (quoting 39, (Str ∷ []))
+        (cond (eqb c 35) (hash rest)
+          (cond (eqb c 43) (plus rest)
+            (cond (eqb c 46) (dot rest)
+              (cond (eqb c 45) (minus rest)
+                (cond (eqb c 60) (less rest)
+                  (cond (eqb c 64) (at rest)
+                    (cond (eqb c 92) (backslash rest)
+                      (cond (eqb c 47) (slash rest)
+                        (cond (is_digit c) (fresh 10, (Num ∷ Digit c ∷ []))
+                          (cond (is_name_start c) (naming 0 (progress 0 c), (Name ∷ Char c ∷ []))
+                            (punct c)))))))))))))
+
+-- The end of a name. An identifier before `(` is a function, or a URL if it is `url` and no
+-- quote follows.
+abbrev pub name_done : ℕ → ℕ → ℕ → List ℕ → Step
+name_done kind url c rest =
+  cond (eqb kind 0)
+    (cond (eqb c 40)
+      (cond (cond (eqb url 3) (cond (eqb (solid rest) 34) false (cond (eqb (solid rest) 39) false true)) false)
+        (fresh 6, (UrlStart ∷ []))
+        (fresh 0, (FunctionEnd ∷ [])))
+      (after (IdentEnd ∷ []) (top c rest)))
+    (after (name_end kind ∷ []) (top c rest))
+
+abbrev pub name_step : ℕ → ℕ → ℕ → List ℕ → Step
+name_step kind url c rest =
+  cond (is_name c) (naming kind (progress url c), (Char c ∷ []))
+    (cond (valid_escape c (first rest)) (escaped kind 2 0 url rest, [])
+      (name_done kind url c rest))
+
+abbrev pub string_step : ℕ → ℕ → List ℕ → Step
+string_step quote c rest =
+  cond (eqb c quote) (fresh 0, (StrEnd ∷ []))
+    (cond (eqb c 10) (after (BadStrEnd ∷ []) (top c rest))
+      (cond (eqb c 92)
+        (cond (eqb (first rest) end) (quoting quote, [])
+          (cond (eqb (first rest) 10) ((5, 0, 0, quote, 0, 0, 0, 1), [])
+            (escaped 0 5 quote 0 rest, [])))
+        (quoting quote, (Char c ∷ []))))
+
+abbrev pub bad_url_step : ℕ → List ℕ → Step
+bad_url_step c rest =
+  cond (eqb c 41) (fresh 0, (BadUrlEnd ∷ []))
+    (cond (valid_escape c (first rest)) (skipping 9 1, [])
+      (fresh 9, []))
+
+abbrev pub url_bad : ℕ → Bool
+url_bad c = cond (eqb c 34) true (cond (eqb c 39) true (cond (eqb c 40) true (non_printable c)))
+
+abbrev pub url_step : ℕ → List ℕ → Step
+url_step c rest =
+  cond (eqb c 41) (fresh 0, (UrlEnd ∷ []))
+    (cond (is_ws c) (fresh 8, [])
+      (cond (url_bad c) (fresh 9, [])
+        (cond (eqb c 92) (cond (valid_escape 92 (first rest)) (escaped 0 7 0 0 rest, []) (fresh 9, []))
+          (fresh 7, (Char c ∷ [])))))
+
+abbrev pub url_lead : ℕ → List ℕ → Step
+url_lead c rest = cond (is_ws c) (fresh 6, []) (url_step c rest)
+
+abbrev pub url_tail : ℕ → List ℕ → Step
+url_tail c rest =
+  cond (is_ws c) (fresh 8, [])
+    (cond (eqb c 41) (fresh 0, (UrlEnd ∷ []))
+      (bad_url_step c rest))
+
+-- Where an escape leaves off.
+abbrev pub resume : ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → Step
+resume kind back quote url c rest =
+  cond (eqb back 2) (name_step kind url c rest)
+    (cond (eqb back 5) (string_step quote c rest)
+      (url_step c rest))
+
+abbrev pub returned : ℕ → ℕ → ℕ → ℕ → Machine
+returned kind back quote url = (back, kind, 0, quote, 0, 0, url, 0)
+
+-- The character that an escape's number stands for.
+abbrev pub fix : ℕ → ℕ
+fix code = cond (eqb code 0) 65533 (cond (ltb 1114111 code) 65533 (cond (between 55296 57343 code) 65533 code))
+
+abbrev pub grow : ℕ → ℕ → ℕ
+grow code d = cond (ltb 1114111 code) code (code * 16 + d)
+
+-- In an escape's hex digits: at most six, and then one whitespace is part of the escape.
+abbrev pub hex_step : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → Step
+hex_step kind back quote code count url c rest =
+  cond (cond (ltb (hex c) 16) (ltb count 6) false) ((3, kind, back, quote, grow code (hex c), count + 1, url, 0), [])
+    (cond (is_ws c) (returned kind back quote (progress url (fix code)), (Char (fix code) ∷ []))
+      (after (Char (fix code) ∷ []) (resume kind back quote (progress url (fix code)) c rest)))
+
+abbrev pub exponent : ℕ → List ℕ → Bool
+exponent c rest =
+  cond (cond (eqb c 101) true (eqb c 69))
+    (cond (is_digit (first rest)) true
+      (cond (cond (eqb (first rest) 43) true (eqb (first rest) 45)) (is_digit (second rest)) false))
+    false
+
+-- The end of a number: a unit, a percent sign, or neither.
+abbrev pub number_done : ℕ → List ℕ → Step
+number_done c rest =
+  cond (starts_ident c (first rest) (second rest)) (after (UnitStart ∷ []) (name_step 3 4 c rest))
+    (cond (eqb c 37) (fresh 0, (PercentEnd ∷ []))
+      (after (NumberEnd ∷ []) (top c rest)))
+
+abbrev pub int_step : ℕ → List ℕ → Step
+int_step c rest =
+  cond (is_digit c) (fresh 10, (Digit c ∷ []))
+    (cond (cond (eqb c 46) (is_digit (first rest)) false) (fresh 11, (Digit 46 ∷ []))
+      (cond (exponent c rest) (fresh 12, (Digit c ∷ []))
+        (number_done c rest)))
+
+abbrev pub frac_step : ℕ → List ℕ → Step
+frac_step c rest =
+  cond (is_digit c) (fresh 11, (Digit c ∷ []))
+    (cond (exponent c rest) (fresh 12, (Digit c ∷ []))
+      (number_done c rest))
+
+abbrev pub exp_step : ℕ → List ℕ → Step
+exp_step c rest =
+  cond (is_digit c) (fresh 13, (Digit c ∷ []))
+    (number_done c rest)
+
+abbrev pub comment_step : ℕ → List ℕ → Step
+comment_step c rest =
+  cond (cond (eqb c 42) (eqb (first rest) 47) false) (skipping 0 1, [])
+    (fresh 1, [])
+
+abbrev pub space_step : ℕ → List ℕ → Step
+space_step c rest = cond (is_ws c) (fresh 14, []) (top c rest)
+
+abbrev pub step : Machine → ℕ → List ℕ → Step
+step (state, kind, back, quote, code, count, url, skip) c rest =
+  cond (eqb state 0) (top c rest)
+    (cond (eqb state 1) (comment_step c rest)
+      (cond (eqb state 2) (name_step kind url c rest)
+        (cond (eqb state 3) (hex_step kind back quote code count url c rest)
+          (cond (eqb state 4) (returned kind back quote (progress url c), (Char c ∷ []))
+            (cond (eqb state 5) (string_step quote c rest)
+              (cond (eqb state 6) (url_lead c rest)
+                (cond (eqb state 7) (url_step c rest)
+                  (cond (eqb state 8) (url_tail c rest)
+                    (cond (eqb state 9) (bad_url_step c rest)
+                      (cond (eqb state 10) (int_step c rest)
+                        (cond (eqb state 11) (frac_step c rest)
+                          (cond (eqb state 12) (fresh 13, (Digit c ∷ []))
+                            (cond (eqb state 13) (exp_step c rest)
+                              (space_step c rest))))))))))))))
+
+-- One character, with the text after it in view.
+abbrev pub advance : Machine → ℕ → List ℕ → Step
+advance (state, kind, back, quote, code, count, url, skip) c rest =
+  cond (ltb 0 skip) ((state, kind, back, quote, code, count, url, skip - 1), [])
+    (step (state, kind, back, quote, code, count, url, skip) c rest)
+
+-- What the state that an escape returns to emits at the end of the input.
+abbrev pub finish_back : ℕ → ℕ → List Piece
+finish_back kind back =
+  cond (eqb back 2) (name_end kind ∷ [])
+    (cond (eqb back 5) (StrEnd ∷ []) (UrlEnd ∷ []))
+
+-- What the end of the input emits.
+abbrev pub finish : Machine → List Piece
+finish (state, kind, back, quote, code, count, url, skip) =
+  cond (eqb state 2) (name_end kind ∷ [])
+    (cond (eqb state 3) (Char (fix code) ∷ finish_back kind back)
+      (cond (eqb state 4) (Char 65533 ∷ finish_back kind back)
+        (cond (eqb state 5) (StrEnd ∷ [])
+          (cond (between 6 8 state) (UrlEnd ∷ [])
+            (cond (eqb state 9) (BadUrlEnd ∷ [])
+              (cond (between 10 13 state) (NumberEnd ∷ []) []))))))
+
+abbrev pub run : Machine → List ℕ → List Piece
+run machine [] = finish machine
+run machine (c ∷ rest) = (advance machine c rest).1 ++ run (advance machine c rest).0 rest
+
+abbrev pub tokenize : List ℕ → List Piece
+tokenize = run (fresh 0)

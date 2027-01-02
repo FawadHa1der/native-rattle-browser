@@ -1,0 +1,516 @@
+//! The html, head and body elements that a document leaves out.
+//!
+//! `fill` is proved equal to `specs.fill`, which says which of the HTML Standard's rules are here.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use tokenizer::Event;
+
+fn is_name(e: Event) -> bool
+    ensures { result ≡ specs.is_name e }
+{
+    match e {
+        Event::Name(_) => true,
+        _ => false,
+    }
+}
+
+fn letter(e: Event) -> u32
+    ensures { result ≡ specs.letter e }
+{
+    match e {
+        Event::Name(c) => c,
+        _ => 0,
+    }
+}
+
+fn is_done(e: Event) -> bool
+    ensures { result ≡ specs.is_done e }
+{
+    match e {
+        Event::TagDone => true,
+        _ => false,
+    }
+}
+
+fn named(name: &[Event]) -> bool
+    ensures { result ≡ specs.named name.now }
+{
+    match name.split_first() {
+        Some((&e, _)) => is_name(e),
+        None => false,
+    }
+}
+
+/// Whether a tag's name is `word`.
+fn spells(word: &[u8], name: &[Event]) -> bool
+    ensures { result ≡ specs.spells word.now name.now }
+{
+    let mut word = word;
+    let mut name = name;
+    'scan: loop {
+        let Some((&w, others)) = word.split_first() else {
+            if named(name) {
+                return false;
+            }
+            return true;
+        };
+        let Some((&x, rest)) = name.split_first() else { return false };
+        if !is_name(x) {
+            return false;
+        }
+        if letter(x) != w as u32 {
+            return false;
+        }
+        word = others;
+        name = rest;
+    }
+}
+
+fn class(name: &[Event]) -> u8
+    ensures { result ≡ specs.class name.now }
+{
+    if spells(b"html", name) {
+        return 1;
+    }
+    if spells(b"head", name) {
+        return 2;
+    }
+    if spells(b"body", name) {
+        return 3;
+    }
+    if spells(b"br", name) {
+        return 4;
+    }
+    if spells(b"base", name) {
+        return 5;
+    }
+    if spells(b"basefont", name) {
+        return 5;
+    }
+    if spells(b"bgsound", name) {
+        return 5;
+    }
+    if spells(b"link", name) {
+        return 5;
+    }
+    if spells(b"meta", name) {
+        return 5;
+    }
+    if spells(b"title", name) {
+        return 6;
+    }
+    if spells(b"style", name) {
+        return 6;
+    }
+    if spells(b"script", name) {
+        return 6;
+    }
+    if spells(b"noframes", name) {
+        return 6;
+    }
+    0
+}
+
+fn finished(rest: &[Event]) -> bool
+    ensures { result ≡ specs.finished rest.now }
+{
+    for &e in rest {
+        if is_done(e) {
+            return true;
+        }
+    }
+    false
+}
+
+fn blank(c: u32) -> bool
+    ensures { result ≡ specs.blank c }
+{
+    c == 9 || c == 10 || c == 12 || c == 13 || c == 32
+}
+
+/// What an event between tags is.
+fn sort(e: Event, rest: &[Event]) -> u8
+    ensures { result ≡ specs.sort e rest.now }
+{
+    match e {
+        Event::Text(c) => {
+            if blank(c) {
+                1
+            } else {
+                2
+            }
+        }
+        Event::Comment => 0,
+        Event::Remark(_) => 0,
+        Event::CommentDone => 0,
+        Event::Doctype => 3,
+        Event::DocName(_) => 3,
+        Event::PublicId => 3,
+        Event::PublicLetter(_) => 3,
+        Event::SystemId => 3,
+        Event::SystemLetter(_) => 3,
+        Event::Quirks => 3,
+        Event::DoctypeDone => 4,
+        Event::StartTag => {
+            if finished(rest) {
+                10 + class(rest)
+            } else {
+                30
+            }
+        }
+        Event::EndTag => {
+            if finished(rest) {
+                20 + class(rest)
+            } else {
+                30
+            }
+        }
+        _ => 31,
+    }
+}
+
+fn is_close(k: u8) -> bool
+    ensures { result ≡ specs.is_close k }
+{
+    20 <= k && k <= 26
+}
+
+fn other(m: u8, k: u8) -> u8
+    ensures { result ≡ specs.other m k }
+{
+    if !is_close(k) {
+        return 9;
+    }
+    if k == 21 || k == 23 || k == 24 {
+        return 9;
+    }
+    if k == 22 && m <= 2 {
+        return 9;
+    }
+    3
+}
+
+/// What a mode does with a kind of event.
+fn act(m: u8, k: u8) -> u8
+    ensures { result ≡ specs.act m k }
+{
+    if k == 0 {
+        return 1;
+    }
+    if k == 30 {
+        return 3;
+    }
+    if k == 31 {
+        return 0;
+    }
+    if k == 3 || k == 4 {
+        if m == 0 {
+            return 1;
+        }
+        return 0;
+    }
+    if m == 0 {
+        if k == 1 {
+            return 0;
+        }
+        return 9;
+    }
+    if m == 1 {
+        if k == 1 {
+            return 0;
+        }
+        if k == 11 {
+            return 2;
+        }
+        return other(m, k);
+    }
+    if m == 2 {
+        if k == 1 {
+            return 0;
+        }
+        if k == 11 {
+            return 3;
+        }
+        if k == 12 {
+            return 2;
+        }
+        return other(m, k);
+    }
+    if m == 3 {
+        if k == 1 {
+            return 1;
+        }
+        if k == 11 || k == 12 {
+            return 3;
+        }
+        if k == 15 || k == 16 || k == 22 {
+            return 2;
+        }
+        return other(m, k);
+    }
+    if m == 4 {
+        if k == 1 {
+            return 1;
+        }
+        if k == 11 || k == 12 {
+            return 3;
+        }
+        if k == 13 {
+            return 2;
+        }
+        return other(m, k);
+    }
+    if m == 6 {
+        if is_close(k) {
+            return 2;
+        }
+        return 1;
+    }
+    if k <= 2 {
+        return 1;
+    }
+    if k == 11 || k == 12 || k == 13 || k == 21 || k == 23 {
+        return 3;
+    }
+    if k == 24 {
+        return 4;
+    }
+    2
+}
+
+fn base(m: u8, k: u8) -> u8
+    ensures { result ≡ specs.base m k }
+{
+    if m == 6 {
+        if k == 1 || k == 2 || is_close(k) {
+            return 6;
+        }
+        return 3;
+    }
+    m
+}
+
+fn cap(m: u8) -> u8
+    ensures { result ≡ specs.cap m }
+{
+    if m >= 7 {
+        return 6;
+    }
+    m
+}
+
+fn hop(m: u8, k: u8, onward: u8) -> u8
+    ensures { result ≡ specs.hop m k onward }
+{
+    if act(m, k) == 9 {
+        return onward;
+    }
+    m
+}
+
+/// The mode that takes the event. Modes are at most 6 here; the cap keeps the sums in a byte.
+fn land(m: u8, k: u8) -> u8
+    ensures { result ≡ specs.land m k }
+{
+    let m = cap(m);
+    hop(m, k, hop(m + 1, k, hop(m + 2, k, hop(m + 3, k, hop(m + 4, k, m + 5)))))
+}
+
+fn next(m: u8, k: u8) -> u8
+    ensures { result ≡ specs.next m k }
+{
+    if m == 0 {
+        if k == 4 {
+            return 1;
+        }
+        return 0;
+    }
+    if m == 1 {
+        if k == 11 {
+            return 2;
+        }
+        return 1;
+    }
+    if m == 2 {
+        if k == 12 {
+            return 3;
+        }
+        return 2;
+    }
+    if m == 3 {
+        if k == 16 {
+            return 6;
+        }
+        if k == 22 {
+            return 4;
+        }
+        return 3;
+    }
+    if m == 4 {
+        if k == 13 {
+            return 5;
+        }
+        return 4;
+    }
+    if m == 6 {
+        if is_close(k) {
+            return 3;
+        }
+        return 6;
+    }
+    m
+}
+
+fn imply(i: u8, out: &mut Vec<Event>)
+    ensures { out.new ≡ out.old ++ specs.imply i }
+{
+    if i == 1 {
+        out.push(Event::StartTag);
+        out.push(Event::Name(104));
+        out.push(Event::Name(116));
+        out.push(Event::Name(109));
+        out.push(Event::Name(108));
+        out.push(Event::TagDone);
+    } else if i == 2 {
+        out.push(Event::StartTag);
+        out.push(Event::Name(104));
+        out.push(Event::Name(101));
+        out.push(Event::Name(97));
+        out.push(Event::Name(100));
+        out.push(Event::TagDone);
+    } else if i == 3 {
+        out.push(Event::EndTag);
+        out.push(Event::Name(104));
+        out.push(Event::Name(101));
+        out.push(Event::Name(97));
+        out.push(Event::Name(100));
+        out.push(Event::TagDone);
+    } else if i == 4 {
+        out.push(Event::StartTag);
+        out.push(Event::Name(98));
+        out.push(Event::Name(111));
+        out.push(Event::Name(100));
+        out.push(Event::Name(121));
+        out.push(Event::TagDone);
+    }
+}
+
+fn part(i: u8, from: u8, to: u8, out: &mut Vec<Event>)
+    ensures { out.new ≡ out.old ++ specs.part i from to }
+{
+    if from <= i && i < to {
+        imply(i, out);
+    }
+}
+
+/// The tags written in on the way from one mode to a later one.
+fn gap(from: u8, to: u8, out: &mut Vec<Event>)
+    ensures { out.new ≡ out.old ++ specs.gap from to }
+{
+    part(1, from, to, out);
+    part(2, from, to, out);
+    part(3, from, to, out);
+    part(4, from, to, out);
+}
+
+fn state(a: u8, m: u8) -> u8
+    ensures { result ≡ specs.state a m }
+{
+    let m = cap(m);
+    if a == 2 {
+        return 10 + m;
+    }
+    if a == 3 || a == 4 {
+        return 20 + m;
+    }
+    m
+}
+
+/// An event between tags, of kind `k`, first asked in mode `m`.
+fn taken(m: u8, k: u8, e: Event, out: &mut Vec<Event>) -> u8
+    ensures state { result ≡ (specs.taken m k e).0 }
+    ensures out { out.new ≡ out.old ++ (specs.taken m k e).1 }
+{
+    let to = land(m, k);
+    let a = act(to, k);
+    gap(m, to, out);
+    if a == 1 || a == 2 {
+        out.push(e);
+    } else if a == 4 {
+        out.push(Event::StartTag);
+        out.push(Event::Name(98));
+        out.push(Event::Name(114));
+        out.push(Event::TagDone);
+    }
+    state(a, next(to, k))
+}
+
+fn step(s: u8, e: Event, rest: &[Event], out: &mut Vec<Event>) -> u8
+    ensures state { result ≡ (specs.step s e rest.now).0 }
+    ensures out { out.new ≡ out.old ++ (specs.step s e rest.now).1 }
+{
+    if s >= 20 {
+        if is_done(e) {
+            return s - 20;
+        }
+        return s;
+    }
+    if s >= 10 {
+        out.push(e);
+        if is_done(e) {
+            return s - 10;
+        }
+        return s;
+    }
+    let k = sort(e, rest);
+    taken(base(s, k), k, e, out)
+}
+
+fn last(s: u8) -> u8
+    ensures { result ≡ specs.last s }
+{
+    if s >= 20 {
+        return base(s - 20, 0);
+    }
+    if s >= 10 {
+        return base(s - 10, 0);
+    }
+    base(s, 0)
+}
+
+/// Writes in the html, head and body tags that a document's events leave out.
+pub fn fill(input: &[Event]) -> Vec<Event>
+    ensures { result ≡ specs.fill input.now }
+{
+    let mut out = Vec::new();
+    let mut s: u8 = 0;
+    let mut left = input;
+    while let Some((&e, rest)) = left.split_first() {
+        s = step(s, e, rest, &mut out);
+        left = rest;
+    }
+    gap(last(s), 5, &mut out);
+    out
+}
+
+#[test]
+#[partial]
+fn writes_in_the_three() {
+    // `a`: html, head, its end, body, and then the text.
+    let events = fill(tokenizer::tokenize(&[97]).as_slice());
+    assert!(events.len() == 25);
+    assert!(matches!(events[0], Event::StartTag));
+    assert!(matches!(events[12], Event::EndTag));
+    assert!(matches!(events[22], Event::Name(121)));
+    assert!(matches!(events[24], Event::Text(97)));
+}
+
+#[test]
+#[partial]
+fn keeps_what_is_written() {
+    // `<html><head></head><body>a`: nothing is added.
+    let events = tokenizer::tokenize(&[60, 104, 116, 109, 108, 62, 60, 104, 101, 97, 100, 62, 60, 47, 104, 101, 97, 100, 62, 60, 98, 111, 100, 121, 62, 97]);
+    assert!(fill(events.as_slice()).len() == events.len());
+}

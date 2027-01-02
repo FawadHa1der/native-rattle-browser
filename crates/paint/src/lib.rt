@@ -1,0 +1,467 @@
+//! Painting: a display list of the backgrounds and borders, and the pixels it gives.
+//!
+//! `list`, `pieces` and `raster` are proved equal to `specs.list`, `specs.pieces` and `specs.raster`, which say what is painted.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use layout::{Frag, Rect};
+use tokenizer::Event;
+
+/// (x, y, width, height, rgba): a rectangle to fill, in 64ths of a pixel.
+pub type Fill = (u32, u32, u32, u32, u32);
+
+fn find(rects: &[Rect], id: usize) -> Rect
+    ensures { result ≡ specs.find rects.now id }
+{
+    for &r in rects {
+        if r.0 == id {
+            return r;
+        }
+    }
+    (0, 0, 0, 0, 0)
+}
+
+fn visible(r: Rect, c: u32) -> bool
+    ensures { result ≡ specs.visible r c }
+{
+    if c % 256 == 0 {
+        return false;
+    }
+    r.0 != 0
+}
+
+fn cap(v: u64) -> u32
+    ensures { result ≡ specs.cap v }
+{
+    if v > 4000000000 { 4000000000 } else { v as u32 }
+}
+
+fn plus(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.plus a b }
+{
+    cap(a as u64 + b as u64)
+}
+
+fn minus(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.minus a b }
+{
+    if a > b { a - b } else { 0 }
+}
+
+/// Four numbers for a block's sides: top, right, bottom, left.
+pub type Four = (u32, u32, u32, u32);
+
+fn first_four(all: &[Four]) -> Four
+    ensures { result ≡ specs.first_four all.now }
+{
+    match all.split_first() {
+        Some((&f, _)) => f,
+        None => (0, 0, 0, 0),
+    }
+}
+
+fn later_four(all: &[Four]) -> &[Four]
+    ensures { result.now ≡ drop 1 all.now }
+{
+    match all.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn band(f: Fill, out: &mut Vec<Fill>)
+    ensures { out.new ≡ out.old ++ specs.band f }
+{
+    if f.2 == 0 {
+        return;
+    }
+    if f.3 == 0 {
+        return;
+    }
+    if f.4 % 256 == 0 {
+        return;
+    }
+    out.push(f);
+}
+
+fn edges(r: Rect, w: Four, c: Four, out: &mut Vec<Fill>)
+    ensures { out.new ≡ out.old ++ specs.edges r w c }
+{
+    if r.0 == 0 {
+        return;
+    }
+    let tall = minus(minus(r.4, w.0), w.2);
+    band((r.1, r.2, r.3, w.0, c.0), out);
+    band((plus(r.1, minus(r.3, w.1)), plus(r.2, w.0), w.1, tall, c.1), out);
+    band((r.1, plus(r.2, minus(r.4, w.2)), r.3, w.2, c.2), out);
+    band((r.1, plus(r.2, w.0), w.3, tall, c.3), out);
+}
+
+fn block(r: Rect, c: u32, w: Four, d: Four, out: &mut Vec<Fill>)
+    ensures { out.new ≡ out.old ++ specs.block r c w d }
+{
+    if visible(r, c) {
+        out.push((r.1, r.2, r.3, r.4, c));
+    }
+    edges(r, w, d, out);
+}
+
+/// The display list of a page's blocks, from its rectangles, each event's background color, and the
+/// widths and colors of each event's four borders.
+pub fn list(rects: &[Rect], backgrounds: &[u32], widths: &[Four], colors: &[Four]) -> Vec<Fill>
+    ensures { result ≡ specs.list rects.now backgrounds.now widths.now colors.now }
+{
+    let mut out: Vec<Fill> = Vec::new();
+    let mut id: usize = 0;
+    let mut left = backgrounds;
+    let mut wide = widths;
+    let mut dyes = colors;
+    while let Some((&c, rest)) = left.split_first() {
+        id += 1;
+        block(find(rects, id), c, first_four(wide), first_four(dyes), &mut out);
+        wide = later_four(wide);
+        dyes = later_four(dyes);
+        left = rest;
+    }
+    out
+}
+
+fn byte(v: u32) -> u32
+    ensures { result ≡ specs.byte v }
+{
+    if v > 255 { 255 } else { v }
+}
+
+fn mix(src: u32, dst: u32, a: u32) -> u32
+    ensures { result ≡ specs.mix src dst a }
+{
+    let s = if src > 255 { 255 } else { src };
+    let d = if dst > 255 { 255 } else { dst };
+    let alpha = if a > 255 { 255 } else { a };
+    (s * alpha + d * (255 - alpha) + 127) / 255
+}
+
+fn over(c: u32, under: u32) -> u32
+    ensures { result ≡ specs.over c under }
+{
+    let a = c % 256;
+    let red = mix(c / 16777216, (under / 65536) % 256, a) as u64;
+    let green = mix((c / 65536) % 256, (under / 256) % 256, a) as u64;
+    let blue = mix((c / 256) % 256, under % 256, a) as u64;
+    let all = red * 65536 + green * 256 + blue;
+    if all > 4294967295 { 4294967295 } else { all as u32 }
+}
+
+fn covers(f: Fill, px: u32, py: u32) -> bool
+    ensures { result ≡ specs.covers f px py }
+{
+    let cx = px as u64 * 64 + 32;
+    let cy = py as u64 * 64 + 32;
+    f.0 as u64 <= cx && cx < f.0 as u64 + f.2 as u64 && f.1 as u64 <= cy && cy < f.1 as u64 + f.3 as u64
+}
+
+fn pixel(all: &[Fill], px: u32, py: u32) -> u32
+    ensures { result ≡ specs.pixel all.now px py }
+{
+    let mut color: u32 = 16777215;
+    for &f in all {
+        if covers(f, px, py) {
+            color = over(f.4, color);
+        }
+    }
+    color
+}
+
+fn low(v: u32) -> u8
+    ensures { result ≡ specs.byte v }
+{
+    if v > 255 { 255 } else { v as u8 }
+}
+
+fn row(all: &[Fill], width: u32, y: u32, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.cells all.now y 0 width }
+{
+    for x in 0..width {
+        let c = pixel(all, x, y);
+        out.push(low(c / 65536));
+        out.push(low((c / 256) % 256));
+        out.push(low(c % 256));
+    }
+}
+
+/// The red, green and blue bytes of an image of the display list, row by row from the top.
+pub fn raster(width: u32, height: u32, all: &[Fill]) -> Vec<u8>
+    ensures { result ≡ specs.raster width height all.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    for y in 0..height {
+        row(all, width, y, &mut out);
+    }
+    out
+}
+
+/// A character to draw: (x, y, shape, rgba, width), as `specs.marks` says.
+pub type Mark = (u32, u32, u64, u32, u32);
+
+fn first(rects: &[Rect]) -> Rect
+    ensures { result ≡ specs.first rects.now }
+{
+    match rects.split_first() {
+        Some((&r, _)) => r,
+        None => (0, 0, 0, 0, 0),
+    }
+}
+
+fn later(rects: &[Rect]) -> &[Rect]
+    ensures { result.now ≡ drop 1 rects.now }
+{
+    match rects.get(1..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn is_text(e: Event) -> bool
+    ensures { result ≡ specs.is_text e }
+{
+    match e {
+        Event::Text(_) => true,
+        _ => false,
+    }
+}
+
+fn char(e: Event) -> u32
+    ensures { result ≡ specs.char e }
+{
+    match e {
+        Event::Text(c) => c,
+        _ => 0,
+    }
+}
+
+fn set(e: Event, r: Rect) -> bool
+    ensures { result ≡ specs.set e r }
+{
+    is_text(e) && r.0 == 0 && r.3 > 0
+}
+
+fn mark(e: Event, r: Rect, color: u32) -> Mark
+    ensures { result ≡ specs.mark e r color }
+{
+    (r.1 / 64, r.2 / 64, glyphs::shape(char(e)), color, r.3)
+}
+
+fn top(colors: &[u32]) -> u32
+    ensures { result ≡ specs.top colors.now }
+{
+    match colors.split_first() {
+        Some((&c, _)) => c,
+        None => 255,
+    }
+}
+
+fn rest_of(colors: &[u32]) -> &[u32]
+    ensures { result.now ≡ drop 1 colors.now }
+{
+    match colors.get(1..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn ground(colors: &[u32]) -> u32
+    ensures { result ≡ specs.ground colors.now }
+{
+    match colors.split_first() {
+        Some((&c, _)) => c,
+        None => 0,
+    }
+}
+
+fn colors_from(colors: &[u32], keep: usize) -> &[u32]
+    ensures { result.now ≡ drop keep colors.now }
+{
+    match colors.get(keep..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn fours_from(all: &[Four], keep: usize) -> &[Four]
+    ensures { result.now ≡ drop keep all.now }
+{
+    match all.get(keep..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn sides(w: Four, ends: u8) -> Four
+    ensures { result ≡ specs.sides w ends }
+{
+    (w.0, if ends > 1 { w.1 } else { 0 }, w.2, if ends % 2 == 1 { w.3 } else { 0 })
+}
+
+fn piece(f: Frag, backgrounds: &[u32], widths: &[Four], colors: &[Four], out: &mut Vec<Fill>)
+    ensures { out.new ≡ out.old ++ specs.piece f backgrounds.now widths.now colors.now }
+{
+    let at = if f.0 > 0 { f.0 - 1 } else { 0 };
+    block((f.0, f.1, f.2, f.3, f.4), ground(colors_from(backgrounds, at)), sides(first_four(fours_from(widths, at)), f.5),
+          first_four(fours_from(colors, at)), out);
+}
+
+/// The display list of the boxes of the elements that are set in lines, from `layout::inline_boxes` and the lists
+/// that `list` takes: put it after `list`'s.
+pub fn pieces(boxes: &[Frag], backgrounds: &[u32], widths: &[Four], colors: &[Four]) -> Vec<Fill>
+    ensures { result ≡ specs.pieces boxes.now backgrounds.now widths.now colors.now }
+{
+    let mut out: Vec<Fill> = Vec::new();
+    let mut left = boxes;
+    while let Some((&f, rest)) = left.split_first() {
+        piece(f, backgrounds, widths, colors, &mut out);
+        left = rest;
+    }
+    out
+}
+
+/// A mark for each character that layout set.
+pub fn marks(tree: &[Event], rects: &[Rect], colors: &[u32]) -> Vec<Mark>
+    ensures { result ≡ specs.marks tree.now rects.now colors.now }
+{
+    let mut out: Vec<Mark> = Vec::new();
+    let mut left = tree;
+    let mut places = rects;
+    let mut tints = colors;
+    while let Some((&e, rest)) = left.split_first() {
+        let r = first(places);
+        if set(e, r) {
+            out.push(mark(e, r, top(tints)));
+        }
+        tints = rest_of(tints);
+        places = later(places);
+        left = rest;
+    }
+    out
+}
+
+fn inked(m: Mark, px: u32, py: u32) -> bool
+    ensures { result ≡ specs.inked m px py }
+{
+    if m.4 == 0 {
+        return false;
+    }
+    let w = m.4 as u64;
+    let x = px as u64 * 64;
+    let y = py as u64 * 64;
+    let left = m.0 as u64 * 64 + w / 12;
+    let top = m.1 as u64 * 64 + w / 4;
+    if x < left {
+        return false;
+    }
+    if y < top {
+        return false;
+    }
+    let gx = (x - left) * 6 / w;
+    let gy = (y - top) * 6 / w;
+    if gx > 4 {
+        return false;
+    }
+    if gy > 6 {
+        return false;
+    }
+    glyphs::lit(m.2, gx as u32, gy as u32)
+}
+
+fn near(marks: &[Mark], py: u32) -> Vec<Mark>
+    ensures { result ≡ specs.near marks.now py }
+{
+    let mut out: Vec<Mark> = Vec::new();
+    for &m in marks {
+        if m.1 <= py && (py as u64) * 64 < m.1 as u64 * 64 + m.4 as u64 * 2 {
+            out.push(m);
+        }
+    }
+    out
+}
+
+fn ink(marks: &[Mark], px: u32, py: u32, under: u32) -> u32
+    ensures { result ≡ specs.ink marks.now px py under }
+{
+    let mut color = under;
+    for &m in marks {
+        if inked(m, px, py) {
+            color = over(m.3, color);
+        }
+    }
+    color
+}
+
+fn dot(all: &[Fill], close: &[Mark], px: u32, py: u32) -> u32
+    ensures { result ≡ specs.dot all.now close.now px py }
+{
+    ink(close, px, py, pixel(all, px, py))
+}
+
+fn strip(all: &[Fill], close: &[Mark], width: u32, y: u32, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.strip all.now close.now y 0 width }
+{
+    for x in 0..width {
+        let c = dot(all, close, x, y);
+        out.push(low(c / 65536));
+        out.push(low((c / 256) % 256));
+        out.push(low(c % 256));
+    }
+}
+
+/// The red, green and blue bytes of an image of the display list with its text, row by row from the top.
+pub fn draw(width: u32, height: u32, all: &[Fill], marks: &[Mark]) -> Vec<u8>
+    ensures { result ≡ specs.draw width height all.now marks.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    for y in 0..height {
+        let close = near(marks, y);
+        strip(all, close.as_slice(), width, y, &mut out);
+    }
+    out
+}
+
+#[test]
+#[partial]
+fn paints_one_over_another() {
+    // A red block of 2px by 1px at the top left, and half-transparent blue over its right pixel.
+    let rects = [(0, 0, 0, 0, 0), (2, 64, 0, 64, 64), (1, 0, 0, 128, 64)];
+    let fills = list(&rects, &[4278190335, 65408, 0], &[], &[]);
+    let image = raster(3, 1, fills.as_slice());
+    assert!(fills.len() == 2 && image.len() == 9);
+    assert!(image[0] == 255 && image[1] == 0 && image[2] == 0);
+    assert!(image[3] == 127 && image[4] == 0 && image[5] == 128);
+    assert!(image[6] == 255 && image[7] == 255 && image[8] == 255);
+}
+
+#[test]
+#[partial]
+fn paints_the_ends_of_an_element_in_two_lines() {
+    // An element's boxes on two lines, each 2px by 3px, with a border of 1px: the first has no right border, the last no left one.
+    let fills = pieces(&[(1, 0, 0, 128, 192, 1), (1, 0, 192, 128, 192, 2)], &[4278190335], &[(64, 64, 64, 64)], &[(8388863, 8388863, 8388863, 8388863)]);
+    let image = raster(2, 6, fills.as_slice());
+    assert!(fills.len() == 8 && image.len() == 36);
+    // The first box's middle row is green then red; the last box's is red then green.
+    assert!(image[6] == 0 && image[7] == 128 && image[9] == 255 && image[10] == 0);
+    assert!(image[24] == 255 && image[25] == 0 && image[27] == 0 && image[28] == 128);
+}
+
+#[test]
+#[partial]
+fn paints_a_border_around() {
+    // A red block of 3px by 3px with a green border of 1px, whose left side has no color.
+    let rects = [(1, 0, 0, 192, 192)];
+    let fills = list(&rects, &[4278190335], &[(64, 64, 64, 64)], &[(8388863, 8388863, 8388863, 0)]);
+    let image = raster(3, 3, fills.as_slice());
+    assert!(fills.len() == 4 && image.len() == 27);
+    assert!(image[0] == 0 && image[1] == 128 && image[2] == 0);
+    assert!(image[9] == 255 && image[10] == 0 && image[11] == 0);
+    assert!(image[12] == 255 && image[13] == 0 && image[14] == 0);
+    assert!(image[15] == 0 && image[16] == 128 && image[17] == 0);
+    assert!(image[24] == 0 && image[25] == 128 && image[26] == 0);
+}

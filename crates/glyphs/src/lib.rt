@@ -1,0 +1,330 @@
+//! The font: one shape of five dots by seven for each character.
+//!
+//! `shape` and `lit` are proved equal to `specs.shape` and `specs.lit`, which say how a shape
+//! is a number. tools/glyphs.py holds the drawings and writes the table below.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// A character's dots, as `specs.shape` says.
+pub fn shape(c: u32) -> u64
+    ensures { result ≡ specs.shape c }
+{
+    // table
+    if c == 32 {
+        return 0;
+    }
+    if c == 33 {
+        return 4433514500;
+    }
+    if c == 34 {
+        return 11083448320;
+    }
+    if c == 35 {
+        return 11105828170;
+    }
+    if c == 36 {
+        return 4819720132;
+    }
+    if c == 37 {
+        return 26610901603;
+    }
+    if c == 38 {
+        return 13510137421;
+    }
+    if c == 39 {
+        return 13027508224;
+    }
+    if c == 40 {
+        return 2290360450;
+    }
+    if c == 41 {
+        return 8726317192;
+    }
+    if c == 42 {
+        return 156718208;
+    }
+    if c == 43 {
+        return 139432064;
+    }
+    if c == 44 {
+        return 12424;
+    }
+    if c == 45 {
+        return 1015808;
+    }
+    if c == 46 {
+        return 396;
+    }
+    if c == 47 {
+        return 35791360;
+    }
+    if c == 48 {
+        return 15623448110;
+    }
+    if c == 49 {
+        return 4701950094;
+    }
+    if c == 50 {
+        return 15603929375;
+    }
+    if c == 51 {
+        return 33357366830;
+    }
+    if c == 52 {
+        return 2359917634;
+    }
+    if c == 53 {
+        return 33854359086;
+    }
+    if c == 54 {
+        return 6728664622;
+    }
+    if c == 55 {
+        return 33321787656;
+    }
+    if c == 56 {
+        return 15621113390;
+    }
+    if c == 57 {
+        return 15621129292;
+    }
+    if c == 58 {
+        return 415248768;
+    }
+    if c == 59 {
+        return 415248520;
+    }
+    if c == 60 {
+        return 2290622594;
+    }
+    if c == 61 {
+        return 32537600;
+    }
+    if c == 62 {
+        return 8726284424;
+    }
+    if c == 63 {
+        return 15603929092;
+    }
+    if c == 64 {
+        return 15604307630;
+    }
+    if c == 65 {
+        return 15621226033;
+    }
+    if c == 66 {
+        return 32801506878;
+    }
+    if c == 67 {
+        return 15620129326;
+    }
+    if c == 68 {
+        return 30687151708;
+    }
+    if c == 69 {
+        return 33840644639;
+    }
+    if c == 70 {
+        return 33840644624;
+    }
+    if c == 71 {
+        return 15620359727;
+    }
+    if c == 72 {
+        return 18842895921;
+    }
+    if c == 73 {
+        return 15170932878;
+    }
+    if c == 74 {
+        return 7585466956;
+    }
+    if c == 75 {
+        return 18879369809;
+    }
+    if c == 76 {
+        return 17734058527;
+    }
+    if c == 77 {
+        return 19182306865;
+    }
+    if c == 78 {
+        return 18850958897;
+    }
+    if c == 79 {
+        return 15621211694;
+    }
+    if c == 80 {
+        return 32801505808;
+    }
+    if c == 81 {
+        return 15621215821;
+    }
+    if c == 82 {
+        return 32801509969;
+    }
+    if c == 83 {
+        return 16660235326;
+    }
+    if c == 84 {
+        return 33424543876;
+    }
+    if c == 85 {
+        return 18842437166;
+    }
+    if c == 86 {
+        return 18842436932;
+    }
+    if c == 87 {
+        return 18842572458;
+    }
+    if c == 88 {
+        return 18834663985;
+    }
+    if c == 89 {
+        return 18842194052;
+    }
+    if c == 90 {
+        return 33321787935;
+    }
+    if c == 91 {
+        return 15309480206;
+    }
+    if c == 92 {
+        return 545392672;
+    }
+    if c == 93 {
+        return 15101659214;
+    }
+    if c == 94 {
+        return 4648337408;
+    }
+    if c == 95 {
+        return 31;
+    }
+    if c == 96 {
+        return 8726249472;
+    }
+    if c == 97 {
+        return 14728751;
+    }
+    if c == 98 {
+        return 17740645950;
+    }
+    if c == 99 {
+        return 15221294;
+    }
+    if c == 100 {
+        return 1121568303;
+    }
+    if c == 101 {
+        return 15269390;
+    }
+    if c == 102 {
+        return 6753755400;
+    }
+    if c == 103 {
+        return 521714734;
+    }
+    if c == 104 {
+        return 17740645937;
+    }
+    if c == 105 {
+        return 4307685518;
+    }
+    if c == 106 {
+        return 2153843276;
+    }
+    if c == 107 {
+        return 17736295058;
+    }
+    if c == 108 {
+        return 13023449230;
+    }
+    if c == 109 {
+        return 27973169;
+    }
+    if c == 110 {
+        return 23905841;
+    }
+    if c == 111 {
+        return 15255086;
+    }
+    if c == 112 {
+        return 1025047056;
+    }
+    if c == 113 {
+        return 521714721;
+    }
+    if c == 114 {
+        return 23904784;
+    }
+    if c == 115 {
+        return 15218750;
+    }
+    if c == 116 {
+        return 8888000806;
+    }
+    if c == 117 {
+        return 18400877;
+    }
+    if c == 118 {
+        return 18400580;
+    }
+    if c == 119 {
+        return 18405034;
+    }
+    if c == 120 {
+        return 18157905;
+    }
+    if c == 121 {
+        return 18398254;
+    }
+    if c == 122 {
+        return 32575775;
+    }
+    if c == 123 {
+        return 2286162050;
+    }
+    if c == 124 {
+        return 4433514628;
+    }
+    if c == 125 {
+        return 8728416392;
+    }
+    if c == 126 {
+        return 9078784;
+    }
+    33874822719
+    // end of table
+}
+
+fn halve(v: u64, k: u32) -> u64
+    ensures { result ≡ specs.halve v k }
+{
+    let mut v = v;
+    for _i in 0..k {
+        v = v / 2;
+    }
+    v
+}
+
+/// Whether a shape's dot in a column and a row is set.
+pub fn lit(bits: u64, gx: u32, gy: u32) -> bool
+    ensures { result ≡ specs.lit bits gx gy }
+{
+    if gx >= 5 || gy >= 7 {
+        return false;
+    }
+    halve(bits, 34 - (gy * 5 + gx)) % 2 == 1
+}
+
+#[test]
+#[partial]
+fn an_i_has_its_dot() {
+    // `i` is a dot, a gap, and a stem with a foot: the dot is in the middle of the top row.
+    let i = shape(105);
+    assert!(lit(i, 2, 0) && !lit(i, 1, 0) && !lit(i, 2, 1) && lit(i, 2, 3) && lit(i, 1, 6) && lit(i, 3, 6));
+    assert!(!lit(shape(32), 2, 3) && lit(shape(8364), 0, 0) && !lit(i, 5, 0) && !lit(i, 0, 7));
+}

@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.tree.crate.given use build-given, unbroken-given, ends-given, finished-given, keep-given, same-given, spells-given
+from Rattle.tree.specs use
+    build as built, trim, unbroken as unbroke, cut, ends as ended, finished as is_finished, run, same as is_same, spells as spelled
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+abbrev pub same {𝓁} : same-given {𝓁, _}
+same = record {
+  scan = λ now. is_same now.a.now now.b.now ≡ is_same now.args.a.now now.args.b.now;
+  scan-measure = λ now. length now.a;
+}
+
+abbrev pub spells {𝓁} : spells-given {𝓁, _}
+spells = record {
+  scan = λ now. spelled now.word.now now.name.now ≡ spelled now.args.word.now now.args.name.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub finished {𝓁} : finished-given {𝓁, _}
+finished = record {
+  loop-e = λ now. is_finished now.e-iterator ≡ is_finished now.args.rest.now;
+}
+
+abbrev pub ends {𝓁} : ends-given {𝓁, _}
+ends = record {
+  loop-open = λ now. now.out.old ++ ended now.open-iterator ≡ now.args.out.old ++ ended now.args.stack.now;
+}
+
+-- The count so far is how many open elements were read, so it can't overflow.
+abbrev pub keep {𝓁} : keep-given {𝓁, _}
+keep = record {
+  loop-at = λ now.
+    (cut now.args.input.now now.args.rule now.args.name.now now.i now.none now.best now.at-iterator
+      ≡ cut now.args.input.now now.args.rule now.args.name.now 0 (length now.args.stack.now) (length now.args.stack.now)
+          now.args.stack.now)
+    × (now.none ≡ length now.args.stack.now)
+    × (now.i + length now.at-iterator ≤ length now.args.stack.now);
+}
+
+-- What is left to read, with the elements that are open, gives what is left of the tree.
+abbrev pub build {𝓁} : build-given {𝓁, _}
+build = record {
+  loop-left = λ now.
+    (now.out ++ run now.args.input.now now.at now.stack now.mode now.left.now ≡ built now.args.input.now)
+    × (now.at + length now.left.now ≡ length now.args.input.now);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub unbroken {𝓁} : unbroken-given {𝓁, _}
+unbroken = record {
+  loop-left = λ now. now.out ++ trim now.state now.left.now ≡ unbroke now.args.input.now;
+  loop-left-measure = λ now. length now.left;
+}

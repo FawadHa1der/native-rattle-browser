@@ -1,0 +1,60 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.sheet.crate.given use
+    at_ends-given, declare-given, tame-given, declares-given, has_rule-given, parse-given, solid-given, spelled-given, unspace-given
+from Rattle.sheet.specs use
+    at_ends as ended, declare as declaring, tame as tamed, declares as declared, has_rule as had_rule, parse as parsed, run, solid as solid_of,
+    spelled as spelt, unspace as unspaced
+from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
+
+abbrev pub unspace {𝓁} : unspace-given {𝓁, _}
+unspace = record {
+  scan = λ now. unspaced now.left.now ≡ unspaced now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub solid {𝓁} : solid-given {𝓁, _}
+solid = record {
+  loop-p = λ now. solid_of now.p-iterator ≡ solid_of now.args.rest.now;
+}
+
+abbrev pub declares {𝓁} : declares-given {𝓁, _}
+declares = record {
+  scan = λ now. declared now.left.now ≡ declared now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub spelled {𝓁} : spelled-given {𝓁, _}
+spelled = record {
+  scan = λ now. spelt now.word.now now.left.now ≡ spelt now.args.word.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub has_rule {𝓁} : has_rule-given {𝓁, _}
+has_rule = record {
+  loop-frame = λ now. had_rule now.frame-iterator ≡ had_rule now.args.stack.now;
+}
+
+abbrev pub at_ends {𝓁} : at_ends-given {𝓁, _}
+at_ends = record {
+  loop-frame = λ now. now.out.old ++ ended now.frame-iterator ≡ now.args.out.old ++ ended now.args.stack.now;
+}
+
+-- What is left to read, with what is open, gives what is left of the result.
+abbrev pub parse {𝓁} : parse-given {𝓁, _}
+parse = record {
+  loop-left = λ now. now.out ++ run now.stack now.mode now.left.now ≡ parsed now.args.pieces.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub tame {𝓁} : tame-given {𝓁, _}
+tame = record {
+  loop-p = λ now. now.out ++ tamed now.stack now.p-iterator ≡ tamed [] now.args.pieces.now;
+}
+
+abbrev pub declare {𝓁} : declare-given {𝓁, _}
+declare = record {
+  loop-left = λ now. now.out ++ run now.stack now.mode now.left.now ≡ declaring now.args.pieces.now;
+  loop-left-measure = λ now. length now.left;
+}

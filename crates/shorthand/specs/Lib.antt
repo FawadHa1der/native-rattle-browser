@@ -1,0 +1,504 @@
+-- The shorthand properties `margin`, `padding`, `background` and those of borders, written
+-- out as the properties that they stand for.
+--
+-- `expand` takes a style sheet as `sheet.parse` gives it and gives the same sheet with each
+-- declaration of a shorthand replaced. `margin` and `padding` take one to four values, as
+-- CSS Box Level 3 says: one value is for all four sides, two are for top and bottom, then right
+-- and left, three are for top, then right and left, then bottom, and four are for top, right,
+-- bottom and left. In their place come `margin-top`, `margin-right`, `margin-bottom` and
+-- `margin-left`, or the paddings, in that order, each with its value and with `!important`
+-- if the shorthand had it. A shorthand with a value that isn't valid for its sides, with no
+-- value or more than four, or with `inherit` or the like beside another value, is left out
+-- whole, as a declaration that isn't valid must be ignored.
+--
+-- `background` with one value that is a color becomes `background-color`.
+--
+-- `border-width`, `border-style` and `border-color` take one to four values as `margin` does,
+-- for `border-top-width` and the like. A width is `thin`, `medium`, `thick` or a length that
+-- isn't negative, a percentage or `auto`; a style is one of the ten keywords from `none` to
+-- `outset`; a color is one that `values.color` reads, or `currentcolor`.
+--
+-- `border` takes a width, a style and a color, each at most once and in any order, as CSS
+-- Backgrounds and Borders Level 3 says, and sets them on all four sides. What it leaves out is
+-- set to its initial value: `medium`, `none` and `currentcolor`. `border-top`,
+-- `border-right`, `border-bottom` and `border-left` do the same for one side. Each takes
+-- `inherit` or the like alone, for every property it stands for.
+--
+-- What isn't here: every other `background`, which is left out and so doesn't reset the
+-- color, and every other shorthand.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, leb
+from Prim.Native.Nat use ◌+◌, ◌-◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use lower
+from Rattle.css.types use Name, Char, IdentEnd, Space, FunctionEnd, OpenParen, CloseParen, Piece
+from Rattle.values.specs use color as tint, length as measure, Length
+from Rattle.sheet.types use
+    Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
+
+abbrev pub pkind : Piece → ℕ
+pkind Space = 1
+pkind Name = 2
+pkind (Char _) = 3
+pkind IdentEnd = 4
+pkind FunctionEnd = 5
+pkind OpenParen = 5
+pkind CloseParen = 6
+pkind _ = 0
+
+-- What a node is here: 1 whitespace, 2 the start of a name, 3 a character, 4 the end of an
+-- identifier, 5 what opens a `(`, which a function's name does too, 6 `)`, 0 another piece, 9 a letter of the declaration's name,
+-- 10 `!important`, 11 the declaration's end, 13 its start and 12 anything else.
+abbrev pub kind : Node → ℕ
+kind (Tok p) = pkind p
+kind (Letter _) = 9
+kind Important = 10
+kind DeclEnd = 11
+kind Decl = 13
+kind _ = 12
+
+abbrev pub pchar : Piece → ℕ
+pchar (Char c) = c
+pchar _ = 0
+
+abbrev pub char : Node → ℕ
+char (Tok p) = pchar p
+char (Letter c) = c
+char _ = 0
+
+-- Whether a declaration's name, which its letters give, is the property's.
+abbrev pub names : List ℕ → List Node → Bool
+names [] [] = true
+names [] (n ∷ _) = cond (eqb (kind n) 9) false true
+names (w ∷ word) [] = false
+names (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 9) (cond (eqb (lower (char n)) w) (names word rest) false) false
+
+abbrev pub past : List Node → List Node
+past [] = []
+past (n ∷ rest) = cond (eqb (kind n) 9) (past rest) (n ∷ rest)
+
+abbrev pub unspace : List Node → List Node
+unspace [] = []
+unspace (n ∷ rest) = cond (eqb (kind n) 1) (unspace rest) (n ∷ rest)
+
+-- Whether a node of this kind ends a value, inside `depth` brackets: `!important` or the
+-- declaration's end, or whitespace that is inside none, so that `rgb(1 2 3)` is one value.
+abbrev pub stops : ℕ → ℕ → Bool
+stops depth k = cond (eqb k 10) true (cond (eqb k 11) true (cond (eqb k 1) (eqb depth 0) false))
+
+-- How many brackets are open after a node of this kind.
+abbrev pub inside : ℕ → ℕ → ℕ
+inside depth k = cond (eqb k 5) (depth + 1) (cond (eqb k 6) (depth - 1) depth)
+
+abbrev pub skip_in : ℕ → List Node → List Node
+skip_in depth [] = []
+skip_in depth (n ∷ rest) = cond (stops depth (kind n)) (n ∷ rest) (skip_in (inside depth (kind n)) rest)
+
+-- The nodes from the end of the value that starts them.
+abbrev pub skip : List Node → List Node
+skip rest = skip_in 0 rest
+
+abbrev pub piece_in : ℕ → List Node → List Node
+piece_in depth [] = []
+piece_in depth (n ∷ rest) = cond (stops depth (kind n)) [] (n ∷ piece_in (inside depth (kind n)) rest)
+
+-- The value that starts the nodes.
+abbrev pub piece : List Node → List Node
+piece rest = piece_in 0 rest
+
+-- Whether a value starts the nodes.
+abbrev pub there : List Node → Bool
+there [] = false
+there (n ∷ _) = cond (eqb (kind n) 10) false (cond (eqb (kind n) 11) false true)
+
+-- The nodes from the next value on.
+abbrev pub next : List Node → List Node
+next rest = unspace (skip rest)
+
+-- How many values there are from the first on, with 5 for more than four.
+abbrev pub count : List Node → ℕ
+count a =
+  cond (there a)
+    (cond (there (next a))
+      (cond (there (next (next a)))
+        (cond (there (next (next (next a))))
+          (cond (there (next (next (next (next a))))) 5 4)
+          3)
+        2)
+      1)
+    0
+
+-- Whether the declaration, from somewhere in its value, has `!important`.
+abbrev pub weighty : List Node → Bool
+weighty [] = false
+weighty (n ∷ rest) = cond (eqb (kind n) 11) false (cond (eqb (kind n) 10) true (weighty rest))
+
+-- Whether a length is valid for a group's sides, 2 the margins and 3 the paddings: `auto` and
+-- a negative length only for a margin, and `inherit` and the like only alone.
+abbrev pub valid : ℕ → Bool → Length → Bool
+valid g many l =
+  cond (eqb l.0 0) false
+    (cond (leb 30 l.0) (cond many false true)
+      (cond (eqb l.0 1) (eqb g 2)
+        (cond l.1 (eqb g 2) true)))
+
+abbrev pub w_thin : List ℕ
+w_thin = (116 ∷ 104 ∷ 105 ∷ 110 ∷ [])
+
+abbrev pub w_medium : List ℕ
+w_medium = (109 ∷ 101 ∷ 100 ∷ 105 ∷ 117 ∷ 109 ∷ [])
+
+abbrev pub w_thick : List ℕ
+w_thick = (116 ∷ 104 ∷ 105 ∷ 99 ∷ 107 ∷ [])
+
+abbrev pub w_none : List ℕ
+w_none = (110 ∷ 111 ∷ 110 ∷ 101 ∷ [])
+
+abbrev pub w_hidden : List ℕ
+w_hidden = (104 ∷ 105 ∷ 100 ∷ 100 ∷ 101 ∷ 110 ∷ [])
+
+abbrev pub w_dotted : List ℕ
+w_dotted = (100 ∷ 111 ∷ 116 ∷ 116 ∷ 101 ∷ 100 ∷ [])
+
+abbrev pub w_dashed : List ℕ
+w_dashed = (100 ∷ 97 ∷ 115 ∷ 104 ∷ 101 ∷ 100 ∷ [])
+
+abbrev pub w_solid : List ℕ
+w_solid = (115 ∷ 111 ∷ 108 ∷ 105 ∷ 100 ∷ [])
+
+abbrev pub w_double : List ℕ
+w_double = (100 ∷ 111 ∷ 117 ∷ 98 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub w_groove : List ℕ
+w_groove = (103 ∷ 114 ∷ 111 ∷ 111 ∷ 118 ∷ 101 ∷ [])
+
+abbrev pub w_ridge : List ℕ
+w_ridge = (114 ∷ 105 ∷ 100 ∷ 103 ∷ 101 ∷ [])
+
+abbrev pub w_inset : List ℕ
+w_inset = (105 ∷ 110 ∷ 115 ∷ 101 ∷ 116 ∷ [])
+
+abbrev pub w_outset : List ℕ
+w_outset = (111 ∷ 117 ∷ 116 ∷ 115 ∷ 101 ∷ 116 ∷ [])
+
+abbrev pub w_currentcolor : List ℕ
+w_currentcolor = (99 ∷ 117 ∷ 114 ∷ 114 ∷ 101 ∷ 110 ∷ 116 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+-- Whether nothing is left.
+abbrev pub over : List Node → Bool
+over [] = true
+over (_ ∷ _) = false
+
+-- Whether the nodes are the end of an identifier and no more.
+abbrev pub last : List Node → Bool
+last [] = false
+last (n ∷ rest) = cond (eqb (kind n) 4) (over rest) false
+
+-- Whether the nodes are a word's characters, whatever their case, and the identifier's end.
+abbrev pub spells : List ℕ → List Node → Bool
+spells [] rest = last rest
+spells (w ∷ word) [] = false
+spells (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 3) (cond (eqb (lower (char n)) w) (spells word rest) false) false
+
+-- Whether a value is the keyword.
+abbrev pub word : List ℕ → List Node → Bool
+word w [] = false
+word w (n ∷ rest) = cond (eqb (kind n) 2) (spells w rest) false
+
+-- Whether a length is a border's width: not `auto`, a percentage or negative.
+abbrev pub thick : Length → Bool
+thick l = cond l.1 false (cond (eqb l.0 2) true (cond (eqb l.0 4) true (eqb l.0 5)))
+
+-- Whether a value is a border's width.
+abbrev pub girth : List Node → Bool
+girth v = cond (word w_thin v) true (cond (word w_medium v) true (cond (word w_thick v) true (thick (measure v))))
+
+-- Whether a value is a border's style.
+abbrev pub stroke : List Node → Bool
+stroke v =
+  cond (word w_none v) true (cond (word w_hidden v) true (cond (word w_dotted v) true
+  (cond (word w_dashed v) true (cond (word w_solid v) true (cond (word w_double v) true
+  (cond (word w_groove v) true (cond (word w_ridge v) true (cond (word w_inset v) true (word w_outset v)))))))))
+
+-- Whether a value is a border's color.
+abbrev pub dye : List Node → Bool
+dye v = cond (eqb (tint v).0 1) true (eqb (tint v).0 2)
+
+-- What a value is to a border: 1 a width, 2 a style, 3 a color, 0 none of them.
+abbrev pub class : List Node → ℕ
+class v = cond (girth v) 1 (cond (stroke v) 2 (cond (dye v) 3 0))
+
+-- Whether a value is `inherit` or the like, which every property takes.
+abbrev pub global : List Node → Bool
+global v = leb 30 (measure v).0
+
+-- Whether a value is valid for a group of borders' sides, 5 the widths, 6 the styles and 7
+-- the colors: `inherit` and the like only alone.
+abbrev pub fits : ℕ → Bool → List Node → Bool
+fits g many v = cond (global v) (cond many false true) (eqb (class v + 4) g)
+
+abbrev pub ok : ℕ → Bool → List Node → Bool
+ok g many rest = cond (leb 5 g) (fits g many (piece rest)) (valid g many (measure (piece rest)))
+
+abbrev pub letters : List ℕ → List Node
+letters [] = []
+letters (c ∷ word) = Letter c ∷ letters word
+
+-- A declaration of a property with the value that starts the nodes.
+abbrev pub one : List ℕ → List Node → Bool → List Node
+one name rest heavy = (Decl ∷ letters name) ++ piece rest ++ cond heavy (Important ∷ []) [] ++ (DeclEnd ∷ [])
+
+abbrev pub margin_top_word : List ℕ
+margin_top_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub margin_right_word : List ℕ
+margin_right_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub margin_bottom_word : List ℕ
+margin_bottom_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub margin_left_word : List ℕ
+margin_left_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub padding_top_word : List ℕ
+padding_top_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub padding_right_word : List ℕ
+padding_right_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub padding_bottom_word : List ℕ
+padding_bottom_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub padding_left_word : List ℕ
+padding_left_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub margin_word : List ℕ
+margin_word = (109 ∷ 97 ∷ 114 ∷ 103 ∷ 105 ∷ 110 ∷ [])
+
+abbrev pub padding_word : List ℕ
+padding_word = (112 ∷ 97 ∷ 100 ∷ 100 ∷ 105 ∷ 110 ∷ 103 ∷ [])
+
+abbrev pub background_word : List ℕ
+background_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ [])
+
+abbrev pub color_word : List ℕ
+color_word = (98 ∷ 97 ∷ 99 ∷ 107 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_top_width_word : List ℕ
+border_top_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_right_width_word : List ℕ
+border_right_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_bottom_width_word : List ℕ
+border_bottom_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_left_width_word : List ℕ
+border_left_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_top_style_word : List ℕ
+border_top_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub border_right_style_word : List ℕ
+border_right_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub border_bottom_style_word : List ℕ
+border_bottom_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub border_left_style_word : List ℕ
+border_left_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub border_top_color_word : List ℕ
+border_top_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_right_color_word : List ℕ
+border_right_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_bottom_color_word : List ℕ
+border_bottom_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_left_color_word : List ℕ
+border_left_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_width_word : List ℕ
+border_width_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 119 ∷ 105 ∷ 100 ∷ 116 ∷ 104 ∷ [])
+
+abbrev pub border_style_word : List ℕ
+border_style_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub border_color_word : List ℕ
+border_color_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 99 ∷ 111 ∷ 108 ∷ 111 ∷ 114 ∷ [])
+
+abbrev pub border_word : List ℕ
+border_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ [])
+
+abbrev pub border_top_word : List ℕ
+border_top_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 116 ∷ 111 ∷ 112 ∷ [])
+
+abbrev pub border_right_word : List ℕ
+border_right_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub border_bottom_word : List ℕ
+border_bottom_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 98 ∷ 111 ∷ 116 ∷ 116 ∷ 111 ∷ 109 ∷ [])
+
+abbrev pub border_left_word : List ℕ
+border_left_word = (98 ∷ 111 ∷ 114 ∷ 100 ∷ 101 ∷ 114 ∷ 45 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+-- The name of a group's side: 0 top, 1 right, 2 bottom, and left. The groups are 2 the
+-- margins, 3 the paddings, and the borders' 5 widths, 6 styles and 7 colors.
+abbrev pub side : ℕ → ℕ → List ℕ
+side g i =
+  cond (eqb g 2)
+    (cond (eqb i 0) margin_top_word (cond (eqb i 1) margin_right_word (cond (eqb i 2) margin_bottom_word margin_left_word)))
+    (cond (eqb g 5)
+      (cond (eqb i 0) border_top_width_word (cond (eqb i 1) border_right_width_word (cond (eqb i 2) border_bottom_width_word border_left_width_word)))
+      (cond (eqb g 6)
+        (cond (eqb i 0) border_top_style_word (cond (eqb i 1) border_right_style_word (cond (eqb i 2) border_bottom_style_word border_left_style_word)))
+        (cond (eqb g 7)
+          (cond (eqb i 0) border_top_color_word (cond (eqb i 1) border_right_color_word (cond (eqb i 2) border_bottom_color_word border_left_color_word)))
+          (cond (eqb i 0) padding_top_word (cond (eqb i 1) padding_right_word (cond (eqb i 2) padding_bottom_word padding_left_word))))))
+
+abbrev pub second : ℕ → List Node → List Node
+second n a = cond (leb 2 n) (next a) a
+
+abbrev pub third : ℕ → List Node → List Node
+third n a = cond (leb 3 n) (next (next a)) a
+
+abbrev pub fourth : ℕ → List Node → List Node
+fourth n a = cond (eqb n 4) (next (next (next a))) (second n a)
+
+abbrev pub sound : ℕ → ℕ → List Node → Bool
+sound g n a =
+  cond (ok g (leb 2 n) a) (cond (ok g (leb 2 n) (second n a)) (cond (ok g (leb 2 n) (third n a)) (ok g (leb 2 n) (fourth n a)) false) false) false
+
+abbrev pub sides : ℕ → ℕ → List Node → Bool → List Node
+sides g n a heavy =
+  one (side g 0) a heavy ++ one (side g 1) (second n a) heavy ++ one (side g 2) (third n a) heavy
+    ++ one (side g 3) (fourth n a) heavy
+
+-- The four declarations for a `margin` or a `padding` whose value the nodes start.
+abbrev pub four : ℕ → List Node → List Node
+four g value =
+  cond (eqb (count (unspace value)) 0) []
+    (cond (eqb (count (unspace value)) 5) []
+      (cond (sound g (count (unspace value)) (unspace value))
+        (sides g (count (unspace value)) (unspace value) (weighty value))
+        []))
+
+-- The declaration for a `background` whose value the nodes start.
+abbrev pub ground : List Node → List Node
+ground value =
+  cond (eqb (count (unspace value)) 1)
+    (cond (eqb (tint (piece (unspace value))).0 0) [] (one color_word (unspace value) (weighty value)))
+    []
+
+-- A declaration of a property with a value.
+abbrev pub held : List ℕ → List Node → Bool → List Node
+held name v heavy = (Decl ∷ letters name) ++ v ++ cond heavy (Important ∷ []) [] ++ (DeclEnd ∷ [])
+
+-- A keyword as a value.
+abbrev pub chars : List ℕ → List Node
+chars [] = Tok IdentEnd ∷ []
+chars (c ∷ rest) = Tok (Char c) ∷ chars rest
+
+abbrev pub ident : List ℕ → List Node
+ident w = Tok Name ∷ chars w
+
+-- The initial value of a border's width, 1, its style, 2, and its color.
+abbrev pub initial : ℕ → List Node
+initial k = cond (eqb k 1) (ident w_medium) (cond (eqb k 2) (ident w_none) (ident w_currentcolor))
+
+-- Whether a `border` has one value that is `inherit` or the like.
+abbrev pub whole : ℕ → List Node → Bool
+whole n a = cond (eqb n 1) (global (piece a)) false
+
+-- Whether the classes of a `border`'s first `n` values are each a width, a style or a color,
+-- and no two the same.
+abbrev pub sift : ℕ → ℕ → ℕ → ℕ → Bool
+sift n c d e =
+  cond (eqb c 0) false
+    (cond (leb 2 n)
+      (cond (eqb d 0) false
+        (cond (eqb d c) false
+          (cond (leb 3 n) (cond (eqb e 0) false (cond (eqb e c) false (cond (eqb e d) false true))) true)))
+      true)
+
+abbrev pub apart : ℕ → List Node → Bool
+apart n a = sift n (class (piece a)) (class (piece (next a))) (class (piece (next (next a))))
+
+-- Whether a `border` with `n` values is valid.
+abbrev pub trim : ℕ → List Node → Bool
+trim n a = cond (eqb n 0) false (cond (leb 4 n) false (cond (whole n a) true (apart n a)))
+
+-- Which of a `border`'s first `n` values has the class `k`, from 1, or 0 for none.
+abbrev pub which : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+which k n c d e =
+  cond (eqb c k) 1 (cond (leb 2 n) (cond (eqb d k) 2 (cond (leb 3 n) (cond (eqb e k) 3 0) 0)) 0)
+
+-- A `border`'s value with a number from 1, or the initial value of a class for 0.
+abbrev pub nth : ℕ → ℕ → List Node → List Node
+nth i k a =
+  cond (eqb i 1) (piece a) (cond (eqb i 2) (piece (next a)) (cond (eqb i 3) (piece (next (next a))) (initial k)))
+
+-- What a `border` gives for its width, 1, its style, 2, or its color, 3: the value of that
+-- class, or the initial value; and `inherit` or the like for each.
+abbrev pub slot : ℕ → ℕ → List Node → List Node
+slot k n a =
+  nth (cond (whole n a) 1 (which k n (class (piece a)) (class (piece (next a))) (class (piece (next (next a)))))) k a
+
+-- The width, style and color of one side.
+abbrev pub three : ℕ → ℕ → List Node → Bool → List Node
+three i n a heavy =
+  held (side 5 i) (slot 1 n a) heavy ++ held (side 6 i) (slot 2 n a) heavy ++ held (side 7 i) (slot 3 n a) heavy
+
+abbrev pub around : ℕ → ℕ → List Node → Bool → List Node
+around s n a heavy =
+  cond (eqb s 8) (three 0 n a heavy ++ three 1 n a heavy ++ three 2 n a heavy ++ three 3 n a heavy)
+    (cond (eqb s 9) (three 0 n a heavy)
+      (cond (eqb s 10) (three 1 n a heavy) (cond (eqb s 11) (three 2 n a heavy) (three 3 n a heavy))))
+
+-- The declarations for a `border`, 8, or a `border-top`, 9, `border-right`, 10,
+-- `border-bottom`, 11, or `border-left`, 12, whose value the nodes start.
+abbrev pub trio : ℕ → List Node → List Node
+trio s value =
+  cond (trim (count (unspace value)) (unspace value))
+    (around s (count (unspace value)) (unspace value) (weighty value))
+    []
+
+-- Which shorthand a declaration is, from its name's letters: 2 `margin`, 3 `padding`,
+-- 4 `background`, 5 `border-width`, 6 `border-style`, 7 `border-color`, 8 `border`, 9 to 12
+-- `border-top`, `border-right`, `border-bottom` and `border-left`, or 0.
+abbrev pub short : List Node → ℕ
+short rest =
+  cond (names margin_word rest) 2 (cond (names padding_word rest) 3 (cond (names background_word rest) 4
+  (cond (names border_width_word rest) 5 (cond (names border_style_word rest) 6 (cond (names border_color_word rest) 7
+  (cond (names border_word rest) 8 (cond (names border_top_word rest) 9 (cond (names border_right_word rest) 10
+  (cond (names border_bottom_word rest) 11 (cond (names border_left_word rest) 12 0))))))))))
+
+abbrev pub spread : ℕ → List Node → List Node
+spread s value = cond (eqb s 0) [] (cond (eqb s 4) (ground value) (cond (leb 8 s) (trio s value) (four s value)))
+
+-- What a node brings before itself: for the start of a shorthand, the declarations it stands for.
+unfoldable pub emitted : Node → List Node → List Node
+emitted n rest =
+  cond (eqb (kind n) 13) (spread (short rest) (past rest)) []
+
+-- Whether a node is left out, as one inside a shorthand.
+unfoldable pub skips : Bool → Node → List Node → Bool
+skips skipping n rest = cond (eqb (kind n) 13) (cond (eqb (short rest) 0) skipping true) skipping
+
+abbrev pub expanded : Bool → List Node → List Node
+expanded skipping [] = []
+expanded skipping (n ∷ rest) =
+  emitted n rest ++ cond (skips skipping n rest) [] (n ∷ [])
+    ++ expanded (cond (eqb (kind n) 11) false (skips skipping n rest)) rest
+
+-- A style sheet with its shorthands written out.
+abbrev pub expand : List Node → List Node
+expand sheet = expanded false sheet

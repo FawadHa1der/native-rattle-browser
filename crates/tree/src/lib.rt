@@ -1,0 +1,835 @@
+//! Tree construction: makes the tokenizer's events into a tree, in document order.
+//!
+//! `build` is proved equal to `specs.build`, which says what the tree is and which of the HTML
+//! Standard's rules are here.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use tokenizer::Event;
+
+fn is_name(e: Event) -> bool
+    ensures { result ≡ specs.is_name e }
+{
+    match e {
+        Event::Name(_) => true,
+        _ => false,
+    }
+}
+
+fn letter(e: Event) -> u32
+    ensures { result ≡ specs.letter e }
+{
+    match e {
+        Event::Name(c) => c,
+        _ => 0,
+    }
+}
+
+fn is_start(e: Event) -> bool
+    ensures { result ≡ specs.is_start e }
+{
+    match e {
+        Event::StartTag => true,
+        _ => false,
+    }
+}
+
+fn is_end(e: Event) -> bool
+    ensures { result ≡ specs.is_end e }
+{
+    match e {
+        Event::EndTag => true,
+        _ => false,
+    }
+}
+
+fn is_done(e: Event) -> bool
+    ensures { result ≡ specs.is_done e }
+{
+    match e {
+        Event::TagDone => true,
+        _ => false,
+    }
+}
+
+fn is_self(e: Event) -> bool
+    ensures { result ≡ specs.is_self e }
+{
+    match e {
+        Event::SelfClose => true,
+        _ => false,
+    }
+}
+
+fn passes(e: Event) -> bool
+    ensures { result ≡ specs.passes e }
+{
+    match e {
+        Event::Text(_) => true,
+        Event::Comment => true,
+        Event::Remark(_) => true,
+        Event::CommentDone => true,
+        Event::Doctype => true,
+        Event::DocName(_) => true,
+        Event::PublicId => true,
+        Event::PublicLetter(_) => true,
+        Event::SystemId => true,
+        Event::SystemLetter(_) => true,
+        Event::Quirks => true,
+        Event::DoctypeDone => true,
+        _ => false,
+    }
+}
+
+fn named(name: &[Event]) -> bool
+    ensures { result ≡ specs.named name.now }
+{
+    match name.split_first() {
+        Some((&e, _)) => is_name(e),
+        None => false,
+    }
+}
+
+/// Whether two tags have the same name.
+fn same(a: &[Event], b: &[Event]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    let mut a = a;
+    let mut b = b;
+    'scan: loop {
+        let Some((&x, others)) = a.split_first() else {
+            if named(b) {
+                return false;
+            }
+            return true;
+        };
+        let Some((&y, rest)) = b.split_first() else {
+            if is_name(x) {
+                return false;
+            }
+            return true;
+        };
+        if !is_name(x) {
+            if is_name(y) {
+                return false;
+            }
+            return true;
+        }
+        if !is_name(y) {
+            return false;
+        }
+        if letter(x) != letter(y) {
+            return false;
+        }
+        a = others;
+        b = rest;
+    }
+}
+
+/// Whether a tag's name is `word`.
+fn spells(word: &[u8], name: &[Event]) -> bool
+    ensures { result ≡ specs.spells word.now name.now }
+{
+    let mut word = word;
+    let mut name = name;
+    'scan: loop {
+        let Some((&w, others)) = word.split_first() else {
+            if named(name) {
+                return false;
+            }
+            return true;
+        };
+        let Some((&x, rest)) = name.split_first() else { return false };
+        if !is_name(x) {
+            return false;
+        }
+        if letter(x) != w as u32 {
+            return false;
+        }
+        word = others;
+        name = rest;
+    }
+}
+
+// Written by tools/elements.py.
+fn class(name: &[Event]) -> u8
+    ensures { result ≡ specs.class name.now }
+{
+    if spells(b"p", name) {
+        return 1;
+    }
+    if spells(b"li", name) {
+        return 2;
+    }
+    if spells(b"dd", name) {
+        return 3;
+    }
+    if spells(b"dt", name) {
+        return 3;
+    }
+    if spells(b"option", name) {
+        return 4;
+    }
+    if spells(b"applet", name) {
+        return 5;
+    }
+    if spells(b"caption", name) {
+        return 5;
+    }
+    if spells(b"html", name) {
+        return 5;
+    }
+    if spells(b"td", name) {
+        return 5;
+    }
+    if spells(b"th", name) {
+        return 5;
+    }
+    if spells(b"marquee", name) {
+        return 5;
+    }
+    if spells(b"object", name) {
+        return 5;
+    }
+    if spells(b"template", name) {
+        return 5;
+    }
+    if spells(b"button", name) {
+        return 5;
+    }
+    if spells(b"table", name) {
+        return 6;
+    }
+    if spells(b"address", name) {
+        return 7;
+    }
+    if spells(b"div", name) {
+        return 7;
+    }
+    if spells(b"article", name) {
+        return 8;
+    }
+    if spells(b"aside", name) {
+        return 8;
+    }
+    if spells(b"blockquote", name) {
+        return 8;
+    }
+    if spells(b"center", name) {
+        return 8;
+    }
+    if spells(b"details", name) {
+        return 8;
+    }
+    if spells(b"dialog", name) {
+        return 8;
+    }
+    if spells(b"dir", name) {
+        return 8;
+    }
+    if spells(b"dl", name) {
+        return 8;
+    }
+    if spells(b"fieldset", name) {
+        return 8;
+    }
+    if spells(b"figcaption", name) {
+        return 8;
+    }
+    if spells(b"figure", name) {
+        return 8;
+    }
+    if spells(b"footer", name) {
+        return 8;
+    }
+    if spells(b"header", name) {
+        return 8;
+    }
+    if spells(b"hgroup", name) {
+        return 8;
+    }
+    if spells(b"main", name) {
+        return 8;
+    }
+    if spells(b"menu", name) {
+        return 8;
+    }
+    if spells(b"nav", name) {
+        return 8;
+    }
+    if spells(b"section", name) {
+        return 8;
+    }
+    if spells(b"summary", name) {
+        return 8;
+    }
+    if spells(b"h1", name) {
+        return 8;
+    }
+    if spells(b"h2", name) {
+        return 8;
+    }
+    if spells(b"h3", name) {
+        return 8;
+    }
+    if spells(b"h4", name) {
+        return 8;
+    }
+    if spells(b"h5", name) {
+        return 8;
+    }
+    if spells(b"h6", name) {
+        return 8;
+    }
+    if spells(b"pre", name) {
+        return 8;
+    }
+    if spells(b"listing", name) {
+        return 8;
+    }
+    if spells(b"form", name) {
+        return 8;
+    }
+    if spells(b"hr", name) {
+        return 8;
+    }
+    if spells(b"xmp", name) {
+        return 8;
+    }
+    if spells(b"plaintext", name) {
+        return 8;
+    }
+    if spells(b"search", name) {
+        return 8;
+    }
+    if spells(b"area", name) {
+        return 9;
+    }
+    if spells(b"base", name) {
+        return 9;
+    }
+    if spells(b"basefont", name) {
+        return 9;
+    }
+    if spells(b"bgsound", name) {
+        return 9;
+    }
+    if spells(b"body", name) {
+        return 9;
+    }
+    if spells(b"br", name) {
+        return 9;
+    }
+    if spells(b"col", name) {
+        return 9;
+    }
+    if spells(b"colgroup", name) {
+        return 9;
+    }
+    if spells(b"embed", name) {
+        return 9;
+    }
+    if spells(b"frame", name) {
+        return 9;
+    }
+    if spells(b"frameset", name) {
+        return 9;
+    }
+    if spells(b"head", name) {
+        return 9;
+    }
+    if spells(b"iframe", name) {
+        return 9;
+    }
+    if spells(b"img", name) {
+        return 9;
+    }
+    if spells(b"input", name) {
+        return 9;
+    }
+    if spells(b"keygen", name) {
+        return 9;
+    }
+    if spells(b"link", name) {
+        return 9;
+    }
+    if spells(b"meta", name) {
+        return 9;
+    }
+    if spells(b"noembed", name) {
+        return 9;
+    }
+    if spells(b"noframes", name) {
+        return 9;
+    }
+    if spells(b"noscript", name) {
+        return 9;
+    }
+    if spells(b"param", name) {
+        return 9;
+    }
+    if spells(b"script", name) {
+        return 9;
+    }
+    if spells(b"select", name) {
+        return 9;
+    }
+    if spells(b"source", name) {
+        return 9;
+    }
+    if spells(b"style", name) {
+        return 9;
+    }
+    if spells(b"tbody", name) {
+        return 9;
+    }
+    if spells(b"textarea", name) {
+        return 9;
+    }
+    if spells(b"tfoot", name) {
+        return 9;
+    }
+    if spells(b"thead", name) {
+        return 9;
+    }
+    if spells(b"title", name) {
+        return 9;
+    }
+    if spells(b"tr", name) {
+        return 9;
+    }
+    if spells(b"track", name) {
+        return 9;
+    }
+    if spells(b"wbr", name) {
+        return 9;
+    }
+    if spells(b"ol", name) {
+        return 10;
+    }
+    if spells(b"ul", name) {
+        return 10;
+    }
+    0
+}
+
+fn void(name: &[Event]) -> bool
+    ensures { result ≡ specs.void name.now }
+{
+    if spells(b"area", name) {
+        return true;
+    }
+    if spells(b"base", name) {
+        return true;
+    }
+    if spells(b"basefont", name) {
+        return true;
+    }
+    if spells(b"bgsound", name) {
+        return true;
+    }
+    if spells(b"br", name) {
+        return true;
+    }
+    if spells(b"col", name) {
+        return true;
+    }
+    if spells(b"embed", name) {
+        return true;
+    }
+    if spells(b"frame", name) {
+        return true;
+    }
+    if spells(b"hr", name) {
+        return true;
+    }
+    if spells(b"img", name) {
+        return true;
+    }
+    if spells(b"input", name) {
+        return true;
+    }
+    if spells(b"keygen", name) {
+        return true;
+    }
+    if spells(b"link", name) {
+        return true;
+    }
+    if spells(b"meta", name) {
+        return true;
+    }
+    if spells(b"param", name) {
+        return true;
+    }
+    if spells(b"source", name) {
+        return true;
+    }
+    if spells(b"track", name) {
+        return true;
+    }
+    if spells(b"wbr", name) {
+        return true;
+    }
+    false
+}
+
+fn lined(name: &[Event]) -> bool
+    ensures { result ≡ specs.lined name.now }
+{
+    if spells(b"pre", name) {
+        return true;
+    }
+    if spells(b"listing", name) {
+        return true;
+    }
+    spells(b"textarea", name)
+}
+
+fn is_break(e: Event) -> bool
+    ensures { result ≡ specs.is_break e }
+{
+    match e {
+        Event::Text(c) => c == 10,
+        _ => false,
+    }
+}
+
+fn finished(rest: &[Event]) -> bool
+    ensures { result ≡ specs.finished rest.now }
+{
+    for &e in rest {
+        if is_done(e) {
+            return true;
+        }
+    }
+    false
+}
+
+/// One `EndTag` for each element.
+fn ends(stack: &[usize], out: &mut Vec<Event>)
+    ensures { out.new ≡ out.old ++ specs.ends stack.now }
+{
+    for &open in stack {
+        out.push(Event::EndTag);
+    }
+}
+
+/// The input from `at` on.
+fn after(input: &[Event], at: usize) -> &[Event]
+    ensures { result.now ≡ drop at input.now }
+{
+    match input.get(at..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn beyond(stack: &[usize], keep: usize) -> &[usize]
+    ensures { result.now ≡ drop keep stack.now }
+{
+    match stack.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn wall(k: u8) -> bool
+    ensures { result ≡ specs.wall k }
+{
+    k == 5 || k == 6
+}
+
+fn hard(k: u8) -> bool
+    ensures { result ≡ specs.hard k }
+{
+    wall(k) || k == 8 || k == 9 || k == 10
+}
+
+fn hits(rule: u8, k: u8, entry: &[Event], name: &[Event]) -> bool
+    ensures { result ≡ specs.hits rule k entry.now name.now }
+{
+    if rule >= 5 {
+        return same(entry, name);
+    }
+    k == rule
+}
+
+fn walls(rule: u8, k: u8) -> bool
+    ensures { result ≡ specs.walls rule k }
+{
+    if rule == 1 {
+        return wall(k);
+    }
+    if rule == 2 {
+        return k == 3 || hard(k);
+    }
+    if rule == 3 {
+        return k == 2 || hard(k);
+    }
+    if rule == 4 {
+        return k != 4;
+    }
+    if rule == 5 {
+        return k != 0 && k != 4;
+    }
+    if rule == 7 {
+        return k == 10 || wall(k);
+    }
+    wall(k)
+}
+
+/// How many open elements a rule keeps.
+fn keep(input: &[Event], rule: u8, name: &[Event], stack: &[usize]) -> usize
+    ensures { result ≡ specs.keep input.now rule name.now stack.now }
+{
+    let none = stack.len();
+    let mut i: usize = 0;
+    let mut best = none;
+    for &at in stack {
+        let entry = after(input, at);
+        let k = class(entry);
+        if hits(rule, k, entry, name) {
+            best = i;
+        } else if walls(rule, k) {
+            best = none;
+        }
+        i += 1;
+    }
+    best
+}
+
+fn tidy(input: &[Event], rule: u8, name: &[Event], stack: &mut Vec<usize>, out: &mut Vec<Event>)
+    ensures stack { stack.new ≡ (specs.tidy input.now rule name.now stack.old).0 }
+    ensures out { out.new ≡ out.old ++ (specs.tidy input.now rule name.now stack.old).1 }
+{
+    let kept = keep(input, rule, name, stack.as_slice());
+    ends(beyond(stack.as_slice(), kept), out);
+    stack.truncate(kept);
+}
+
+fn closes_p(k: u8) -> bool
+    ensures { result ≡ specs.closes_p k }
+{
+    k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8 || k == 10
+}
+
+fn first_tidy(input: &[Event], k: u8, name: &[Event], stack: &mut Vec<usize>, out: &mut Vec<Event>)
+    ensures stack { stack.new ≡ (specs.first_tidy input.now k name.now stack.old).0 }
+    ensures out { out.new ≡ out.old ++ (specs.first_tidy input.now k name.now stack.old).1 }
+{
+    if k == 2 {
+        tidy(input, 2, name, stack, out);
+    } else if k == 3 {
+        tidy(input, 3, name, stack, out);
+    } else if k == 4 {
+        tidy(input, 4, name, stack, out);
+    }
+}
+
+fn second_tidy(input: &[Event], k: u8, name: &[Event], stack: &mut Vec<usize>, out: &mut Vec<Event>)
+    ensures stack { stack.new ≡ (specs.second_tidy input.now k name.now stack.old).0 }
+    ensures out { out.new ≡ out.old ++ (specs.second_tidy input.now k name.now stack.old).1 }
+{
+    if closes_p(k) {
+        tidy(input, 1, name, stack, out);
+    }
+}
+
+/// A start tag: closes what it has to, and opens its element.
+fn opened(input: &[Event], at: usize, stack: &mut Vec<usize>, name: &[Event], out: &mut Vec<Event>) -> u8
+    ensures mode { result ≡ (specs.opened input.now at stack.old name.now).0.1 }
+    ensures stack { stack.new ≡ (specs.opened input.now at stack.old name.now).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.opened input.now at stack.old name.now).1 }
+{
+    let k = class(name);
+    first_tidy(input, k, name, stack, out);
+    second_tidy(input, k, name, stack, out);
+    out.push(Event::StartTag);
+    if void(name) {
+        return 2;
+    }
+    stack.push(at);
+    1
+}
+
+fn end_rule(k: u8) -> u8
+    ensures { result ≡ specs.end_rule k }
+{
+    if k == 0 || k == 4 {
+        return 5;
+    }
+    if k == 2 {
+        return 7;
+    }
+    6
+}
+
+/// An end tag: closes its element, and what is open inside it.
+fn closed(input: &[Event], stack: &mut Vec<usize>, name: &[Event], out: &mut Vec<Event>) -> u8
+    ensures mode { result ≡ (specs.closed input.now stack.old name.now).0.1 }
+    ensures stack { stack.new ≡ (specs.closed input.now stack.old name.now).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.closed input.now stack.old name.now).1 }
+{
+    let k = class(name);
+    if k == 1 && keep(input, 6, name, stack.as_slice()) == stack.len() {
+        out.push(Event::StartTag);
+        out.push(Event::Name(112));
+        out.push(Event::TagDone);
+        out.push(Event::EndTag);
+        return 3;
+    }
+    tidy(input, end_rule(k), name, stack, out);
+    3
+}
+
+fn between(input: &[Event], at: usize, stack: &mut Vec<usize>, e: Event, rest: &[Event], out: &mut Vec<Event>) -> u8
+    ensures mode { result ≡ (specs.between input.now at stack.old e rest.now).0.1 }
+    ensures stack { stack.new ≡ (specs.between input.now at stack.old e rest.now).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.between input.now at stack.old e rest.now).1 }
+{
+    if is_start(e) {
+        if finished(rest) {
+            return opened(input, at, stack, rest, out);
+        }
+        return 3;
+    }
+    if is_end(e) {
+        if finished(rest) {
+            return closed(input, stack, rest, out);
+        }
+        return 3;
+    }
+    if passes(e) {
+        out.push(e);
+    }
+    0
+}
+
+fn inside(mode: u8, e: Event, out: &mut Vec<Event>) -> u8
+    ensures mode { result ≡ (specs.inside [] mode e).0.1 }
+    ensures out { out.new ≡ out.old ++ (specs.inside [] mode e).1 }
+{
+    if mode == 3 {
+        if is_done(e) {
+            return 0;
+        }
+        return 3;
+    }
+    if is_done(e) {
+        out.push(Event::TagDone);
+        if mode == 2 {
+            out.push(Event::EndTag);
+        }
+        return 0;
+    }
+    if !is_self(e) {
+        out.push(e);
+    }
+    mode
+}
+
+fn step(input: &[Event], at: usize, stack: &mut Vec<usize>, mode: u8, e: Event, rest: &[Event], out: &mut Vec<Event>) -> u8
+    ensures mode { result ≡ (specs.step input.now at stack.old mode e rest.now).0.1 }
+    ensures stack { stack.new ≡ (specs.step input.now at stack.old mode e rest.now).0.0 }
+    ensures out { out.new ≡ out.old ++ (specs.step input.now at stack.old mode e rest.now).1 }
+{
+    if mode == 0 {
+        return between(input, at, stack, e, rest, out);
+    }
+    inside(mode, e, out)
+}
+
+/// Makes a document's events into its tree.
+pub fn build(input: &[Event]) -> Vec<Event>
+    ensures { result ≡ specs.build input.now }
+{
+    let mut out = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut mode: u8 = 0;
+    let mut at: usize = 0;
+    let mut left = input;
+    while let Some((&e, rest)) = left.split_first() {
+        at += 1;
+        mode = step(input, at, &mut stack, mode, e, rest, &mut out);
+        left = rest;
+    }
+    ends(stack.as_slice(), &mut out);
+    out
+}
+
+fn plain(e: Event, rest: &[Event], out: &mut Vec<Event>) -> u8
+    ensures result { result ≡ (specs.plain e rest.now).0 }
+    ensures out { out.new ≡ out.old ++ (specs.plain e rest.now).1 }
+{
+    out.push(e);
+    if is_start(e) {
+        if lined(rest) {
+            return 1;
+        }
+    }
+    0
+}
+
+fn lead(s: u8, e: Event, rest: &[Event], out: &mut Vec<Event>) -> u8
+    ensures result { result ≡ (specs.lead s e rest.now).0 }
+    ensures out { out.new ≡ out.old ++ (specs.lead s e rest.now).1 }
+{
+    if s == 1 {
+        out.push(e);
+        if is_done(e) {
+            return 2;
+        }
+        return 1;
+    }
+    if s == 2 {
+        if is_break(e) {
+            return 0;
+        }
+    }
+    plain(e, rest, out)
+}
+
+/// Drops the line break that is the very next thing after the start tag of a pre, listing or textarea, from the
+/// tokenizer's events.
+pub fn unbroken(input: &[Event]) -> Vec<Event>
+    ensures { result ≡ specs.unbroken input.now }
+{
+    let mut out = Vec::new();
+    let mut state: u8 = 0;
+    let mut left = input;
+    while let Some((&e, rest)) = left.split_first() {
+        state = lead(state, e, rest, &mut out);
+        left = rest;
+    }
+    out
+}
+
+#[test]
+#[partial]
+fn closes_a_paragraph() {
+    // `<p>a<p>b`: the second p closes the first, and the end of the input closes the second.
+    let tree = build(tokenizer::tokenize(&[60, 112, 62, 97, 60, 112, 62, 98]).as_slice());
+    assert!(tree.len() == 10);
+    assert!(matches!(tree[3], Event::Text(97)));
+    assert!(matches!(tree[4], Event::EndTag));
+    assert!(matches!(tree[9], Event::EndTag));
+}
+
+#[test]
+#[partial]
+fn drops_the_line_break_after_pre() {
+    // `<pre>\n\na</pre>`: the first line break is dropped and the second stays.
+    let tree = build(unbroken(tokenizer::tokenize(&[60, 112, 114, 101, 62, 10, 10, 97, 60, 47, 112, 114, 101, 62]).as_slice()).as_slice());
+    assert!(tree.len() == 8);
+    assert!(matches!(tree[5], Event::Text(10)));
+    assert!(matches!(tree[6], Event::Text(97)));
+    // `<p>\na`: a p keeps it.
+    let tree = build(unbroken(tokenizer::tokenize(&[60, 112, 62, 10, 97]).as_slice()).as_slice());
+    assert!(tree.len() == 6);
+    assert!(matches!(tree[3], Event::Text(10)));
+    // `<pre></x>\n`: an end tag in between keeps it.
+    let tree = build(unbroken(tokenizer::tokenize(&[60, 112, 114, 101, 62, 60, 47, 120, 62, 10]).as_slice()).as_slice());
+    assert!(tree.len() == 7);
+    assert!(matches!(tree[5], Event::Text(10)));
+}

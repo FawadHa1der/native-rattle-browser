@@ -1,0 +1,1013 @@
+//! Selectors: reading them from a rule's pieces, and finding the elements that they match.
+//!
+//! `compile` and `matches` are proved equal to `specs.compile` and `specs.matches`, which say
+//! what the parts are and what isn't covered.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use css::Piece;
+use dom::Link;
+use tokenizer::Event;
+
+/// A part of a selector list that has been read.
+#[derive(Drop, Clone, Copy)]
+pub enum Part {
+    Or,
+    Descendant,
+    Child,
+    Next,
+    Later,
+    Any,
+    Tag,
+    Id,
+    Class,
+    Attr,
+    Pseudo,
+    Ch(u32),
+    Op(u32),
+    Done,
+    Bad,
+}
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn kind(p: Piece) -> u8
+    ensures { result ≡ specs.kind p }
+{
+    match p {
+        Piece::Space => 1,
+        Piece::Name => 2,
+        Piece::Char(_) => 3,
+        Piece::IdentEnd => 4,
+        Piece::HashId => 5,
+        Piece::HashEnd => 6,
+        Piece::Delim(_) => 7,
+        Piece::Colon => 8,
+        Piece::Comma => 9,
+        Piece::OpenSquare => 10,
+        Piece::CloseSquare => 11,
+        Piece::Str => 12,
+        Piece::StrEnd => 13,
+        _ => 0,
+    }
+}
+
+fn letter(p: Piece) -> u32
+    ensures { result ≡ specs.letter p }
+{
+    match p {
+        Piece::Char(c) => c,
+        Piece::Delim(c) => c,
+        _ => 0,
+    }
+}
+
+fn joins(rest: &[Piece]) -> bool
+    ensures { result ≡ specs.joins rest.now }
+{
+    for &p in rest {
+        if kind(p) != 1 {
+            if kind(p) == 9 {
+                return true;
+            }
+            if kind(p) == 7 {
+                return letter(p) == 62 || letter(p) == 43 || letter(p) == 126;
+            }
+            return false;
+        }
+    }
+    true
+}
+
+fn fail(out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ specs.fail.0 }
+    ensures out { out.new ≡ out.old ++ specs.fail.1 }
+{
+    out.push(Part::Bad);
+    99
+}
+
+fn subclass(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.subclass p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.subclass p).1 }
+{
+    let k = kind(p);
+    if k == 5 {
+        out.push(Part::Id);
+        out.push(Part::Ch(105));
+        out.push(Part::Ch(100));
+        out.push(Part::Op(61));
+        return 3;
+    }
+    if k == 7 {
+        if letter(p) == 46 {
+            return 4;
+        }
+        return fail(out);
+    }
+    if k == 10 {
+        return 6;
+    }
+    if k == 8 {
+        return 14;
+    }
+    fail(out)
+}
+
+fn start(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.start p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.start p).1 }
+{
+    let k = kind(p);
+    if k == 1 {
+        return 0;
+    }
+    if k == 2 {
+        out.push(Part::Tag);
+        return 2;
+    }
+    if k == 7 && letter(p) == 42 {
+        out.push(Part::Any);
+        return 1;
+    }
+    subclass(p, out)
+}
+
+fn inside(p: Piece, rest: &[Piece], out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.inside p rest.now).0 }
+    ensures out { out.new ≡ out.old ++ (specs.inside p rest.now).1 }
+{
+    let k = kind(p);
+    if k == 1 {
+        if joins(rest) {
+            return 1;
+        }
+        out.push(Part::Descendant);
+        return 0;
+    }
+    if k == 9 {
+        out.push(Part::Or);
+        return 0;
+    }
+    if k == 7 && letter(p) == 62 {
+        out.push(Part::Child);
+        return 0;
+    }
+    if k == 7 && letter(p) == 43 {
+        out.push(Part::Next);
+        return 0;
+    }
+    if k == 7 && letter(p) == 126 {
+        out.push(Part::Later);
+        return 0;
+    }
+    subclass(p, out)
+}
+
+fn ends(mode: u8, k: u8) -> u8
+    ensures { result ≡ specs.ends mode k }
+{
+    if k == 4 {
+        if mode == 2 || mode == 5 || mode == 15 {
+            return 1;
+        }
+        if mode == 7 {
+            return 8;
+        }
+        if mode == 11 {
+            return 13;
+        }
+        return 0;
+    }
+    if k == 6 {
+        if mode == 3 {
+            return 1;
+        }
+        return 0;
+    }
+    if k == 13 {
+        if mode == 12 {
+            return 13;
+        }
+        return 0;
+    }
+    0
+}
+
+fn folded(mode: u8, c: u32) -> u32
+    ensures { result ≡ specs.folded mode c }
+{
+    if mode == 2 || mode == 7 || mode == 15 { lower(c) } else { c }
+}
+
+fn chars(mode: u8, p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.chars mode p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.chars mode p).1 }
+{
+    if kind(p) == 3 {
+        out.push(Part::Ch(folded(mode, letter(p))));
+        return mode;
+    }
+    let next = ends(mode, kind(p));
+    if next == 0 {
+        return fail(out);
+    }
+    if next == 1 {
+        out.push(Part::Done);
+        return 1;
+    }
+    next
+}
+
+fn dotted(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.dotted p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.dotted p).1 }
+{
+    if kind(p) == 2 {
+        out.push(Part::Class);
+        out.push(Part::Ch(99));
+        out.push(Part::Ch(108));
+        out.push(Part::Ch(97));
+        out.push(Part::Ch(115));
+        out.push(Part::Ch(115));
+        out.push(Part::Op(126));
+        return 5;
+    }
+    fail(out)
+}
+
+fn bracket(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.bracket p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.bracket p).1 }
+{
+    if kind(p) == 1 {
+        return 6;
+    }
+    if kind(p) == 2 {
+        out.push(Part::Attr);
+        return 7;
+    }
+    fail(out)
+}
+
+fn is_operator(c: u32) -> bool
+    ensures { result ≡ specs.is_operator c }
+{
+    c == 126 || c == 124 || c == 94 || c == 36 || c == 42
+}
+
+fn named(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.named p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.named p).1 }
+{
+    let k = kind(p);
+    if k == 1 {
+        return 8;
+    }
+    if k == 11 {
+        out.push(Part::Op(0));
+        out.push(Part::Done);
+        return 1;
+    }
+    if k == 7 {
+        if letter(p) == 61 {
+            out.push(Part::Op(61));
+            return 10;
+        }
+        if is_operator(letter(p)) {
+            out.push(Part::Op(letter(p)));
+            return 9;
+        }
+        return fail(out);
+    }
+    fail(out)
+}
+
+fn equals(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.equals p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.equals p).1 }
+{
+    if kind(p) == 7 && letter(p) == 61 {
+        return 10;
+    }
+    fail(out)
+}
+
+fn valued(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.valued p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.valued p).1 }
+{
+    let k = kind(p);
+    if k == 1 {
+        return 10;
+    }
+    if k == 2 {
+        return 11;
+    }
+    if k == 12 {
+        return 12;
+    }
+    fail(out)
+}
+
+fn closed(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.closed p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.closed p).1 }
+{
+    if kind(p) == 1 {
+        return 13;
+    }
+    if kind(p) == 11 {
+        out.push(Part::Done);
+        return 1;
+    }
+    fail(out)
+}
+
+fn colon(p: Piece, out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.colon p).0 }
+    ensures out { out.new ≡ out.old ++ (specs.colon p).1 }
+{
+    if kind(p) == 2 {
+        out.push(Part::Pseudo);
+        return 15;
+    }
+    fail(out)
+}
+
+fn step(mode: u8, p: Piece, rest: &[Piece], out: &mut Vec<Part>) -> u8
+    ensures state { result ≡ (specs.step mode p rest.now).0 }
+    ensures out { out.new ≡ out.old ++ (specs.step mode p rest.now).1 }
+{
+    if mode == 0 {
+        return start(p, out);
+    }
+    if mode == 1 {
+        return inside(p, rest, out);
+    }
+    if mode == 4 {
+        return dotted(p, out);
+    }
+    if mode == 6 {
+        return bracket(p, out);
+    }
+    if mode == 8 {
+        return named(p, out);
+    }
+    if mode == 9 {
+        return equals(p, out);
+    }
+    if mode == 10 {
+        return valued(p, out);
+    }
+    if mode == 13 {
+        return closed(p, out);
+    }
+    if mode == 14 {
+        return colon(p, out);
+    }
+    if mode == 99 {
+        return 99;
+    }
+    chars(mode, p, out)
+}
+
+fn finish(mode: u8, out: &mut Vec<Part>)
+    ensures { out.new ≡ out.old ++ specs.finish mode }
+{
+    if mode != 1 && mode != 99 {
+        out.push(Part::Bad);
+    }
+}
+
+/// Reads a selector list from the pieces of a rule's prelude.
+pub fn compile(pieces: &[Piece]) -> Vec<Part>
+    ensures { result ≡ specs.compile pieces.now }
+{
+    let mut out = Vec::new();
+    let mut mode: u8 = 0;
+    let mut left = pieces;
+    while let Some((&p, rest)) = left.split_first() {
+        mode = step(mode, p, rest, &mut out);
+        left = rest;
+    }
+    finish(mode, &mut out);
+    out
+}
+
+/// What a part is, as `specs.sort` numbers them.
+pub fn sort(p: Part) -> u8
+    ensures { result ≡ specs.sort p }
+{
+    match p {
+        Part::Or => 1,
+        Part::Descendant => 2,
+        Part::Child => 3,
+        Part::Next => 4,
+        Part::Later => 5,
+        Part::Any => 6,
+        Part::Tag => 7,
+        Part::Id => 8,
+        Part::Class => 9,
+        Part::Attr => 10,
+        Part::Pseudo => 11,
+        Part::Ch(_) => 12,
+        Part::Op(_) => 13,
+        Part::Done => 14,
+        Part::Bad => 15,
+    }
+}
+
+fn ch(p: Part) -> u32
+    ensures { result ≡ specs.ch p }
+{
+    match p {
+        Part::Ch(c) => c,
+        _ => 4294967295,
+    }
+}
+
+fn operator(p: Part) -> u32
+    ensures { result ≡ specs.operator p }
+{
+    match p {
+        Part::Op(o) => o,
+        _ => 0,
+    }
+}
+
+fn code(k: u8, e: Event) -> u32
+    ensures { result ≡ specs.code k e }
+{
+    match e {
+        Event::Name(c) => if k == 0 { c } else { 4294967295 },
+        Event::Letter(c) => if k == 1 { c } else { 4294967295 },
+        Event::Value(c) => if k == 2 { c } else { 4294967295 },
+        _ => 4294967295,
+    }
+}
+
+fn first_ch(word: &[Part]) -> u32
+    ensures { result ≡ specs.first_ch word.now }
+{
+    match word.split_first() {
+        Some((&p, _)) => ch(p),
+        None => 4294967295,
+    }
+}
+
+fn first_code(k: u8, text: &[Event]) -> u32
+    ensures { result ≡ specs.first_code k text.now }
+{
+    match text.split_first() {
+        Some((&e, _)) => code(k, e),
+        None => 4294967295,
+    }
+}
+
+fn is_space(c: u32) -> bool
+    ensures { result ≡ specs.is_space c }
+{
+    c == 32 || c == 9 || c == 10 || c == 12 || c == 13
+}
+
+fn meets(need: u32, b: u32) -> bool
+    ensures { result ≡ specs.meets need b }
+{
+    if need == 4294967294 {
+        return true;
+    }
+    if b == need {
+        return true;
+    }
+    if need == 4294967293 {
+        return b == 4294967295 || is_space(b);
+    }
+    false
+}
+
+fn prefix(k: u8, need: u32, word: &[Part], text: &[Event]) -> bool
+    ensures { result ≡ specs.prefix k need word.now text.now }
+{
+    let mut word = word;
+    let mut left = text;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else { return meets(need, first_code(k, left)) };
+        let Some((&e, others)) = left.split_first() else {
+            if ch(w) == 4294967295 {
+                return meets(need, 4294967295);
+            }
+            return false;
+        };
+        if ch(w) == 4294967295 {
+            return meets(need, code(k, e));
+        }
+        if code(k, e) != ch(w) {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn within(k: u8, need: u32, word: &[Part], text: &[Event]) -> bool
+    ensures { result ≡ specs.within k need word.now text.now }
+{
+    let mut left = text;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return prefix(k, need, word, left) };
+        if prefix(k, need, word, left) {
+            return true;
+        }
+        if code(k, e) == 4294967295 {
+            return false;
+        }
+        left = others;
+    }
+}
+
+fn words(k: u8, word: &[Part], text: &[Event]) -> bool
+    ensures { result ≡ specs.words k word.now true text.now }
+{
+    let mut fresh = true;
+    let mut left = text;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else {
+            if fresh {
+                return prefix(k, 4294967293, word, left);
+            }
+            return false;
+        };
+        if fresh && prefix(k, 4294967293, word, left) {
+            return true;
+        }
+        if code(k, e) == 4294967295 {
+            return false;
+        }
+        fresh = is_space(code(k, e));
+        left = others;
+    }
+}
+
+fn plain(word: &[Part]) -> bool
+    ensures { result ≡ specs.plain word.now }
+{
+    for &w in word {
+        if ch(w) == 4294967295 {
+            return true;
+        }
+        if is_space(ch(w)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn fits(o: u32, word: &[Part], values: &[Event]) -> bool
+    ensures { result ≡ specs.fits o word.now values.now }
+{
+    if o == 0 {
+        return true;
+    }
+    if o == 61 {
+        return prefix(2, 4294967295, word, values);
+    }
+    if o == 124 {
+        return prefix(2, 4294967295, word, values) || prefix(2, 45, word, values);
+    }
+    if first_ch(word) == 4294967295 {
+        return false;
+    }
+    if o == 94 {
+        return prefix(2, 4294967294, word, values);
+    }
+    if o == 42 {
+        return within(2, 4294967294, word, values);
+    }
+    if o == 36 {
+        return within(2, 4294967295, word, values);
+    }
+    if o == 126 {
+        return plain(word) && words(2, word, values);
+    }
+    false
+}
+
+fn is_start(e: Event) -> bool
+    ensures { result ≡ specs.is_start e }
+{
+    match e {
+        Event::StartTag => true,
+        _ => false,
+    }
+}
+
+fn is_done(e: Event) -> bool
+    ensures { result ≡ specs.is_done e }
+{
+    match e {
+        Event::TagDone => true,
+        _ => false,
+    }
+}
+
+fn is_attribute(e: Event) -> bool
+    ensures { result ≡ specs.is_attribute e }
+{
+    match e {
+        Event::Attribute => true,
+        _ => false,
+    }
+}
+
+fn attribute<'a>(name: &[Part], element: &'a [Event]) -> &'a [Event]
+    ensures { result.now ≡ specs.attribute name.now element.now }
+{
+    let mut left = element;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return left };
+        if is_done(e) {
+            return &[];
+        }
+        if is_attribute(e) && prefix(1, 4294967295, name, others) {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn past(k: u8, text: &[Event]) -> &[Event]
+    ensures { result.now ≡ specs.past k text.now }
+{
+    let mut left = text;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return left };
+        if code(k, e) == 4294967295 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn skip(word: &[Part]) -> &[Part]
+    ensures { result.now ≡ specs.skip word.now }
+{
+    let mut left = word;
+    'scan: loop {
+        let Some((&w, others)) = left.split_first() else { return left };
+        if ch(w) == 4294967295 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn measured(spot: &[Part], after: &[Event]) -> bool
+    ensures { result ≡ specs.measured spot.now after.now }
+{
+    match spot.split_first() {
+        Some((&o, word)) => fits(operator(o), word, past(1, after)),
+        None => false,
+    }
+}
+
+fn found(rest: &[Part], from: &[Event]) -> bool
+    ensures { result ≡ specs.found rest.now from.now }
+{
+    match from.split_first() {
+        Some((_, after)) => measured(skip(rest), after),
+        None => false,
+    }
+}
+
+fn held(rest: &[Part], element: &[Event]) -> bool
+    ensures { result ≡ specs.held rest.now element.now }
+{
+    found(rest, attribute(rest, element))
+}
+
+fn spelled(word: &[u8], rest: &[Part]) -> bool
+    ensures { result ≡ specs.spelled word.now rest.now }
+{
+    let mut word = word;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else { return first_ch(left) == 4294967295 };
+        let Some((&p, others)) = left.split_first() else { return false };
+        if ch(p) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn pseudo(rest: &[Part]) -> u8
+    ensures { result ≡ specs.pseudo rest.now }
+{
+    if spelled(b"root", rest) {
+        return 1;
+    }
+    if spelled(b"first-child", rest) {
+        return 2;
+    }
+    if spelled(b"hover", rest) {
+        return 3;
+    }
+    if spelled(b"active", rest) {
+        return 3;
+    }
+    if spelled(b"focus", rest) {
+        return 3;
+    }
+    if spelled(b"visited", rest) {
+        return 3;
+    }
+    if spelled(b"target", rest) {
+        return 3;
+    }
+    0
+}
+
+fn classed(k: u8, link: Link) -> bool
+    ensures { result ≡ specs.classed k link }
+{
+    if k == 1 {
+        return link.0 == 0;
+    }
+    if k == 2 {
+        return link.1 == 0;
+    }
+    false
+}
+
+fn simple(p: Part, rest: &[Part], element: &[Event], link: Link) -> bool
+    ensures { result ≡ specs.simple p rest.now element.now link }
+{
+    if sort(p) == 7 {
+        return prefix(0, 4294967295, rest, element);
+    }
+    if sort(p) == 11 {
+        return classed(pseudo(rest), link);
+    }
+    held(rest, element)
+}
+
+fn weigh(mode: u8, p: Part, rest: &[Part], element: &[Event], link: Link) -> (bool, u8)
+    ensures { result ≡ specs.weigh mode p rest.now element.now link }
+{
+    if mode == 2 {
+        return (true, 2);
+    }
+    if mode == 1 {
+        if sort(p) == 14 {
+            return (true, 0);
+        }
+        return (true, 1);
+    }
+    if sort(p) <= 5 {
+        return (true, 2);
+    }
+    if sort(p) <= 6 {
+        return (true, 0);
+    }
+    if sort(p) <= 11 {
+        return (simple(p, rest, element, link), 1);
+    }
+    (true, 0)
+}
+
+fn whole(compound: &[Part], element: &[Event], link: Link) -> bool
+    ensures { result ≡ specs.whole compound.now element.now link }
+{
+    let mut ok = true;
+    let mut mode: u8 = 0;
+    let mut left = compound;
+    while let Some((&p, rest)) = left.split_first() {
+        let moved = weigh(mode, p, rest, element, link);
+        ok = ok && moved.0;
+        mode = moved.1;
+        left = rest;
+    }
+    ok
+}
+
+fn head(marks: &[bool]) -> bool
+    ensures { result ≡ specs.head marks.now }
+{
+    match marks.split_first() {
+        Some((&b, _)) => b,
+        None => false,
+    }
+}
+
+fn beyond(marks: &[bool], keep: usize) -> &[bool]
+    ensures { result.now ≡ drop keep marks.now }
+{
+    match marks.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn at(marks: &[bool], id: usize) -> bool
+    ensures { result ≡ specs.at marks.now id }
+{
+    if id == 0 {
+        return false;
+    }
+    head(beyond(marks, id - 1))
+}
+
+fn spot(comb: u8, prev: &[bool], seen: &[bool], link: Link) -> bool
+    ensures { result ≡ specs.spot comb prev.now seen.now link }
+{
+    if comb == 0 {
+        return true;
+    }
+    if comb == 2 {
+        return at(prev, link.0) || at(seen, link.0);
+    }
+    if comb == 3 {
+        return at(prev, link.0);
+    }
+    if comb == 4 {
+        return at(prev, link.1);
+    }
+    if comb == 5 {
+        return at(prev, link.1) || at(seen, link.1);
+    }
+    false
+}
+
+fn first_link(links: &[Link]) -> Link
+    ensures { result ≡ specs.first_link links.now }
+{
+    match links.split_first() {
+        Some((&l, _)) => l,
+        None => (0, 0),
+    }
+}
+
+fn later(links: &[Link]) -> &[Link]
+    ensures { result.now ≡ drop 1 links.now }
+{
+    match links.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn near(comb: u8, prev: &[bool], seen: &[bool], e: Event, links: &[Link]) -> bool
+    ensures { result ≡ specs.near comb prev.now seen.now e links.now }
+{
+    is_start(e) && spot(comb, prev, seen, first_link(links))
+}
+
+fn walk(comb: u8, compound: &[Part], prev: &[bool], tree: &[Event], links: &[Link]) -> Vec<bool>
+    ensures { result ≡ specs.walk comb compound.now prev.now [] tree.now links.now }
+{
+    let mut out = Vec::new();
+    let mut seen: Vec<bool> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    while let Some((&e, rest)) = left.split_first() {
+        let close = near(comb, prev, seen.as_slice(), e, joins);
+        out.push(close && whole(compound, rest, first_link(joins)));
+        seen.push(close);
+        joins = later(joins);
+        left = rest;
+    }
+    out
+}
+
+fn either(a: &[bool], b: &[bool]) -> Vec<bool>
+    ensures { result ≡ specs.either a.now b.now }
+{
+    let mut out = Vec::new();
+    let mut other = b;
+    for &x in a {
+        out.push(x || head(other));
+        other = beyond(other, 1);
+    }
+    out
+}
+
+fn falses(tree: &[Event]) -> Vec<bool>
+    ensures { result ≡ specs.falses tree.now }
+{
+    let mut out = Vec::new();
+    for &_e in tree {
+        out.push(false);
+    }
+    out
+}
+
+/// Whether a list is bad, or has a pseudo-class that isn't known, so that it matches nothing.
+pub fn bad(program: &[Part]) -> bool
+    ensures { result ≡ specs.bad program.now }
+{
+    let mut left = program;
+    'scan: loop {
+        let Some((&p, rest)) = left.split_first() else { return false };
+        if sort(p) == 15 {
+            return true;
+        }
+        if sort(p) == 11 && pseudo(rest) == 0 {
+            return true;
+        }
+        left = rest;
+    }
+}
+
+fn starts(fresh: bool, p: Part) -> bool
+    ensures { result ≡ specs.starts fresh p }
+{
+    fresh && sort(p) >= 6
+}
+
+/// For each event of a tree, whether it starts an element that the selector list matches.
+///
+/// `links` are the tree's, from `dom::links`.
+pub fn matches(tree: &[Event], links: &[Link], program: &[Part]) -> Vec<bool>
+    ensures { result ≡ specs.matches tree.now links.now program.now }
+{
+    if bad(program) {
+        return falses(tree);
+    }
+    let mut total = falses(tree);
+    let mut cur: Vec<bool> = Vec::new();
+    let mut comb: u8 = 0;
+    let mut fresh = true;
+    let mut left = program;
+    while let Some((&p, rest)) = left.split_first() {
+        if starts(fresh, p) {
+            let next = walk(comb, left, cur.as_slice(), tree, links);
+            cur = next;
+            fresh = false;
+        }
+        if sort(p) == 1 {
+            let sum = either(total.as_slice(), cur.as_slice());
+            total = sum;
+            comb = 0;
+            fresh = true;
+        } else if sort(p) <= 5 {
+            comb = sort(p);
+            fresh = true;
+        }
+        left = rest;
+    }
+    either(total.as_slice(), cur.as_slice())
+}
+
+/// For each event of a tree, whether it starts an element that the first selector of a list matches.
+///
+/// This doesn't ask whether the list is bad, which `bad` says.
+pub fn first(tree: &[Event], links: &[Link], program: &[Part]) -> Vec<bool>
+    ensures { result ≡ specs.first tree.now links.now program.now }
+{
+    let mut cur: Vec<bool> = Vec::new();
+    let mut comb: u8 = 0;
+    let mut fresh = true;
+    let mut over = false;
+    let mut left = program;
+    while let Some((&p, rest)) = left.split_first() {
+        if !over {
+            if starts(fresh, p) {
+                let next = walk(comb, left, cur.as_slice(), tree, links);
+                cur = next;
+                fresh = false;
+            }
+            if sort(p) == 1 {
+                over = true;
+            } else if sort(p) <= 5 {
+                comb = sort(p);
+                fresh = true;
+            }
+        }
+        left = rest;
+    }
+    let none = falses(tree);
+    either(none.as_slice(), cur.as_slice())
+}
+
+#[test]
+#[partial]
+fn matches_a_child() {
+    // `<ul><li class="x y">a</li><li>b</li></ul>` against `ul > li.y`, `li + li` and `ul li:hover, ul`.
+    let tree = tree::build(tokenizer::tokenize(&[60, 117, 108, 62, 60, 108, 105, 32, 99, 108, 97, 115, 115, 61, 34, 120, 32, 121, 34, 62, 97, 60, 47, 108, 105, 62, 60, 108, 105, 62, 98, 60, 47, 108, 105, 62, 60, 47, 117, 108, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let first = matches(tree.as_slice(), links.as_slice(), compile(css::tokenize(&[117, 108, 32, 62, 32, 108, 105, 46, 121]).as_slice()).as_slice());
+    let second = matches(tree.as_slice(), links.as_slice(), compile(css::tokenize(&[108, 105, 32, 43, 32, 108, 105]).as_slice()).as_slice());
+    let third = matches(tree.as_slice(), links.as_slice(), compile(css::tokenize(&[117, 108, 32, 108, 105, 58, 104, 111, 118, 101, 114, 44, 32, 117, 108]).as_slice()).as_slice());
+    // The elements start at events 0, 4 and 19.
+    assert!(first.len() == 26 && second.len() == 26 && third.len() == 26);
+    assert!(!first[0] && first[4] && !first[19]);
+    assert!(!second[0] && !second[4] && second[19]);
+    assert!(third[0] && !third[4] && !third[19]);
+}

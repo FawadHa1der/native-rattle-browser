@@ -1,0 +1,269 @@
+-- The cascade of CSS Cascading and Inheritance Level 4, section 6, for one style sheet: which
+-- declaration of a property wins for each element.
+--
+-- `winners` takes a tree with its links, a style sheet from `sheet::parse` and a property's
+-- name in lower case. For each event it gives (importance, weight, place). The place is one
+-- more than the index of the `Decl` that wins for the element that starts there, or 0 when no
+-- declaration of the property applies. A declaration applies when a selector of its rule
+-- matches. Among those, `!important` wins, then the specificity of the rule's heaviest
+-- selector that matches, then the one that comes last.
+--
+-- The weight is 0 for no match, and otherwise one more than the specificity (a, b, c) as
+-- a * 65536 + b * 256 + c, where each of the three stops at 255, as WebKit's do.
+--
+-- What isn't here: the rules inside an at-rule's block, which are skipped, so `@media` and
+-- `@layer` say nothing. There is one origin, so no user-agent sheet.
+--
+-- The declarations of a `style` attribute follow an `Own n` node, to the next `RuleEnd`, and
+-- apply to the element with the id `n` alone, which is the one that starts at event n - 1.
+-- Their weight is 16777217, one more than any selector's, so that among declarations of the
+-- same importance the attribute's win, as section 6.1 has it.
+--
+-- `inline` gathers a tree's `style` attributes into such a list: for each element that has
+-- the attribute, in the tree's order, `Own` with the element's id and then the attribute's
+-- declarations as `sheet.declare` reads them from the value's CSS tokens. A tag's first
+-- `style` attribute counts. The author's style is then the sheet and this list after it.
+-- A property's name is compared after ASCII lower-casing, which is wrong for `--custom` ones.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from native.Bool use eqb, leb, ltb
+from native.List use drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use lower
+from Rattle.css.types use Space, Piece
+from Rattle.tokenizer.types use StartTag, EndTag, Attribute, Letter as NameLetter, Value, TagDone, Text, Event
+from Rattle.css.specs use tokenize
+from Rattle.sheet.specs use declare
+from Rattle.selector.types use Part
+from Rattle.selector.specs use bad, compile, first, sort, Link
+from Rattle.sheet.types use
+    Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Own, Node
+
+abbrev pub bump : ℕ → ℕ
+bump x = cond (ltb x 255) (x + 1) x
+
+abbrev pub weight : ℕ → ℕ → ℕ → ℕ
+weight a b c = a * 65536 + b * 256 + c + 1
+
+-- Ids count in a, classes, attributes and pseudo-classes in b, types in c, up to the `,`.
+abbrev pub tally : ℕ → ℕ → ℕ → List Part → ℕ
+tally a b c [] = weight a b c
+tally a b c (p ∷ rest) =
+  cond (eqb (sort p) 1) (weight a b c)
+    (tally (cond (eqb (sort p) 8) (bump a) a)
+      (cond (cond (leb 9 (sort p)) (leb (sort p) 11) false) (bump b) b)
+      (cond (eqb (sort p) 7) (bump c) c)
+      rest)
+
+-- The weight of a list's first selector.
+abbrev pub specificity : List Part → ℕ
+specificity = tally 0 0 0
+
+abbrev pub head : List Bool → Bool
+head [] = false
+head (b ∷ _) = b
+
+-- The weights, with `w` where an element is marked and had less.
+abbrev pub raise : List ℕ → List Bool → ℕ → List ℕ
+raise [] marks w = []
+raise (x ∷ rest) marks w = cond (cond (head marks) (ltb x w) false) w x ∷ raise rest (drop 1 marks) w
+
+abbrev pub zeros : List Event → List ℕ
+zeros [] = []
+zeros (_ ∷ rest) = 0 ∷ zeros rest
+
+-- Through a list's parts. `fresh` says that a selector starts here.
+abbrev pub rated : List Event → List Link → List ℕ → Bool → List Part → List ℕ
+rated tree links out fresh [] = out
+rated tree links out fresh (p ∷ rest) =
+  rated tree links
+    (cond fresh (raise out (first tree links (p ∷ rest)) (specificity (p ∷ rest))) out)
+    (eqb (sort p) 1)
+    rest
+
+-- For each event, the weight of the heaviest selector of a list that matches its element.
+abbrev pub weights : List Event → List Link → List Part → List ℕ
+weights tree links program = cond (bad program) (zeros tree) (rated tree links (zeros tree) true program)
+
+-- (importance, weight, place)
+abbrev pub Best : Type 0
+Best = ℕ × ℕ × ℕ
+
+-- Whether a declaration with this importance and weight beats, or ties with, what is held.
+abbrev pub wins : ℕ → ℕ → Best → Bool
+wins imp w b = cond (eqb w 0) false (cond (ltb b.0 imp) true (cond (eqb b.0 imp) (leb b.1 w) false))
+
+abbrev pub first_weight : List ℕ → ℕ
+first_weight [] = 0
+first_weight (w ∷ _) = w
+
+abbrev pub update : List Best → List ℕ → ℕ → ℕ → List Best
+update [] ws imp place = []
+update (b ∷ rest) ws imp place =
+  cond (wins imp (first_weight ws) b) (imp, first_weight ws, place) b ∷ update rest (drop 1 ws) imp place
+
+-- What a node is: 1 `Rule`, 2 `Tok`, 3 `Block`, 4 `Decl`, 5 `RuleEnd`, 6 `Dropped`,
+-- 7 `AtBlock`, 8 `AtDone`, 9 `Letter`, 10 `Important`, 11 `DeclEnd`, 12 `Own` and 0 `AtRule`.
+abbrev pub class : Node → ℕ
+class Rule = 1
+class (Tok _) = 2
+class Block = 3
+class Decl = 4
+class RuleEnd = 5
+class Dropped = 6
+class AtBlock = 7
+class AtDone = 8
+class (Letter _) = 9
+class Important = 10
+class DeclEnd = 11
+class AtRule = 0
+class (Own _) = 12
+
+-- The id of the element whose `style` attribute a node starts.
+abbrev pub own : Node → ℕ
+own (Own n) = n
+own _ = 0
+
+-- The weights for a `style` attribute: 16777217 for the element with the id, which starts at
+-- the event `at` + 1 = id, and 0 for the others.
+abbrev pub only : List Event → ℕ → ℕ → List ℕ
+only [] at id = []
+only (_ ∷ rest) at id = cond (eqb (at + 1) id) 16777217 0 ∷ only rest (at + 1) id
+
+abbrev pub letter : Node → ℕ
+letter (Letter c) = c
+letter _ = 0
+
+abbrev pub piece : Node → Piece
+piece (Tok p) = p
+piece _ = Space
+
+-- Whether a declaration's name, which its letters give, is the property's.
+abbrev pub names : List ℕ → List Node → Bool
+names [] [] = true
+names [] (n ∷ _) = cond (eqb (class n) 9) false true
+names (w ∷ word) [] = false
+names (w ∷ word) (n ∷ rest) =
+  cond (eqb (class n) 9) (cond (eqb (lower (letter n)) w) (names word rest) false) false
+
+-- 1 when a declaration is `!important`, and 0 when it isn't.
+abbrev pub rank : List Node → ℕ
+rank [] = 0
+rank (n ∷ rest) = cond (eqb (class n) 11) 0 (cond (eqb (class n) 10) 1 (rank rest))
+
+-- What a node asks for, outside an at-rule's block: 1 start a rule, 2 keep a piece of its
+-- selectors, 3 match them, 4 weigh a declaration of the property, 5 end the rule, 6 start a
+-- `style` attribute's declarations, 0 nothing.
+-- The modes are 0 between rules, 1 in a rule's selectors and 2 in its block.
+abbrev pub act : ℕ → ℕ → Node → List Node → List ℕ → ℕ
+act depth mode n rest property =
+  cond (eqb depth 0)
+    (cond (eqb (class n) 1) 1
+      (cond (cond (eqb mode 1) (eqb (class n) 2) false) 2
+        (cond (cond (eqb mode 1) (eqb (class n) 3) false) 3
+          (cond (cond (cond (eqb mode 2) (eqb (class n) 4) false) (names property rest) false) 4
+            (cond (cond (eqb (class n) 5) true (eqb (class n) 6)) 5 (cond (eqb (class n) 12) 6 0))))))
+    0
+
+abbrev pub deeper : ℕ → Node → ℕ
+deeper depth n =
+  cond (eqb (class n) 7) (depth + 1) (cond (cond (eqb (class n) 8) (ltb 0 depth) false) (depth - 1) depth)
+
+-- Through a style sheet's nodes: `best` is what wins so far, `ws` the weights of the rule
+-- that is open, `prelude` its selectors' pieces, `depth` the at-rule blocks that are open and
+-- `at` the number of nodes before this one.
+abbrev pub go :
+  List Event → List Link → List ℕ → List Best → List ℕ → List Piece → ℕ → ℕ → ℕ → List Node → List Best
+go tree links property best ws prelude mode depth at [] = best
+go tree links property best ws prelude mode depth at (n ∷ rest) =
+  go tree links property
+    (cond (eqb (act depth mode n rest property) 4) (update best ws (rank rest) (at + 1)) best)
+    (cond (eqb (act depth mode n rest property) 3) (weights tree links (compile prelude))
+      (cond (eqb (act depth mode n rest property) 6) (only tree 0 (own n)) ws))
+    (cond (eqb (act depth mode n rest property) 2)
+      (cond (eqb (act depth mode n rest property) 1) [] prelude ++ (piece n ∷ []))
+      (cond (eqb (act depth mode n rest property) 1) [] prelude))
+    (cond (eqb (act depth mode n rest property) 5) 0
+      (cond (eqb (act depth mode n rest property) 3) 2
+        (cond (eqb (act depth mode n rest property) 6) 2
+          (cond (eqb (act depth mode n rest property) 1) 1 mode))))
+    (deeper depth n)
+    (at + 1)
+    rest
+
+abbrev pub blanks : List Event → List Best
+blanks [] = []
+blanks (_ ∷ rest) = (0, 0, 0) ∷ blanks rest
+
+-- For each event, the declaration of the property that wins for the element that starts there.
+abbrev pub winners : List Event → List Link → List Node → List ℕ → List Best
+winners tree links sheet property = go tree links property (blanks tree) (zeros tree) [] 0 0 0 sheet
+
+-- What an event is to a tag's attributes: 1 the start of a tag, 2 the start of an attribute,
+-- 3 a letter of its name, 4 a character of its value, 5 what ends a tag's events or comes
+-- after them, and 0 anything else.
+abbrev pub ekind : Event → ℕ
+ekind StartTag = 1
+ekind Attribute = 2
+ekind (NameLetter _) = 3
+ekind (Value _) = 4
+ekind TagDone = 5
+ekind EndTag = 5
+ekind (Text _) = 5
+ekind _ = 0
+
+abbrev pub ecode : Event → ℕ
+ecode (NameLetter c) = c
+ecode (Value c) = c
+ecode _ = 0
+
+-- Whether an attribute's name, which its letters give, is the word.
+abbrev pub called : List ℕ → List Event → Bool
+called [] [] = true
+called [] (e ∷ _) = cond (eqb (ekind e) 3) false true
+called (w ∷ word) [] = false
+called (w ∷ word) (e ∷ rest) =
+  cond (eqb (ekind e) 3) (cond (eqb (ecode e) w) (called word rest) false) false
+
+abbrev pub style_word : List ℕ
+style_word = (115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+-- The events from the name of a tag's first `style` attribute on, or none when the tag has
+-- none. The events are the ones after the tag's start.
+abbrev pub seek : List Event → List Event
+seek [] = []
+seek (e ∷ rest) =
+  cond (cond (eqb (ekind e) 5) true (eqb (ekind e) 1)) []
+    (cond (eqb (ekind e) 2) (cond (called style_word rest) rest (seek rest)) (seek rest))
+
+-- The events after an attribute's name.
+abbrev pub unnamed : List Event → List Event
+unnamed [] = []
+unnamed (e ∷ rest) = cond (eqb (ekind e) 3) (unnamed rest) (e ∷ rest)
+
+-- The characters of the attribute's value that starts the events.
+abbrev pub text : List Event → List ℕ
+text [] = []
+text (e ∷ rest) = cond (eqb (ekind e) 4) (ecode e ∷ text rest) []
+
+abbrev pub none : List Event → Bool
+none [] = true
+none (_ ∷ _) = false
+
+-- What an element's `style` attribute gives: nothing without one, or for an id past 2^32 - 1.
+abbrev pub owned : ℕ → List Event → List Node
+owned id rest =
+  cond (none (seek rest)) []
+    (cond (ltb 4294967295 id) [] (Own id ∷ declare (tokenize (text (unnamed (seek rest))))))
+
+-- Through a tree's events. `at` is the number of events before this one.
+abbrev pub gather : ℕ → List Event → List Node
+gather at [] = []
+gather at (e ∷ rest) = cond (eqb (ekind e) 1) (owned (at + 1) rest) [] ++ gather (at + 1) rest
+
+-- A tree's `style` attributes as declarations.
+abbrev pub inline : List Event → List Node
+inline tree = gather 0 tree

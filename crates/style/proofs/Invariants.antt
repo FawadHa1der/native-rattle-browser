@@ -1,0 +1,199 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.style.crate.given use
+    closes-given, bounds-given, edges-given, tones-given, dyes-given, quads-given, frames-given, faces-given, rooted-given, alone-given, listed-given, stops-given, sizes_only-given, hems-given, tips-given, tucks-given, treads-given, led-given, used-given, base-given, tints-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
+from Rattle.style.specs use
+    closes as closed, bounds as bounded, edges as edged, tones as toned, dyes as dyeing, quads as quadded, frames as framed, faces as faced, rooted as rooting, alone as lonely, listed as listing, stops as stopped, sizes_only as only_sizes, hems as hemmed, tips as tipped, tucks as tucked, treads as treading, led as leading_all, used as using, base as based, tints as tinting, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
+    unspace as unspaced
+from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
+
+abbrev pub closes {𝓁} : closes-given {𝓁, _}
+closes = record {
+  loop-n = λ now. closed now.n-iterator ≡ closed now.args.rest.now;
+}
+
+abbrev pub spelled {𝓁} : spelled-given {𝓁, _}
+spelled = record {
+  scan = λ now. spelt now.word.now now.left.now ≡ spelt now.args.word.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub unspace {𝓁} : unspace-given {𝓁, _}
+unspace = record {
+  scan = λ now. unspaced now.left.now ≡ unspaced now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub past {𝓁} : past-given {𝓁, _}
+past = record {
+  scan = λ now. passed now.left.now ≡ passed now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub names {𝓁} : names-given {𝓁, _}
+names = record {
+  scan = λ now. named_as now.word.now now.left.now ≡ named_as now.args.property.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub keep {𝓁} : keep-given {𝓁, _}
+keep = record {
+  loop-left = λ now. now.out ++ kept now.dropping now.left.now ≡ keeps now.args.sheet.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+-- What is left of the tree, with the displays so far, gives what is left of the displays.
+abbrev pub shown {𝓁} : shown-given {𝓁, _}
+shown = record {
+  loop-left = λ now.
+    now.out ++ shows now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ shows now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub sized {𝓁} : sized-given {𝓁, _}
+sized = record {
+  loop-left = λ now.
+    now.out ++ sizing now.args.which now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now now.faces.now now.args.root
+      ≡ sizing now.args.which now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now now.args.fonts.now now.args.root;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub edges {𝓁} : edges-given {𝓁, _}
+edges = record {
+  loop-t = λ now.
+    now.out ++ edged now.t-iterator now.rights.now now.bottoms.now now.lefts.now
+      ≡ edged now.args.top.now now.args.right.now now.args.bottom.now now.args.left.now;
+}
+
+abbrev pub pack {𝓁} : pack-given {𝓁, _}
+pack = record {
+  loop-d = λ now.
+    now.out ++ packed now.d-iterator now.ws.now now.hs.now now.ms.now now.ps.now now.bs.now now.ls.now
+      ≡ packed now.args.shown.now now.args.widths.now now.args.heights.now now.args.margins.now now.args.paddings.now now.args.borders.now now.args.limits.now;
+}
+
+abbrev pub bounds {𝓁} : bounds-given {𝓁, _}
+bounds = record {
+  loop-k = λ now.
+    now.out ++ bounded now.k-iterator now.leasts.now now.mosts.now now.lows.now now.highs.now now.leans.now
+      ≡ bounded now.args.kinds.now now.args.least.now now.args.most.now now.args.low.now now.args.high.now now.args.lean.now;
+}
+
+abbrev pub tones {𝓁} : tones-given {𝓁, _}
+tones = record {
+  loop-left = λ now.
+    now.out ++ toned now.args.author.now now.out now.left.now now.joins.now now.ours.now
+      ≡ toned now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub faces {𝓁} : faces-given {𝓁, _}
+faces = record {
+  loop-left = λ now.
+    now.out ++ faced now.args.ua.now now.args.author.now now.args.tree.now now.out now.left.now now.joins.now now.ours.now now.theirs.now now.args.monos.now now.flags.now
+      ≡ faced now.args.ua.now now.args.author.now now.args.tree.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now now.args.monos.now now.args.monos.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub base {𝓁} : base-given {𝓁, _}
+base = record {
+  scan = λ now. based now.left.now now.sizes.now ≡ based now.args.tree.now now.args.out.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub hems {𝓁} : hems-given {𝓁, _}
+hems = record {
+  loop-left = λ now.
+    now.out ++ hemmed now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ hemmed now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub tips {𝓁} : tips-given {𝓁, _}
+tips = record {
+  loop-left = λ now.
+    now.out ++ tipped now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ tipped now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub tucks {𝓁} : tucks-given {𝓁, _}
+tucks = record {
+  loop-left = λ now.
+    now.out ++ tucked now.args.which now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ tucked now.args.which now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub treads {𝓁} : treads-given {𝓁, _}
+treads = record {
+  loop-left = λ now.
+    now.out ++ treading now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now now.faces.now now.args.root
+      ≡ treading now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now now.args.fonts.now now.args.root;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub led {𝓁} : led-given {𝓁, _}
+led = record {
+  loop-l = λ now. now.out ++ leading_all now.l-iterator now.faces.now ≡ leading_all now.args.all.now now.args.fonts.now;
+}
+
+abbrev pub used {𝓁} : used-given {𝓁, _}
+used = record {
+  loop-k = λ now. now.out ++ using now.k-iterator now.ws.now ≡ using now.args.styles.now now.args.widths.now;
+}
+
+abbrev pub dyes {𝓁} : dyes-given {𝓁, _}
+dyes = record {
+  loop-left = λ now.
+    now.out ++ dyeing now.args.author.now now.out now.left.now now.joins.now now.ours.now now.tints.now now.args.bare
+      ≡ dyeing now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.colors.now now.args.bare;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub quads {𝓁} : quads-given {𝓁, _}
+quads = record {
+  loop-t = λ now.
+    now.out ++ quadded now.t-iterator now.rights.now now.bottoms.now now.lefts.now
+      ≡ quadded now.args.top.now now.args.right.now now.args.bottom.now now.args.left.now;
+}
+
+abbrev pub frames {𝓁} : frames-given {𝓁, _}
+frames = record {
+  loop-b = λ now. now.out ++ framed now.b-iterator ≡ framed now.args.boxes.now;
+}
+
+abbrev pub tints {𝓁} : tints-given {𝓁, _}
+tints = record {
+  loop-d = λ now. now.out ++ tinting now.d-iterator ≡ tinting now.args.all.now;
+}
+
+abbrev pub rooted {𝓁} : rooted-given {𝓁, _}
+rooted = record {
+  scan = λ now. rooting now.left.now now.sizes.now ≡ rooting now.args.tree.now now.args.out.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub alone {𝓁} : alone-given {𝓁, _}
+alone = record {
+  scan = λ now. lonely now.word.now now.left.now ≡ lonely now.args.word.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub listed {𝓁} : listed-given {𝓁, _}
+listed = record {
+  scan = λ now. listing now.s now.left.now ≡ listing 0 now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub stops {𝓁} : stops-given {𝓁, _}
+stops = record {
+  loop-n = λ now. stopped now.n-iterator ≡ stopped now.args.rest.now;
+}
+
+abbrev pub sizes_only {𝓁} : sizes_only-given {𝓁, _}
+sizes_only = record {
+  loop-f = λ now. now.out ++ only_sizes now.f-iterator ≡ only_sizes now.args.all.now;
+}

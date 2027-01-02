@@ -1,0 +1,475 @@
+-- Selectors: reading them from a rule's pieces, and finding the elements that they match.
+--
+-- `compile` reads a selector list, following Selectors Level 4's grammar, into parts:
+--
+--   Tag, the name, Done                      `div`
+--   Any                                      `*`
+--   Id, "id", Op 61, the value, Done         `#x`, which is `[id=x]` with more weight
+--   Class, "class", Op 126, the word, Done   `.x`, which is `[class~=x]`
+--   Attr, the name, Op o, the value, Done    `[a]` has o = 0, and `[a=b]`, `[a~=b]`, `[a|=b]`,
+--                                            `[a^=b]`, `[a$=b]`, `[a*=b]` the first character
+--   Pseudo, the name, Done                   `:root`
+--   Descendant, Child, Next, Later           ` `, `>`, `+`, `~` between compound selectors
+--   Or                                       `,` between selectors
+--   Bad                                      the list isn't one, and matches nothing
+--
+-- `matches` takes a tree from `tree::build` with its links from `dom::links`, and says for each
+-- event whether it starts an element that the list matches. It goes through a selector from
+-- the left, one compound selector at a time: `walk` marks each element that ends a match of
+-- the selector so far, from the marks for the compound before and what relates the two.
+--
+-- What isn't here: namespaces, pseudo-elements, pseudo-classes that take arguments, the `i`
+-- and `s` flags of attribute selectors, and the attributes whose values HTML compares without
+-- case. `:root` is any element with no parent. `:hover`, `:active`, `:focus`, `:visited` and
+-- `:target` are read and match nothing, and a pseudo-class that isn't known makes the list bad.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.Bool use eqb, leb
+from native.List use drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use lower
+from Rattle.css.types use
+    Name, Char, IdentEnd, HashId, HashEnd, Delim, Space, Colon, Comma, OpenSquare, CloseSquare, Str, StrEnd, Piece
+from Rattle.tokenizer.types use StartTag, Attribute, Letter, Value, TagDone, Event
+from Rattle.tokenizer.types use Name as TagName
+from Rattle.selector.types use
+    Or, Descendant, Child, Next, Later, Any, Tag, Id, Class, Attr, Pseudo, Ch, Op, Done, Bad, Part
+
+-- What a piece is to a selector: 1 whitespace, 2 the start of a name, 3 a character, 4 the end
+-- of an identifier, 5 and 6 the ends of a `#` that can be an id, 7 a single character, 8 `:`,
+-- 9 `,`, 10 `[`, 11 `]`, 12 and 13 the ends of a string, and 0 anything else.
+abbrev pub kind : Piece → ℕ
+kind Space = 1
+kind Name = 2
+kind (Char _) = 3
+kind IdentEnd = 4
+kind HashId = 5
+kind HashEnd = 6
+kind (Delim _) = 7
+kind Colon = 8
+kind Comma = 9
+kind OpenSquare = 10
+kind CloseSquare = 11
+kind Str = 12
+kind StrEnd = 13
+kind _ = 0
+
+abbrev pub letter : Piece → ℕ
+letter (Char c) = c
+letter (Delim c) = c
+letter _ = 0
+
+-- Whether whitespace is followed by the end, `,`, `>`, `+` or `~`, so that it says nothing.
+abbrev pub joins : List Piece → Bool
+joins [] = true
+joins (p ∷ rest) =
+  cond (eqb (kind p) 1) (joins rest)
+    (cond (eqb (kind p) 9) true
+      (cond (eqb (kind p) 7)
+        (cond (eqb (letter p) 62) true (cond (eqb (letter p) 43) true (eqb (letter p) 126)))
+        false))
+
+-- A step: the next mode, and the parts to add. The modes are 0 before a compound selector,
+-- 1 in one, 2 in a type's name, 3 in an id, 4 after `.`, 5 in a class, 6 after `[`, 7 in an
+-- attribute's name, 8 after it, 9 before `=`, 10 before a value, 11 in a value that is a name,
+-- 12 in one that is a string, 13 after a value, 14 after `:`, 15 in a pseudo-class's name and
+-- 99 in a list that is bad.
+abbrev pub Moved : Type 0
+Moved = ℕ × List Part
+
+abbrev pub fail : Moved
+fail = (99, Bad ∷ [])
+
+abbrev pub subclass : Piece → Moved
+subclass p =
+  cond (eqb (kind p) 5) (3, Id ∷ Ch 105 ∷ Ch 100 ∷ Op 61 ∷ [])
+    (cond (eqb (kind p) 7) (cond (eqb (letter p) 46) (4, []) fail)
+      (cond (eqb (kind p) 10) (6, [])
+        (cond (eqb (kind p) 8) (14, []) fail)))
+
+abbrev pub start : Piece → Moved
+start p =
+  cond (eqb (kind p) 1) (0, [])
+    (cond (eqb (kind p) 2) (2, Tag ∷ [])
+      (cond (cond (eqb (kind p) 7) (eqb (letter p) 42) false) (1, Any ∷ []) (subclass p)))
+
+abbrev pub inside : Piece → List Piece → Moved
+inside p rest =
+  cond (eqb (kind p) 1) (cond (joins rest) (1, []) (0, Descendant ∷ []))
+    (cond (eqb (kind p) 9) (0, Or ∷ [])
+      (cond (cond (eqb (kind p) 7) (eqb (letter p) 62) false) (0, Child ∷ [])
+        (cond (cond (eqb (kind p) 7) (eqb (letter p) 43) false) (0, Next ∷ [])
+          (cond (cond (eqb (kind p) 7) (eqb (letter p) 126) false) (0, Later ∷ []) (subclass p)))))
+
+-- The mode after the piece that ends a run of characters, or 0 if the piece can't end it.
+abbrev pub ends : ℕ → ℕ → ℕ
+ends mode k =
+  cond (eqb k 4)
+    (cond (eqb mode 2) 1 (cond (eqb mode 5) 1 (cond (eqb mode 15) 1
+      (cond (eqb mode 7) 8 (cond (eqb mode 11) 13 0)))))
+    (cond (eqb k 6) (cond (eqb mode 3) 1 0)
+      (cond (eqb k 13) (cond (eqb mode 12) 13 0) 0))
+
+-- The names of types, attributes and pseudo-classes are held in lower case.
+abbrev pub folded : ℕ → ℕ → ℕ
+folded mode c = cond (eqb mode 2) (lower c) (cond (eqb mode 7) (lower c) (cond (eqb mode 15) (lower c) c))
+
+abbrev pub chars : ℕ → Piece → Moved
+chars mode p =
+  cond (eqb (kind p) 3) (mode, Ch (folded mode (letter p)) ∷ [])
+    (cond (eqb (ends mode (kind p)) 0) fail
+      (cond (eqb (ends mode (kind p)) 1) (1, Done ∷ []) (ends mode (kind p), [])))
+
+abbrev pub dotted : Piece → Moved
+dotted p =
+  cond (eqb (kind p) 2) (5, Class ∷ Ch 99 ∷ Ch 108 ∷ Ch 97 ∷ Ch 115 ∷ Ch 115 ∷ Op 126 ∷ []) fail
+
+abbrev pub bracket : Piece → Moved
+bracket p = cond (eqb (kind p) 1) (6, []) (cond (eqb (kind p) 2) (7, Attr ∷ []) fail)
+
+abbrev pub is_operator : ℕ → Bool
+is_operator c =
+  cond (eqb c 126) true (cond (eqb c 124) true (cond (eqb c 94) true (cond (eqb c 36) true (eqb c 42))))
+
+abbrev pub named : Piece → Moved
+named p =
+  cond (eqb (kind p) 1) (8, [])
+    (cond (eqb (kind p) 11) (1, Op 0 ∷ Done ∷ [])
+      (cond (eqb (kind p) 7)
+        (cond (eqb (letter p) 61) (10, Op 61 ∷ [])
+          (cond (is_operator (letter p)) (9, Op (letter p) ∷ []) fail))
+        fail))
+
+abbrev pub equals : Piece → Moved
+equals p = cond (cond (eqb (kind p) 7) (eqb (letter p) 61) false) (10, []) fail
+
+abbrev pub valued : Piece → Moved
+valued p =
+  cond (eqb (kind p) 1) (10, []) (cond (eqb (kind p) 2) (11, []) (cond (eqb (kind p) 12) (12, []) fail))
+
+abbrev pub closed : Piece → Moved
+closed p = cond (eqb (kind p) 1) (13, []) (cond (eqb (kind p) 11) (1, Done ∷ []) fail)
+
+abbrev pub colon : Piece → Moved
+colon p = cond (eqb (kind p) 2) (15, Pseudo ∷ []) fail
+
+abbrev pub step : ℕ → Piece → List Piece → Moved
+step mode p rest =
+  cond (eqb mode 0) (start p)
+    (cond (eqb mode 1) (inside p rest)
+      (cond (eqb mode 4) (dotted p)
+        (cond (eqb mode 6) (bracket p)
+          (cond (eqb mode 8) (named p)
+            (cond (eqb mode 9) (equals p)
+              (cond (eqb mode 10) (valued p)
+                (cond (eqb mode 13) (closed p)
+                  (cond (eqb mode 14) (colon p)
+                    (cond (eqb mode 99) (99, []) (chars mode p))))))))))
+
+-- A list that stops anywhere but in a compound selector is bad.
+abbrev pub finish : ℕ → List Part
+finish mode = cond (eqb mode 1) [] (cond (eqb mode 99) [] (Bad ∷ []))
+
+abbrev pub run : ℕ → List Piece → List Part
+run mode [] = finish mode
+run mode (p ∷ rest) = (step mode p rest).1 ++ run (step mode p rest).0 rest
+
+abbrev pub compile : List Piece → List Part
+compile = run 0
+
+-- Matching.
+
+-- What a part is: 1 `,`, 2 to 5 what stands between compound selectors, 6 `*`, 7 to 11 the
+-- start of a simple selector, 12 a character, 13 an operator, 14 the end and 15 a bad list.
+abbrev pub sort : Part → ℕ
+sort Or = 1
+sort Descendant = 2
+sort Child = 3
+sort Next = 4
+sort Later = 5
+sort Any = 6
+sort Tag = 7
+sort Id = 8
+sort Class = 9
+sort Attr = 10
+sort Pseudo = 11
+sort (Ch _) = 12
+sort (Op _) = 13
+sort Done = 14
+sort Bad = 15
+
+-- No character: more than any code point.
+abbrev pub none : ℕ
+none = 4294967295
+
+-- A part's character, or `none`.
+abbrev pub ch : Part → ℕ
+ch (Ch c) = c
+ch _ = none
+
+abbrev pub operator : Part → ℕ
+operator (Op o) = o
+operator _ = 0
+
+-- An event's character when it is of the wanted kind, or `none`. The kinds are 0 an element's
+-- name, 1 an attribute's name and 2 its value.
+abbrev pub code : ℕ → Event → ℕ
+code k (TagName c) = cond (eqb k 0) c none
+code k (Letter c) = cond (eqb k 1) c none
+code k (Value c) = cond (eqb k 2) c none
+code k _ = none
+
+abbrev pub first_ch : List Part → ℕ
+first_ch [] = none
+first_ch (p ∷ _) = ch p
+
+abbrev pub first_code : ℕ → List Event → ℕ
+first_code k [] = none
+first_code k (e ∷ _) = code k e
+
+abbrev pub is_space : ℕ → Bool
+is_space c = cond (eqb c 32) true (cond (eqb c 9) true (cond (eqb c 10) true (cond (eqb c 12) true (eqb c 13))))
+
+-- What must follow a word: 4294967294 is anything, 4294967293 is whitespace or the end, and
+-- otherwise the character itself, so that `none` is the end.
+abbrev pub meets : ℕ → ℕ → Bool
+meets need b =
+  cond (eqb need 4294967294) true
+    (cond (eqb b need) true
+      (cond (eqb need 4294967293) (cond (eqb b none) true (is_space b)) false))
+
+-- Whether the text starts with the word's characters, and what follows them is what must.
+abbrev pub prefix : ℕ → ℕ → List Part → List Event → Bool
+prefix k need [] text = meets need (first_code k text)
+prefix k need (w ∷ word) [] = cond (eqb (ch w) none) (meets need none) false
+prefix k need (w ∷ word) (e ∷ text) =
+  cond (eqb (ch w) none) (meets need (code k e))
+    (cond (eqb (code k e) (ch w)) (prefix k need word text) false)
+
+-- Whether the word is somewhere in the text, with what must follow it.
+abbrev pub within : ℕ → ℕ → List Part → List Event → Bool
+within k need word [] = prefix k need word []
+within k need word (e ∷ text) =
+  cond (prefix k need word (e ∷ text)) true
+    (cond (eqb (code k e) none) false (within k need word text))
+
+-- Whether the word is one of the text's words, which whitespace separates.
+abbrev pub words : ℕ → List Part → Bool → List Event → Bool
+words k word fresh [] = cond fresh (prefix k 4294967293 word []) false
+words k word fresh (e ∷ text) =
+  cond (cond fresh (prefix k 4294967293 word (e ∷ text)) false) true
+    (cond (eqb (code k e) none) false (words k word (is_space (code k e)) text))
+
+-- Whether a word has no whitespace.
+abbrev pub plain : List Part → Bool
+plain [] = true
+plain (w ∷ word) = cond (eqb (ch w) none) true (cond (is_space (ch w)) false (plain word))
+
+-- Whether an attribute's value is what the operator and the word ask for.
+abbrev pub fits : ℕ → List Part → List Event → Bool
+fits o word values =
+  cond (eqb o 0) true
+    (cond (eqb o 61) (prefix 2 none word values)
+      (cond (eqb o 124) (cond (prefix 2 none word values) true (prefix 2 45 word values))
+        (cond (eqb (first_ch word) none) false
+          (cond (eqb o 94) (prefix 2 4294967294 word values)
+            (cond (eqb o 42) (within 2 4294967294 word values)
+              (cond (eqb o 36) (within 2 none word values)
+                (cond (eqb o 126) (cond (plain word) (words 2 word true values) false) false)))))))
+
+abbrev pub is_start : Event → Bool
+is_start StartTag = true
+is_start _ = false
+
+abbrev pub is_done : Event → Bool
+is_done TagDone = true
+is_done _ = false
+
+abbrev pub is_attribute : Event → Bool
+is_attribute Attribute = true
+is_attribute _ = false
+
+-- An element's events from its first attribute of the name, or nothing.
+abbrev pub attribute : List Part → List Event → List Event
+attribute name [] = []
+attribute name (e ∷ rest) =
+  cond (is_done e) []
+    (cond (cond (is_attribute e) (prefix 1 none name rest) false) (e ∷ rest) (attribute name rest))
+
+-- What follows the characters of a kind.
+abbrev pub past : ℕ → List Event → List Event
+past k [] = []
+past k (e ∷ rest) = cond (eqb (code k e) none) (e ∷ rest) (past k rest)
+
+-- What follows a word's characters.
+abbrev pub skip : List Part → List Part
+skip [] = []
+skip (w ∷ word) = cond (eqb (ch w) none) (w ∷ word) (skip word)
+
+abbrev pub measured : List Part → List Event → Bool
+measured [] after = false
+measured (o ∷ word) after = fits (operator o) word (past 1 after)
+
+abbrev pub found : List Part → List Event → Bool
+found rest [] = false
+found rest (_ ∷ after) = measured (skip rest) after
+
+-- Whether an element has the attribute that the parts name, with the value they ask for.
+abbrev pub held : List Part → List Event → Bool
+held rest element = found rest (attribute rest element)
+
+abbrev pub spelled : List ℕ → List Part → Bool
+spelled [] rest = eqb (first_ch rest) none
+spelled (w ∷ word) [] = false
+spelled (w ∷ word) (p ∷ rest) = cond (eqb (ch p) w) (spelled word rest) false
+
+abbrev pub root_word : List ℕ
+root_word = (114 ∷ 111 ∷ 111 ∷ 116 ∷ [])
+
+abbrev pub first_child_word : List ℕ
+first_child_word = (102 ∷ 105 ∷ 114 ∷ 115 ∷ 116 ∷ 45 ∷ 99 ∷ 104 ∷ 105 ∷ 108 ∷ 100 ∷ [])
+
+abbrev pub hover_word : List ℕ
+hover_word = (104 ∷ 111 ∷ 118 ∷ 101 ∷ 114 ∷ [])
+
+abbrev pub active_word : List ℕ
+active_word = (97 ∷ 99 ∷ 116 ∷ 105 ∷ 118 ∷ 101 ∷ [])
+
+abbrev pub focus_word : List ℕ
+focus_word = (102 ∷ 111 ∷ 99 ∷ 117 ∷ 115 ∷ [])
+
+abbrev pub visited_word : List ℕ
+visited_word = (118 ∷ 105 ∷ 115 ∷ 105 ∷ 116 ∷ 101 ∷ 100 ∷ [])
+
+abbrev pub target_word : List ℕ
+target_word = (116 ∷ 97 ∷ 114 ∷ 103 ∷ 101 ∷ 116 ∷ [])
+
+-- A pseudo-class: 1 `:root`, 2 `:first-child`, 3 one that matches nothing here, 0 not known.
+abbrev pub pseudo : List Part → ℕ
+pseudo rest =
+  cond (spelled root_word rest) 1
+    (cond (spelled first_child_word rest) 2
+      (cond (spelled hover_word rest) 3
+        (cond (spelled active_word rest) 3
+          (cond (spelled focus_word rest) 3
+            (cond (spelled visited_word rest) 3
+              (cond (spelled target_word rest) 3 0))))))
+
+abbrev pub Link : Type 0
+Link = ℕ × ℕ
+
+abbrev pub classed : ℕ → Link → Bool
+classed k link = cond (eqb k 1) (eqb link.0 0) (cond (eqb k 2) (eqb link.1 0) false)
+
+-- Whether an element, with its link, is what a simple selector asks for.
+abbrev pub simple : Part → List Part → List Event → Link → Bool
+simple p rest element link =
+  cond (eqb (sort p) 7) (prefix 0 none rest element)
+    (cond (eqb (sort p) 11) (classed (pseudo rest) link) (held rest element))
+
+-- A step through a compound selector: whether the element passes this part, and the mode
+-- after it. The modes are 0 before a simple selector, 1 in one, and 2 after the compound.
+abbrev pub weigh : ℕ → Part → List Part → List Event → Link → Bool × ℕ
+weigh mode p rest element link =
+  cond (eqb mode 2) (true, 2)
+    (cond (eqb mode 1) (true, cond (eqb (sort p) 14) 0 1)
+      (cond (leb (sort p) 5) (true, 2)
+        (cond (leb (sort p) 6) (true, 0)
+          (cond (leb (sort p) 11) (simple p rest element link, 1) (true, 0)))))
+
+abbrev pub weighed : Bool → ℕ → List Part → List Event → Link → Bool
+weighed ok mode [] element link = ok
+weighed ok mode (p ∷ rest) element link =
+  weighed (cond ok (weigh mode p rest element link).0 false) (weigh mode p rest element link).1 rest element link
+
+-- Whether an element is what every simple selector of the compound selector asks for.
+abbrev pub whole : List Part → List Event → Link → Bool
+whole compound element link = weighed true 0 compound element link
+
+abbrev pub head : List Bool → Bool
+head [] = false
+head (b ∷ _) = b
+
+-- The mark of the element with an id, which is one more than its index.
+abbrev pub at : List Bool → ℕ → Bool
+at marks id = cond (eqb id 0) false (head (drop (id - 1) marks))
+
+-- Whether an element is placed as the combinator asks: after a match of the selector so far.
+-- `seen` says the same of each element before this one, which is how a match far up the
+-- ancestors, or far back among the siblings, is found.
+abbrev pub spot : ℕ → List Bool → List Bool → Link → Bool
+spot comb prev seen link =
+  cond (eqb comb 0) true
+    (cond (eqb comb 2) (cond (at prev link.0) true (at seen link.0))
+      (cond (eqb comb 3) (at prev link.0)
+        (cond (eqb comb 4) (at prev link.1)
+          (cond (eqb comb 5) (cond (at prev link.1) true (at seen link.1)) false))))
+
+abbrev pub first_link : List Link → Link
+first_link [] = (0, 0)
+first_link (l ∷ _) = l
+
+abbrev pub near : ℕ → List Bool → List Bool → Event → List Link → Bool
+near comb prev seen e links = cond (is_start e) (spot comb prev seen (first_link links)) false
+
+-- For each event, whether it starts an element that ends a match of the selector so far.
+abbrev pub walk : ℕ → List Part → List Bool → List Bool → List Event → List Link → List Bool
+walk comb compound prev seen [] links = []
+walk comb compound prev seen (e ∷ rest) links =
+  cond (near comb prev seen e links) (whole compound rest (first_link links)) false
+    ∷ walk comb compound prev (seen ++ (near comb prev seen e links ∷ [])) rest (drop 1 links)
+
+abbrev pub either : List Bool → List Bool → List Bool
+either [] b = []
+either (x ∷ a) b = cond x true (head b) ∷ either a (drop 1 b)
+
+abbrev pub falses : List Event → List Bool
+falses [] = []
+falses (_ ∷ rest) = false ∷ falses rest
+
+-- Whether a list is bad, or has a pseudo-class that isn't known.
+abbrev pub bad : List Part → Bool
+bad [] = false
+bad (p ∷ rest) =
+  cond (eqb (sort p) 15) true (cond (cond (eqb (sort p) 11) (eqb (pseudo rest) 0) false) true (bad rest))
+
+abbrev pub starts : Bool → Part → Bool
+starts fresh p = cond fresh (leb 6 (sort p)) false
+
+-- Through a list's parts: `total` marks the matches of the selectors before this one, `cur`
+-- those of this selector so far, `comb` is what stands before the next compound selector, and
+-- `fresh` says that it is yet to come.
+abbrev pub go : List Event → List Link → List Bool → List Bool → ℕ → Bool → List Part → List Bool
+go tree links total cur comb fresh [] = either total cur
+go tree links total cur comb fresh (p ∷ rest) =
+  go tree links
+    (cond (eqb (sort p) 1) (either total (cond (starts fresh p) (walk comb (p ∷ rest) cur [] tree links) cur)) total)
+    (cond (starts fresh p) (walk comb (p ∷ rest) cur [] tree links) cur)
+    (cond (eqb (sort p) 1) 0 (cond (leb (sort p) 5) (sort p) comb))
+    (cond (eqb (sort p) 1) true (cond (leb (sort p) 5) true (cond (starts fresh p) false fresh)))
+    rest
+
+-- For each event of a tree, whether it starts an element that the selector list matches.
+abbrev pub matches : List Event → List Link → List Part → List Bool
+matches tree links program =
+  cond (bad program) (falses tree) (go tree links (falses tree) [] 0 true program)
+
+-- Through the first selector of a list, as `go` goes through them all. `over` says that the
+-- selector has ended.
+abbrev pub lone : List Event → List Link → List Bool → ℕ → Bool → Bool → List Part → List Bool
+lone tree links cur comb fresh over [] = either (falses tree) cur
+lone tree links cur comb fresh over (p ∷ rest) =
+  cond over (lone tree links cur comb fresh true rest)
+    (lone tree links
+      (cond (starts fresh p) (walk comb (p ∷ rest) cur [] tree links) cur)
+      (cond (eqb (sort p) 1) comb (cond (leb (sort p) 5) (sort p) comb))
+      (cond (eqb (sort p) 1) (cond (starts fresh p) false fresh) (cond (leb (sort p) 5) true (cond (starts fresh p) false fresh)))
+      (eqb (sort p) 1)
+      rest)
+
+-- For each event of a tree, whether it starts an element that the list's first selector matches.
+abbrev pub first : List Event → List Link → List Part → List Bool
+first tree links program = lone tree links [] 0 true false program

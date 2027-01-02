@@ -1,0 +1,21 @@
+-- "Escaping a string" of the HTML Standard, section 13.3, on UTF-8 bytes, but for U+00A0:
+-- a no-break space is left as it is, which parses back to the same text.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+
+-- &amp; &lt; &gt; &quot;
+abbrev pub escape_byte : ℕ → List ℕ
+escape_byte c =
+  cond (eqb c 38) (38 ∷ 97 ∷ 109 ∷ 112 ∷ 59 ∷ [])
+    (cond (eqb c 60) (38 ∷ 108 ∷ 116 ∷ 59 ∷ [])
+      (cond (eqb c 62) (38 ∷ 103 ∷ 116 ∷ 59 ∷ [])
+        (cond (eqb c 34) (38 ∷ 113 ∷ 117 ∷ 111 ∷ 116 ∷ 59 ∷ []) (c ∷ []))))
+
+abbrev pub escape : List ℕ → List ℕ
+escape [] = []
+escape (c ∷ rest) = escape_byte c ++ escape rest

@@ -1,0 +1,171 @@
+//! Reads an HTML document from its input and writes a picture of it, 800 pixels by 600.
+//!
+//! It runs the proved crates in a row: UTF-8 decoding, newline normalization, the tokenizer, tree
+//! construction, the CSS tokenizer and parser on the text of the document's `style` elements
+//! and on its `style` attributes,
+//! computed style, layout of blocks and lines of text, the display list and the raster. What is proved of this file
+//! itself is that it can't crash or touch memory that isn't its own. That it finds the style
+//! sheets and writes the image in the form below is tested, not proved.
+//!
+//! The picture is a binary PPM: `P6`, the size, `255`, then red, green and blue of each pixel.
+//! The backgrounds and borders of blocks are painted, and text in its color in the engine's one font.
+
+#![targets("x86_64-linux")]
+
+use std::io::{self, Errno};
+use tokenizer::Event;
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+
+/// The picture's size in pixels.
+const WIDTH: u32 = 800;
+const HEIGHT: u32 = 600;
+
+/// crates/style/ua.css, which tests/picture_paints.py checks letter by letter.
+const UA: &[u8] = b"/* The display, margins and paddings of HTML's elements, after the HTML standard's section 15, \"Rendering\". */\narea, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script, style, template, title { display: none }\n[hidden] { display: none }\nhtml, body, address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p,\nplaintext, pre, search, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul,\ndetails, summary, fieldset { display: block }\nli { display: list-item }\ntable { display: table }\ncaption { display: table-caption }\ncolgroup { display: table-column-group }\ncol { display: table-column }\nthead { display: table-header-group }\ntbody { display: table-row-group }\ntfoot { display: table-footer-group }\ntr { display: table-row }\ntd, th { display: table-cell }\ninput, select, button, textarea { display: inline-block }\nbody { margin: 8px }\np, blockquote, figure, dl, ol, ul, menu, dir { margin-top: 1em; margin-bottom: 1em }\nblockquote, figure { margin-left: 40px; margin-right: 40px }\ndd { margin-left: 40px }\nol, ul, menu, dir { padding-left: 40px }\ndir dir, dir dl, dir menu, dir ol, dir ul, dl dir, dl dl, dl menu, dl ol, dl ul, menu dir, menu dl, menu menu, menu\nol, menu ul, ol dir, ol dl, ol menu, ol ol, ol ul, ul dir, ul dl, ul menu, ul ol, ul ul { margin-top: 0; margin-bottom: 0 }\nh1 { font-size: 2em; margin-top: .67em; margin-bottom: .67em }\nh2 { font-size: 1.5em; margin-top: .83em; margin-bottom: .83em }\nh3 { font-size: 1.17em; margin-top: 1em; margin-bottom: 1em }\nh4 { margin-top: 1.33em; margin-bottom: 1.33em }\nh5 { font-size: .83em; margin-top: 1.67em; margin-bottom: 1.67em }\nh6 { font-size: .67em; margin-top: 2.33em; margin-bottom: 2.33em }\npre, listing, plaintext, xmp { white-space: pre }\ntextarea { white-space: pre-wrap }\nnobr { white-space: nowrap }\npre, listing, plaintext, xmp, tt, code, kbd, samp { font-family: monospace }\npre, listing, plaintext, xmp { margin-top: 1em; margin-bottom: 1em }\n";
+
+/// How far a tag's name has got in spelling `style`: 0 to 5, or 9 once it can't.
+#[total]
+fn spell(so_far: u8, c: u32) -> u8 {
+    if so_far == 0 && c == 115 {
+        1
+    } else if so_far == 1 && c == 116 {
+        2
+    } else if so_far == 2 && c == 121 {
+        3
+    } else if so_far == 3 && c == 108 {
+        4
+    } else if so_far == 4 && c == 101 {
+        5
+    } else {
+        9
+    }
+}
+
+/// The text of a tree's `style` elements, one after another.
+#[total]
+fn sheets(tree: &[Event]) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut so_far: u8 = 0;
+    let mut inside = false;
+    for &e in tree {
+        match e {
+            Event::StartTag => {
+                so_far = 0;
+                inside = false;
+            }
+            Event::Name(c) => so_far = spell(so_far, c),
+            Event::TagDone => inside = so_far == 5,
+            Event::EndTag => {
+                if inside {
+                    out.push(10);
+                }
+                inside = false;
+            }
+            Event::Text(c) => {
+                if inside {
+                    out.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A number in decimal digits.
+#[total]
+fn decimal(n: u32, out: &mut Vec<u8>) {
+    if n >= 1000 {
+        out.push((48 + n / 1000 % 10) as u8);
+    }
+    if n >= 100 {
+        out.push((48 + n / 100 % 10) as u8);
+    }
+    if n >= 10 {
+        out.push((48 + n / 10 % 10) as u8);
+    }
+    out.push((48 + n % 10) as u8);
+}
+
+/// The picture of a document.
+#[total]
+fn picture(bytes: &[u8]) -> Vec<u8> {
+    let text = input::normalize(utf8::decode(bytes).as_slice());
+    let events = tokenizer::tokenize(text.as_slice());
+    let events = tree::unbroken(events.as_slice());
+    let whole = implied::fill(events.as_slice());
+    let tree = tree::build(whole.as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(utf8::decode(UA).as_slice()).as_slice());
+    let mut author = sheet::parse(css::tokenize(sheets(tree.as_slice()).as_slice()).as_slice());
+    author.extend_from_slice(cascade::inline(tree.as_slice()).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout::layout((WIDTH * 64, HEIGHT * 64), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    let colors = style::colors(tree.as_slice(), links.as_slice(), author.as_slice());
+    let backgrounds = style::backgrounds(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice());
+    let top = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 1);
+    let right = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 2);
+    let bottom = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 3);
+    let left = style::hues(tree.as_slice(), links.as_slice(), author.as_slice(), colors.as_slice(), 4);
+    let dyes = style::quads(top.as_slice(), right.as_slice(), bottom.as_slice(), left.as_slice());
+    let widths = style::frames(boxes.as_slice());
+    // The canvas takes the root's background, or the body's, and covers the window.
+    let shown = style::display(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let behind = canvas::color(tree.as_slice(), backgrounds.as_slice(), shown.as_slice());
+    let grounds = canvas::cleared(tree.as_slice(), backgrounds.as_slice(), shown.as_slice());
+    let mut fills = Vec::new();
+    fills.push((0, 0, WIDTH * 64, HEIGHT * 64, behind));
+    fills.extend_from_slice(paint::list(rects.as_slice(), grounds.as_slice(), widths.as_slice(), dyes.as_slice()).as_slice());
+    // The boxes of the elements in the lines come after every block's.
+    let inline = layout::inline_boxes((WIDTH * 64, HEIGHT * 64), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    fills.extend_from_slice(paint::pieces(inline.as_slice(), grounds.as_slice(), widths.as_slice(), dyes.as_slice()).as_slice());
+    let marks = paint::marks(tree.as_slice(), rects.as_slice(), colors.as_slice());
+    let pixels = paint::draw(WIDTH, HEIGHT, fills.as_slice(), marks.as_slice());
+    let mut out = Vec::new();
+    out.extend_from_slice(b"P6\n");
+    decimal(WIDTH, &mut out);
+    out.push(b' ');
+    decimal(HEIGHT, &mut out);
+    out.extend_from_slice(b"\n255\n");
+    out.extend_from_slice(pixels.as_slice());
+    out
+}
+
+#[partial]
+#[unconfined]
+fn read_all() -> Result<Vec<u8>, Errno> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = io::read(INPUT, &mut buffer)?;
+        if count == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(buffer.split_at(count).0);
+    }
+}
+
+#[partial]
+#[unconfined]
+fn write_all(mut bytes: &[u8]) -> Result<(), Errno> {
+    while bytes.len() > 0 {
+        let written = io::write(OUTPUT, bytes)?;
+        bytes = bytes.split_at(written).1;
+    }
+    Ok(())
+}
+
+#[partial]
+#[unconfined]
+fn main() -> u8 {
+    let Ok(bytes) = read_all() else { return 1 };
+    match write_all(picture(bytes.as_slice()).as_slice()) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}

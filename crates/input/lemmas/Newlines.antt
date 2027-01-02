@@ -1,0 +1,42 @@
+-- No CR is left, text without one is kept as it is, and a pair counts once.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+from Rattle.input.specs use normalize, normalize_from, written
+
+abbrev pub NoCR : List ℕ → Type 0
+NoCR [] = Unit {0}
+NoCR (c ∷ rest) = (c ≢ 13) × NoCR rest
+
+pub no-cr-append : (xs ys : List ℕ) → NoCR xs → NoCR ys → NoCR (xs ++ ys)
+no-cr-append [] ys _ q = q
+no-cr-append (x ∷ xs) ys (a, p) q = (a, no-cr-append xs ys p q)
+
+pub written-no-cr : (after : Bool) (c : ℕ) → NoCR (written after c)
+written-no-cr after c = go (eqb c 13) (eqb c 10) after refl
+  where
+    go : (cr lf skip : Bool) → eqb c 13 ≡ cr
+      → NoCR (cond cr (10 ∷ []) (cond lf (cond skip [] (10 ∷ [])) (c ∷ [])))
+    go true _ _ _ = (omega, tt)
+    go false true true _ = tt
+    go false true false _ = (omega, tt)
+    go false false _ other = (grind only (other), tt)
+
+pub from-no-cr : (after : Bool) (text : List ℕ) → NoCR (normalize_from after text)
+from-no-cr _ [] = tt
+from-no-cr after (c ∷ rest) =
+  no-cr-append (written after c) (normalize_from (eqb c 13) rest) (written-no-cr after c) (from-no-cr (eqb c 13) rest)
+
+pub normalize-no-cr : (text : List ℕ) → NoCR (normalize text)
+normalize-no-cr = from-no-cr false
+
+pub kept : (text : List ℕ) → NoCR text → normalize text ≡ text
+kept [] _ = refl
+kept (c ∷ rest) (other, others) = grind only (other, kept rest others)
+
+pub pair : (rest : List ℕ) → normalize (13 ∷ 10 ∷ rest) ≡ 10 ∷ normalize rest
+pair rest = refl

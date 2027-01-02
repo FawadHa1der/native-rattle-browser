@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌
+from Rattle.layout.crate.given use ahead-given, align-given, boxed-given, cells-given, flow-given, gather-given, hollow-given, inlines-given, items-given, lag-given, mated-given, reach-given, resolve-given, shifted-given, told-given, worded-given
+from Rattle.layout.specs use ahead as aheads, align as aligned, boxed as boxeds, cells as celled, flow as flowed, gather as gathers, hollow as hollows, inlines as inlined, items as itemed, lag as lags, mated as mates, reach as reaches, resolve as resolves, run, shifted as shifts, told as tolds, worded as wordeds
+from RattleGenerated.Prelude use length, true, [], ◌++◌, ◌≡◌
+
+abbrev pub reach {𝓁} : reach-given {𝓁, _}
+reach = record {
+  scan = λ now.
+    reaches now.left.now now.styles.now now.sizes.now now.folds.now now.args.cw now.at now.args.from now.args.t
+      ≡ reaches now.args.rest.now now.args.boxes.now now.args.fonts.now now.args.modes.now now.args.cw now.args.s now.args.from now.args.t;
+  scan-measure = λ now. length now.left;
+}
+
+-- What is left of the tree, with the elements that are open, gives what is left of the rectangles.
+abbrev pub flow {𝓁} : flow-given {𝓁, _}
+flow = record {
+  loop-left = λ now.
+    (now.out ++ run (now.args.width, now.args.height) now.id now.stack now.pen now.edge now.left.now now.styles.now now.sizes.now now.heights.now now.folds.now now.args.fonts.now now.args.leads.now
+      ≡ flowed now.args.width now.args.height now.args.tree.now now.args.boxes.now now.args.fonts.now now.args.leads.now now.args.modes.now)
+    × (now.id + length now.left.now ≡ length now.args.tree.now);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub ahead {𝓁} : ahead-given {𝓁, _}
+ahead = record {
+  scan = λ now. aheads now.left.now ≡ aheads now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub align {𝓁} : align-given {𝓁, _}
+align = record {
+  loop-left = λ now. now.out ++ aligned now.left.now now.sizes.now ≡ aligned now.args.all.now now.args.fonts.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub worded {𝓁} : worded-given {𝓁, _}
+worded = record {
+  scan = λ now. wordeds now.left.now now.args.m ≡ wordeds now.args.rest.now now.args.m;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub hollow {𝓁} : hollow-given {𝓁, _}
+hollow = record {
+  scan = λ now.
+    hollows now.left.now now.styles.now now.folds.now now.at
+      ≡ hollows now.args.rest.now now.args.boxes.now now.args.modes.now now.args.s;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub lag {𝓁} : lag-given {𝓁, _}
+lag = record {
+  scan = λ now.
+    lags now.left.now now.styles.now now.folds.now now.args.cw now.at
+      ≡ lags now.args.rest.now now.args.boxes.now now.args.modes.now now.args.cw now.args.s;
+  scan-measure = λ now. length now.left;
+}
+
+-- What is left of the tree, with the boxes of the open elements, gives what is left of the boxes.
+abbrev pub mated {𝓁} : mated-given {𝓁, _}
+mated = record {
+  loop-left = λ now. now.out ++ mates now.left.now now.styles.now now.open ≡ mates now.args.tree.now now.args.boxes.now [];
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub cells {𝓁} : cells-given {𝓁, _}
+cells = record {
+  loop-left = λ now.
+    now.out ++ celled now.left.now now.styles.now now.folds.now now.sizes.now now.kept.now
+      ≡ celled now.args.tree.now now.args.boxes.now now.args.modes.now now.args.fonts.now now.args.outs.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub told {𝓁} : told-given {𝓁, _}
+told = record {
+  scan = λ now. tolds now.left.now now.args.fin ≡ tolds now.args.rest.now now.args.fin;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub resolve {𝓁} : resolve-given {𝓁, _}
+resolve = record {
+  scan = λ now. resolves now.left.now now.args.fin ≡ resolves now.args.rest.now now.args.fin;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub shifted {𝓁} : shifted-given {𝓁, _}
+shifted = record {
+  scan = λ now. shifts now.left.now now.args.fin ≡ shifts now.args.rest.now now.args.fin;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub items {𝓁} : items-given {𝓁, _}
+items = record {
+  loop-left = λ now.
+    now.out ++ itemed now.left.now now.n now.d now.args.fin now.fold
+      ≡ itemed now.args.all.now 0 (0, 0, 0, (0, 0), 0) now.args.fin 0;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub gather {𝓁} : gather-given {𝓁, _}
+gather = record {
+  scan = λ now.
+    now.out ++ gathers now.left.now now.its.now now.lvl now.skip now.cur
+      ≡ gathers now.args.rest.now now.args.things.now 0 0 now.args.first;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub boxed {𝓁} : boxed-given {𝓁, _}
+boxed = record {
+  loop-left = λ now.
+    now.out.old ++ boxeds now.args.id now.args.b now.args.cw now.args.size now.first now.left.now
+      ≡ now.args.out.old ++ boxeds now.args.id now.args.b now.args.cw now.args.size true now.args.all.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub inlines {𝓁} : inlines-given {𝓁, _}
+inlines = record {
+  loop-left = λ now.
+    (now.out ++ inlined now.left.now now.its.now now.id ≡ inlined now.args.all.now now.args.things.now 0)
+    × (now.id + length now.left.now ≡ length now.args.all.now);
+  loop-left-measure = λ now. length now.left;
+}

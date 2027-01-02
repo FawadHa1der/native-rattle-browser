@@ -1,0 +1,53 @@
+//! Escaping text for HTML. `lemmas/Safe.antt` proves of `specs.escape` that its output holds no
+//! `<`, `>` or `"`, so text can't open a tag or leave a double-quoted attribute, and that no two
+//! texts escape to the same markup.
+
+#![targets("x86_64-linux")]
+#![total]
+
+fn escape_byte(c: u8, html: &mut Vec<u8>)
+    ensures { html.new ≡ html.old ++ specs.escape_byte c }
+{
+    if c == b'&' {
+        html.push(b'&');
+        html.push(b'a');
+        html.push(b'm');
+        html.push(b'p');
+        html.push(b';');
+    } else if c == b'<' {
+        html.push(b'&');
+        html.push(b'l');
+        html.push(b't');
+        html.push(b';');
+    } else if c == b'>' {
+        html.push(b'&');
+        html.push(b'g');
+        html.push(b't');
+        html.push(b';');
+    } else if c == b'"' {
+        html.push(b'&');
+        html.push(b'q');
+        html.push(b'u');
+        html.push(b'o');
+        html.push(b't');
+        html.push(b';');
+    } else {
+        html.push(c);
+    }
+}
+
+pub fn escape(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.escape text.now }
+{
+    let mut html = Vec::new();
+    for &c in text {
+        escape_byte(c, &mut html);
+    }
+    html
+}
+
+#[test]
+#[partial]
+fn escapes_a_script() {
+    assert!(escape(b"<a b=\"&\">").as_slice() == b"&lt;a b=&quot;&amp;&quot;&gt;".as_slice());
+}

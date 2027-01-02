@@ -1,0 +1,2419 @@
+//! Block layout: where each block is and how big.
+//!
+//! `layout` is proved equal to `specs.layout`, which says what is laid out and what isn't covered.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use style::Box;
+use tokenizer::Event;
+use values::Length;
+
+/// An element that is open, as `specs.Frame` says.
+/// The viewport: its width and its height, in 64ths of a pixel.
+pub type View = (u32, u32);
+
+pub type Frame = (u8, usize, u32, u32, u32, u32, (u8, u32, u32, u8), u32, u32, u32, u32, u32);
+
+/// (id, x, y, width, height) of a block, in 64ths of a pixel.
+pub type Rect = (usize, u32, u32, u32, u32);
+
+/// What a line's end tells: one more than its largest font size, and how far its characters go right.
+pub type Tell = (u32, u32);
+
+fn cap(v: u64) -> u32
+    ensures { result ≡ specs.cap v }
+{
+    if v > 4000000000 { 4000000000 } else { v as u32 }
+}
+
+fn plus(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.plus a b }
+{
+    cap(a as u64 + b as u64)
+}
+
+fn minus(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.minus a b }
+{
+    if a > b { a - b } else { 0 }
+}
+
+fn part(l: Length, cw: u32) -> u32
+    ensures { result ≡ specs.part l cw }
+{
+    if l.1 {
+        return 0;
+    }
+    if l.0 == 2 {
+        return l.2;
+    }
+    if l.0 == 3 {
+        return cap(l.2 as u64 * cw as u64 / 6400);
+    }
+    0
+}
+
+fn top_in(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.top_in b cw }
+{
+    plus(part(b.4.0, cw), b.5.0.2)
+}
+
+fn right_in(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.right_in b cw }
+{
+    plus(part(b.4.1, cw), b.5.1.2)
+}
+
+fn bottom_in(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.bottom_in b cw }
+{
+    plus(part(b.4.2, cw), b.5.2.2)
+}
+
+fn left_in(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.left_in b cw }
+{
+    plus(part(b.4.3, cw), b.5.3.2)
+}
+
+fn is_auto(l: Length) -> bool
+    ensures { result ≡ specs.is_auto l }
+{
+    l.0 == 1
+}
+
+fn most(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.most a b }
+{
+    if a < b { b } else { a }
+}
+
+fn less(a: u32, b: u32) -> u32
+    ensures { result ≡ specs.less a b }
+{
+    if a < b { a } else { b }
+}
+
+fn inner(b: Box, size: u32, inside: u32) -> u32
+    ensures { result ≡ specs.inner b size inside }
+{
+    if b.6.0 == 12 { minus(size, inside) } else { size }
+}
+
+fn across(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.across b cw }
+{
+    plus(left_in(b, cw), right_in(b, cw))
+}
+
+fn along(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.along b cw }
+{
+    plus(top_in(b, cw), bottom_in(b, cw))
+}
+
+fn tentative(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.tentative b cw }
+{
+    if is_auto(b.1) {
+        return minus(minus(minus(minus(cw, part(b.3.3, cw)), part(b.3.1, cw)), left_in(b, cw)), right_in(b, cw));
+    }
+    inner(b, part(b.1, cw), across(b, cw))
+}
+
+fn limited(l: Length) -> bool
+    ensures { result ≡ specs.limited l }
+{
+    l.0 == 2 || l.0 == 3
+}
+
+fn content_width(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.content_width b cw }
+{
+    let least = inner(b, part(b.6.1, cw), across(b, cw));
+    if limited(b.6.2) {
+        return most(least, less(tentative(b, cw), inner(b, part(b.6.2, cw), across(b, cw))));
+    }
+    most(least, tentative(b, cw))
+}
+
+fn fills(b: Box, cw: u32) -> bool
+    ensures { result ≡ specs.fills b cw }
+{
+    if is_auto(b.1) {
+        return content_width(b, cw) == tentative(b, cw);
+    }
+    false
+}
+
+fn free(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.free b cw }
+{
+    minus(minus(minus(cw, content_width(b, cw)), left_in(b, cw)), right_in(b, cw))
+}
+
+fn margin_left(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.margin_left b cw }
+{
+    if fills(b, cw) {
+        return part(b.3.3, cw);
+    }
+    if is_auto(b.3.3) {
+        if is_auto(b.3.1) {
+            return free(b, cw) / 2;
+        }
+        return minus(free(b, cw), part(b.3.1, cw));
+    }
+    part(b.3.3, cw)
+}
+
+
+fn bound(lo: u32, hi: u32, v: u32) -> u32
+    ensures { result ≡ specs.bound lo hi v }
+{
+    most(lo, less(v, hi))
+}
+
+fn head(view: View, stack: &[Frame]) -> Frame
+    ensures { result ≡ specs.head view stack.now }
+{
+    match stack.split_first() {
+        Some((&f, _)) => f,
+        None => (1, 0, 0, view.0, 0, 0, (1, 0, 4000000000, 1), view.1, 0, 0, 0, view.0),
+    }
+}
+
+fn beyond(stack: &[Frame], keep: usize) -> &[Frame]
+    ensures { result.now ≡ drop keep stack.now }
+{
+    match stack.get(keep..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn parent(stack: &[Frame], view: View) -> Frame
+    ensures { result ≡ specs.parent stack.now view }
+{
+    let n = stack.len();
+    if n == 0 {
+        return (1, 0, 0, view.0, 0, 0, (1, 0, 4000000000, 1), view.1, 0, 0, 0, view.0);
+    }
+    head(view, beyond(stack, n - 1))
+}
+
+fn blockish(d: u8) -> bool
+    ensures { result ≡ specs.blockish d }
+{
+    d == 2 || d == 5 || d == 20
+}
+
+/// Where the page goes on, as `specs.Pen` says: (y, width taken, the space that waits, a word goes on, the margin
+/// that waits, the line's largest font size, a line is open).
+/// How far a part of a line reaches above its baseline, and 2000000000 more than how far below, in 64ths of a pixel.
+pub type Rise = (u32, u32);
+
+pub type Pen = (u32, u32, (u32, u32, Rise, u32), bool, u32, Rise, bool);
+
+/// The width of a character, in 64ths of a pixel, for a font size in 64000ths.
+pub fn advance(size: u32) -> u32
+    ensures { result ≡ specs.advance size }
+{
+    cap(size as u64 * 3 / 4000)
+}
+
+fn wide(size: u32) -> u32
+    ensures { result ≡ specs.wide size }
+{
+    cap(size as u64 * 3 / 4)
+}
+
+/// The height of a character's line, in 64ths of a pixel, for a font size in 64000ths.
+pub fn line(size: u32) -> u32
+    ensures { result ≡ specs.line size }
+{
+    cap(size as u64 * 5 / 4000)
+}
+
+fn blocky(f: Frame) -> bool
+    ensures { result ≡ specs.blocky f }
+{
+    f.0 == 1 || f.0 == 4 || f.0 == 6
+}
+
+fn boxless(f: Frame) -> bool
+    ensures { result ≡ specs.boxless f }
+{
+    f.0 == 2 || f.0 == 5
+}
+
+fn waiting(f: Frame) -> bool
+    ensures { result ≡ specs.waiting f }
+{
+    f.0 == 4 || f.0 == 5
+}
+
+fn definite(p: Frame) -> bool
+    ensures { result ≡ specs.definite p }
+{
+    p.6.0 == 1
+}
+
+fn extent(p: Frame) -> u32
+    ensures { result ≡ specs.extent p }
+{
+    if boxless(p) { p.6.1 } else { p.7 }
+}
+
+fn tall(l: Length, p: Frame) -> bool
+    ensures { result ≡ specs.tall l p }
+{
+    if l.0 == 2 {
+        return true;
+    }
+    if l.0 == 3 {
+        return definite(p);
+    }
+    false
+}
+
+fn low(b: Box, p: Frame) -> u32
+    ensures { result ≡ specs.low b p }
+{
+    if tall(b.6.3, p) { inner(b, part(b.6.3, extent(p)), along(b, p.3)) } else { 0 }
+}
+
+fn high(b: Box, p: Frame) -> u32
+    ensures { result ≡ specs.high b p }
+{
+    if tall(b.6.4, p) { inner(b, part(b.6.4, extent(p)), along(b, p.3)) } else { 4000000000 }
+}
+
+fn block(id: usize, b: Box, p: Frame, top: u32, sort: u8) -> Frame
+    ensures { result ≡ specs.block id b p top sort }
+{
+    let left = plus(p.2, margin_left(b, p.3));
+    let width = content_width(b, p.3);
+    let fixed: u8 = if tall(b.2, p) { 1 } else { 0 };
+    let lo = low(b, p);
+    let hi = high(b, p);
+    (
+        sort,
+        id,
+        plus(left, left_in(b, p.3)),
+        width,
+        top,
+        plus(top, top_in(b, p.3)),
+        (fixed, lo, hi, b.6.5),
+        bound(lo, hi, inner(b, part(b.2, extent(p)), along(b, p.3))),
+        bottom_in(b, p.3),
+        part(b.3.2, p.3),
+        left,
+        plus(plus(width, left_in(b, p.3)), right_in(b, p.3)),
+    )
+}
+
+fn inl(p: Frame) -> u32
+    ensures { result ≡ specs.inl p }
+{
+    if boxless(p) { p.4 } else { 0 }
+}
+
+fn joined(b: Box, p: Frame, pen: Pen) -> u32
+    ensures { result ≡ specs.joined b p pen }
+{
+    most(pen.4, part(b.3.0, p.3))
+}
+
+fn first_size(fonts: &[u32]) -> u32
+    ensures { result ≡ specs.first_size fonts.now }
+{
+    match fonts.split_first() {
+        Some((&f, _)) => f,
+        None => 0,
+    }
+}
+
+fn sizes_from(fonts: &[u32], keep: usize) -> &[u32]
+    ensures { result.now ≡ drop keep fonts.now }
+{
+    match fonts.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn size_of(all: &[u32], id: usize) -> u32
+    ensures { result ≡ specs.size_of all.now id }
+{
+    if id == 0 {
+        return 1024000;
+    }
+    first_size(sizes_from(all, id - 1))
+}
+
+fn lead_of(all: &[u32], id: usize) -> u32
+    ensures { result ≡ specs.lead_of all.now id }
+{
+    if id == 0 {
+        return 1280;
+    }
+    first_size(sizes_from(all, id - 1))
+}
+
+fn ascent(size: u32) -> u32
+    ensures { result ≡ specs.ascent size }
+{
+    size / 1000
+}
+
+fn lifted(size: u32, lead: u32) -> u32
+    ensures { result ≡ specs.lifted size lead }
+{
+    let own = line(size);
+    if own <= lead {
+        return plus(ascent(size), cap((lead - own) as u64 / 128 * 64));
+    }
+    minus(ascent(size), cap(((own - lead) as u64 + 127) / 128 * 64))
+}
+
+fn rise(size: u32, lead: u32) -> Rise
+    ensures { result ≡ specs.rise size lead }
+{
+    let l = less(lead, 1000000000);
+    let above = lifted(size, l);
+    (above, minus(plus(2000000000, l), above))
+}
+
+fn both(a: Rise, b: Rise) -> Rise
+    ensures { result ≡ specs.both a b }
+{
+    (most(a.0, b.0), most(a.1, b.1))
+}
+
+fn deep(r: Rise) -> u32
+    ensures { result ≡ specs.deep r }
+{
+    minus(plus(r.0, r.1), 2000000000)
+}
+
+fn chain(all: &[u32], tall: &[u32], p: Frame) -> Rise
+    ensures { result ≡ specs.chain all.now tall.now p }
+{
+    if boxless(p) { (p.7, p.8) } else { rise(size_of(all, p.1), lead_of(tall, p.1)) }
+}
+
+fn stride(all: &[u32], p: Frame) -> u32
+    ensures { result ≡ specs.stride all.now p }
+{
+    cap(8 * wide(size_of(all, p.1)) as u64)
+}
+
+fn lands(pen: Pen) -> bool
+    ensures { result ≡ specs.lands pen }
+{
+    if pen.6 {
+        if plus(pen.2.0, pen.2.1) == 0 {
+            return pen.2.3 != 2;
+        }
+    }
+    false
+}
+
+fn leads_wait(pen: Pen) -> bool
+    ensures { result ≡ specs.leads_wait pen }
+{
+    if lands(pen) {
+        return false;
+    }
+    if pen.2.2.0 == 0 {
+        return pen.2.2.1 == 0;
+    }
+    false
+}
+
+fn joins(pen: Pen, lift: Rise) -> Pen
+    ensures { result ≡ specs.joins pen lift }
+{
+    let loose = if pen.2.3 == 1 { 0 } else { pen.2.3 };
+    if lands(pen) {
+        return (pen.0, pen.1, (pen.2.0, pen.2.1, pen.2.2, loose), pen.3, pen.4, both(pen.5, lift), pen.6);
+    }
+    (pen.0, pen.1, (pen.2.0, pen.2.1, both(pen.2.2, lift), loose), pen.3, pen.4, pen.5, pen.6)
+}
+
+fn settled(pen: Pen) -> Pen
+    ensures { result ≡ specs.settled pen }
+{
+    if pen.6 {
+        return (pen.0, pen.1, (pen.2.0, pen.2.1, (0, 0), pen.2.3), pen.3, pen.4, both(pen.5, pen.2.2), pen.6);
+    }
+    pen
+}
+
+fn wrapping(m: u8) -> bool
+    ensures { result ≡ specs.wrapping m }
+{
+    m == 1 || m == 4 || m == 5
+}
+
+fn loosed(pen: Pen, m: u8) -> Pen
+    ensures { result ≡ specs.loosed pen m }
+{
+    let loose: u32 = if pen.2.3 > 0 { 2 } else if wrapping(m) { 1 } else { 0 };
+    (pen.0, pen.1, (pen.2.0, pen.2.1, pen.2.2, loose), pen.3, pen.4, pen.5, pen.6)
+}
+
+fn eased(pen: Pen) -> Pen
+    ensures { result ≡ specs.eased pen }
+{
+    if pen.2.3 > 0 {
+        return (pen.0, pen.1, pen.2, false, pen.4, pen.5, pen.6);
+    }
+    pen
+}
+
+fn opened(id: usize, b: Box, p: Frame, pen: Pen, lift: Rise) -> (Frame, Pen)
+    ensures { result ≡ specs.opened id b p pen lift }
+{
+    if p.0 == 3 || b.0 == 1 {
+        return ((3, id, 0, 0, 0, 0, (0, 0, 4000000000, 0), 0, 0, 0, 0, 0), pen);
+    }
+    if blockish(b.0) {
+        let padding = top_in(b, p.3);
+        let margin = joined(b, p, pen);
+        if b.0 == 20 || padding > 0 {
+            let top = plus(pen.0, margin);
+            let sort: u8 = if b.0 == 20 { 6 } else { 1 };
+            return (block(id, b, p, top, sort), (plus(top, padding), pen.1, pen.2, pen.3, 0, pen.5, pen.6));
+        }
+        return (block(id, b, p, pen.0, 4), (pen.0, pen.1, pen.2, pen.3, margin, pen.5, pen.6));
+    }
+    let sort: u8 = if waiting(p) { 5 } else { 2 };
+    let known: u8 = if definite(p) { 1 } else { 0 };
+    let first: u32 = if leads_wait(pen) { 1 } else { 0 };
+    ((sort, p.1, p.2, p.3, plus(inl(p), 1), 0, (known, extent(p), 4000000000, p.6.3), lift.0, lift.1, first, 0, 0), joins(pen, lift))
+}
+
+fn settle(f: Frame, t: u32) -> Frame
+    ensures { result ≡ specs.settle f t }
+{
+    if f.0 == 4 {
+        return (1, f.1, f.2, f.3, t, t, f.6, f.7, f.8, f.9, f.10, f.11);
+    }
+    if f.0 == 5 {
+        return (2, f.1, f.2, f.3, f.4, t, f.6, f.7, f.8, f.9, f.10, f.11);
+    }
+    f
+}
+
+fn through(f: Frame) -> bool
+    ensures { result ≡ specs.through f }
+{
+    if f.0 == 4 {
+        if f.6.0 == 1 && f.7 > 0 {
+            return false;
+        }
+        if f.8 > 0 {
+            return false;
+        }
+        return !(f.6.1 > 0);
+    }
+    false
+}
+
+fn firm(f: Frame, pen: Pen) -> Frame
+    ensures { result ≡ specs.firm f pen }
+{
+    settle(f, plus(pen.0, pen.4))
+}
+
+fn firm_pen(f: Frame, pen: Pen) -> Pen
+    ensures { result ≡ specs.firm_pen f pen }
+{
+    if waiting(f) { (plus(pen.0, pen.4), pen.1, pen.2, pen.3, 0, pen.5, pen.6) } else { pen }
+}
+
+fn keeps(f: Frame) -> bool
+    ensures { result ≡ specs.keeps f }
+{
+    f.0 == 6 || f.8 > 0
+}
+
+fn natural(f: Frame, pen: Pen) -> u32
+    ensures { result ≡ specs.natural f pen }
+{
+    if keeps(f) {
+        return minus(plus(pen.0, pen.4), f.5);
+    }
+    minus(pen.0, f.5)
+}
+
+fn held(f: Frame, pen: Pen) -> bool
+    ensures { result ≡ specs.held f pen }
+{
+    if f.6.0 == 1 {
+        return true;
+    }
+    bound(f.6.1, f.6.2, natural(f, pen)) != natural(f, pen)
+}
+
+fn bottom(f: Frame, pen: Pen) -> u32
+    ensures { result ≡ specs.bottom f pen }
+{
+    if f.6.0 == 1 {
+        return plus(plus(f.5, f.7), f.8);
+    }
+    if held(f, pen) {
+        return plus(plus(f.5, bound(f.6.1, f.6.2, natural(f, pen))), f.8);
+    }
+    if keeps(f) {
+        return plus(plus(pen.0, pen.4), f.8);
+    }
+    pen.0
+}
+
+fn below(f: Frame, pen: Pen) -> Pen
+    ensures { result ≡ specs.below f pen }
+{
+    if held(f, pen) || keeps(f) {
+        return (bottom(f, pen), pen.1, pen.2, pen.3, f.9, pen.5, pen.6);
+    }
+    (pen.0, pen.1, pen.2, pen.3, most(pen.4, f.9), pen.5, pen.6)
+}
+
+fn closed(f: Frame, pen: Pen) -> ((Rect, Pen), (bool, u32))
+    ensures { result ≡ specs.closed f pen }
+{
+    if blocky(f) {
+        if through(f) {
+            return (((f.1, f.10, plus(pen.0, pen.4), f.11, 0), (pen.0, pen.1, pen.2, pen.3, most(pen.4, f.9), pen.5, pen.6)), (false, 0));
+        }
+        let g = firm(f, pen);
+        let at = firm_pen(f, pen);
+        return (((f.1, f.10, g.4, f.11, minus(bottom(g, at), g.4)), below(g, at)), (true, g.4));
+    }
+    if boxless(f) {
+        return (((0, 0, 0, 0, 0), pen), (f.0 == 2, f.5));
+    }
+    (((0, 0, 0, 0, 0), pen), (false, 0))
+}
+
+fn is_start(e: Event) -> bool
+    ensures { result ≡ specs.is_start e }
+{
+    match e {
+        Event::StartTag => true,
+        _ => false,
+    }
+}
+
+fn is_end(e: Event) -> bool
+    ensures { result ≡ specs.is_end e }
+{
+    match e {
+        Event::EndTag => true,
+        _ => false,
+    }
+}
+
+fn relay(stack: &mut Vec<Frame>, view: View, flag: bool, t: u32)
+    ensures { stack.new ≡ specs.relay stack.old view flag t }
+{
+    let n = stack.len();
+    if flag && n > 0 {
+        let g = parent(stack.as_slice(), view);
+        stack.truncate(n - 1);
+        stack.push(settle(g, t));
+    }
+}
+
+fn space(c: u32) -> bool
+    ensures { result ≡ specs.space c }
+{
+    c == 32 || c == 10 || c == 9 || c == 12 || c == 13
+}
+
+fn kind(e: Event) -> u8
+    ensures { result ≡ specs.kind e }
+{
+    match e {
+        Event::StartTag => 1,
+        Event::EndTag => 2,
+        Event::Text(c) => {
+            if space(c) { 4 } else { 3 }
+        }
+        _ => 0,
+    }
+}
+
+fn bump(n: u32) -> u32
+    ensures { result ≡ specs.bump n }
+{
+    if n < 4000000000 { n + 1 } else { n }
+}
+
+fn pass(d: u8) -> bool
+    ensures { result ≡ specs.pass d }
+{
+    if d == 1 {
+        return false;
+    }
+    !blockish(d)
+}
+
+fn first_box(boxes: &[Box]) -> Box
+    ensures { result ≡ specs.first_box boxes.now }
+{
+    match boxes.split_first() {
+        Some((&b, _)) => b,
+        None => (
+            0,
+            (0, false, 0),
+            (0, false, 0),
+            ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+            ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+            ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+            (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0), 0),
+        ),
+    }
+}
+
+fn later(boxes: &[Box]) -> &[Box]
+    ensures { result.now ≡ drop 1 boxes.now }
+{
+    match boxes.get(1..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn named(e: Event) -> u32
+    ensures { result ≡ specs.named e }
+{
+    match e {
+        Event::Name(c) => c,
+        _ => 0,
+    }
+}
+
+fn letter(rest: &[Event]) -> u32
+    ensures { result ≡ specs.letter rest.now }
+{
+    match rest.split_first() {
+        Some((&e, _)) => named(e),
+        None => 0,
+    }
+}
+
+fn events_from(rest: &[Event], keep: usize) -> &[Event]
+    ensures { result.now ≡ drop keep rest.now }
+{
+    match rest.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn breaks(rest: &[Event]) -> bool
+    ensures { result ≡ specs.breaks rest.now }
+{
+    if letter(rest) == 98 {
+        if letter(events_from(rest, 1)) == 114 {
+            return letter(events_from(rest, 2)) == 0;
+        }
+        return false;
+    }
+    false
+}
+
+fn is_text(e: Event) -> bool
+    ensures { result ≡ specs.is_text e }
+{
+    match e {
+        Event::Text(_) => true,
+        _ => false,
+    }
+}
+
+fn char(e: Event) -> u32
+    ensures { result ≡ specs.char e }
+{
+    match e {
+        Event::Text(c) => c,
+        _ => 0,
+    }
+}
+
+fn first_mode(modes: &[u8]) -> u8
+    ensures { result ≡ specs.first_size modes.now }
+{
+    match modes.split_first() {
+        Some((&m, _)) => m,
+        None => 0,
+    }
+}
+
+fn modes_from(modes: &[u8], keep: usize) -> &[u8]
+    ensures { result.now ≡ drop keep modes.now }
+{
+    match modes.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn sort(c: u32, m: u8) -> u8
+    ensures { result ≡ specs.sort c m }
+{
+    if !space(c) {
+        0
+    } else if c == 10 && m >= 3 && m <= 5 {
+        1
+    } else if m == 2 {
+        3
+    } else if m == 3 {
+        if c == 9 { 6 } else { 4 }
+    } else if m == 4 {
+        if c == 9 { 7 } else { 5 }
+    } else {
+        2
+    }
+}
+
+fn stop(x: u32, t: u32) -> u32
+    ensures { result ≡ specs.stop x t }
+{
+    if t == 0 {
+        x
+    } else {
+        let d = t - x % t;
+        if d < t / 16 { plus(x, cap(d as u64 + t as u64)) } else { plus(x, d) }
+    }
+}
+
+fn tabbed(n: u32, from: u32, t: u32) -> u32
+    ensures { result ≡ specs.tabbed n from t }
+{
+    minus(stop(plus(from, n), t), from)
+}
+
+/// (depth, skip, loose, gap, n), as `specs.Span` says.
+fn thick(l: Length) -> bool
+    ensures { result ≡ specs.thick l }
+{
+    if l.1 {
+        return false;
+    }
+    if l.0 == 2 || l.0 == 3 {
+        return l.2 > 0;
+    }
+    false
+}
+
+fn left_edge(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.left_edge b cw }
+{
+    cap(1000 * plus(part(b.3.3, cw), left_in(b, cw)) as u64)
+}
+
+fn right_edge(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.right_edge b cw }
+{
+    cap(1000 * plus(part(b.3.1, cw), right_in(b, cw)) as u64)
+}
+
+fn has_left(b: Box) -> bool
+    ensures { result ≡ specs.has_left b }
+{
+    thick(b.3.3) || thick(b.4.3) || b.5.3.2 > 0
+}
+
+fn has_right(b: Box) -> bool
+    ensures { result ≡ specs.has_right b }
+{
+    thick(b.3.1) || thick(b.4.1) || b.5.1.2 > 0
+}
+
+pub type Span = (u32, u32, u32, u32, u32, u32, u32, u32);
+
+fn on_text(s: Span) -> u32
+    ensures { result ≡ specs.on_text s }
+{
+    plus(s.4, s.5)
+}
+
+fn on_end(s: Span) -> u32
+    ensures { result ≡ specs.on_end s }
+{
+    if s.7 >= 2 { plus(s.4, s.3) } else { s.4 }
+}
+
+fn on_break(s: Span) -> u32
+    ensures { result ≡ specs.on_break s }
+{
+    plus(plus(plus(s.4, s.5), if s.7 >= 2 { s.3 } else { 0 }), s.6)
+}
+
+fn done(s: Span, v: u32) -> (Span, bool)
+    ensures { result ≡ specs.done s v }
+{
+    ((s.0, s.1, s.2, s.3, v, s.5, s.6, s.7), true)
+}
+
+fn tailed(s: Span) -> Span
+    ensures { result ≡ specs.tailed s }
+{
+    (s.0, s.1, s.2, 0, s.4, s.5, 0, plus(s.7, 2))
+}
+
+fn lettered(a: u8, size: u32, s: Span, from: u32, t: u32) -> (Span, bool)
+    ensures { result ≡ specs.lettered a size s from t }
+{
+    if s.7 >= 2 {
+        if a == 2 || a == 3 {
+            return (s, false);
+        }
+        if a == 1 {
+            return done(s, on_break(s));
+        }
+        return done(s, on_text(s));
+    }
+    if a == 0 {
+        return ((s.0, 0, 0, 0, plus(plus(plus(s.4, s.3), s.5), wide(size)), 0, 0, 0), false);
+    }
+    if a == 4 {
+        if s.2 > 0 {
+            return done(s, on_text(s));
+        }
+        return ((s.0, 0, 0, 0, plus(plus(plus(s.4, s.3), s.5), wide(size)), 0, 0, 0), false);
+    }
+    if a == 6 {
+        if s.2 > 0 {
+            return done(s, on_text(s));
+        }
+        return ((s.0, 0, 0, 0, tabbed(plus(plus(s.4, s.3), s.5), from, t), 0, 0, 0), false);
+    }
+    if a == 3 {
+        if s.3 > 0 {
+            return ((s.0, 0, s.2, s.3, s.4, s.5, s.6, s.7), false);
+        }
+        if s.2 > 0 {
+            return (tailed(s), false);
+        }
+        return ((s.0, 0, 0, wide(size), s.4, s.5, s.6, s.7), false);
+    }
+    if a == 2 {
+        if s.3 > 0 {
+            return ((s.0, s.1, s.2, 0, plus(s.4, s.5), 0, 0, 2), false);
+        }
+        return (tailed(s), false);
+    }
+    if a == 1 {
+        return done(s, on_break(s));
+    }
+    done(s, on_text(s))
+}
+
+fn started(s: Span, depth: u32, loose: u32, l: u32) -> Span
+    ensures { result ≡ specs.started s depth loose l }
+{
+    if s.7 >= 2 {
+        return (depth, 0, loose, s.3, s.4, s.5, plus(s.6, l), 3);
+    }
+    (depth, 0, loose, s.3, s.4, plus(s.5, l), s.6, 1)
+}
+
+fn stopped(s: Span, depth: u32, loose: u32, r: u32) -> Span
+    ensures { result ≡ specs.stopped s depth loose r }
+{
+    if s.7 == 0 {
+        return (depth, 0, loose, s.3, plus(s.4, r), s.5, s.6, s.7);
+    }
+    if s.7 == 1 {
+        return (depth, 0, loose, s.3, s.4, plus(s.5, r), s.6, s.7);
+    }
+    if s.7 == 2 {
+        return (depth, 0, loose, plus(s.3, r), s.4, s.5, s.6, s.7);
+    }
+    (depth, 0, loose, s.3, s.4, s.5, plus(s.6, r), s.7)
+}
+
+fn tagged(e: Event, rest: &[Event], b: Box, m: u8, cw: u32, s: Span) -> (Span, bool)
+    ensures { result ≡ specs.tagged e rest.now b m cw s }
+{
+    let k = kind(e);
+    if k == 1 {
+        if b.0 == 1 {
+            return ((s.0, 1, s.2, s.3, s.4, s.5, s.6, s.7), false);
+        }
+        if !pass(b.0) {
+            return done(s, on_break(s));
+        }
+        if breaks(rest) {
+            return done(s, on_break(s));
+        }
+        return (started(s, bump(s.0), if s.2 == 1 { 0 } else { s.2 }, left_edge(b, cw)), false);
+    }
+    if k == 2 {
+        if s.0 == 0 {
+            return done(s, on_end(s));
+        }
+        let loose = if s.2 > 0 { 2 } else if wrapping(m) { 1 } else { 0 };
+        return (stopped(s, s.0 - 1, loose, right_edge(b, cw)), false);
+    }
+    ((s.0, 0, s.2, s.3, s.4, s.5, s.6, s.7), false)
+}
+
+fn hop(e: Event, rest: &[Event], b: Box, size: u32, m: u8, cw: u32, s: Span, from: u32, t: u32) -> (Span, bool)
+    ensures { result ≡ specs.hop e rest.now b size m cw s from t }
+{
+    if s.1 > 0 {
+        let k = kind(e);
+        let skip = if k == 1 { bump(s.1) } else if k == 2 { s.1 - 1 } else { s.1 };
+        return ((s.0, skip, s.2, s.3, s.4, s.5, s.6, s.7), false);
+    }
+    if is_text(e) {
+        return lettered(sort(char(e), m), size, s, from, t);
+    }
+    tagged(e, rest, b, m, cw, s)
+}
+
+fn reach(rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], cw: u32, s: Span, from: u32, t: u32) -> u32
+    ensures { result ≡ specs.reach rest.now boxes.now fonts.now modes.now cw s from t }
+{
+    let mut at = s;
+    let mut left = rest;
+    let mut styles = boxes;
+    let mut sizes = fonts;
+    let mut folds = modes;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return on_end(at) };
+        let next = hop(e, others, first_box(styles), first_size(sizes), first_mode(folds), cw, at, from, t);
+        if next.1 {
+            return next.0.4;
+        }
+        at = next.0;
+        left = others;
+        styles = later(styles);
+        sizes = sizes_from(sizes, 1);
+        folds = modes_from(folds, 1);
+    }
+}
+
+fn shift(p: Frame, used: u32) -> u32
+    ensures { result ≡ specs.shift p used }
+{
+    if p.6.3 == 2 {
+        return minus(p.3, used / 1000);
+    }
+    if p.6.3 == 3 {
+        return minus(p.3, used / 1000) / 2;
+    }
+    0
+}
+
+fn shut(p: Frame, pen: Pen) -> Tell
+    ensures { result ≡ specs.shut p pen }
+{
+    if pen.6 { (bump(pen.5.0), shift(p, plus(pen.1, pen.2.1))) } else { (0, 0) }
+}
+
+fn soft(p: Frame, pen: Pen) -> Tell
+    ensures { result ≡ specs.soft p pen }
+{
+    if pen.6 { (bump(pen.5.0), shift(p, pen.1)) } else { (0, 0) }
+}
+
+fn flush(pen: Pen) -> Pen
+    ensures { result ≡ specs.flush pen }
+{
+    let y = if pen.6 { plus(pen.0, deep(pen.5)) } else { pen.0 };
+    (y, 0, (0, 0, (0, 0), 0), false, pen.4, (0, 0), false)
+}
+
+fn wraps(pen: Pen, w: u32, width: u32) -> bool
+    ensures { result ≡ specs.wraps pen w width }
+{
+    if pen.6 {
+        return pen.1 as u64 + pen.2.0 as u64 + pen.2.1 as u64 + w as u64 > width as u64 * 1000;
+    }
+    false
+}
+
+fn based(pen: Pen) -> Pen
+    ensures { result ≡ specs.based pen }
+{
+    (plus(pen.0, pen.4), pen.1, pen.2, pen.3, 0, pen.5, pen.6)
+}
+
+fn ready(pen: Pen, w: u32, width: u32) -> Pen
+    ensures { result ≡ specs.ready pen w width }
+{
+    if !pen.3 {
+        if wraps(pen, w, width) {
+            return (plus(pen.0, deep(pen.5)), 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false);
+        }
+    }
+    let waits = plus(pen.2.0, pen.2.1);
+    if waits > 0 {
+        return (pen.0, plus(pen.1, waits), (0, 0, (0, 0), 0), false, 0, pen.5, pen.6);
+    }
+    pen
+}
+
+fn put(p: Frame, pen: Pen, w: u32, size: u32, own: Rise, strut: Rise, tab: bool, t: u32) -> (Pen, Rect)
+    ensures { result ≡ specs.put p pen w size own strut tab t }
+{
+    let at = ready(based(pen), w, p.3);
+    let tall = both(both(both(at.5, strut), own), pen.2.2);
+    let next = if tab { stop(at.1, t) } else { plus(at.1, wide(size)) };
+    ((at.0, next, (0, 0, (0, 0), 0), true, 0, tall, true), (0, plus(p.2, at.1 / 1000), at.0, advance(size), line(size)))
+}
+
+fn turned(p: Frame, pen: Pen, w: u32) -> Tell
+    ensures { result ≡ specs.turned p pen w }
+{
+    if pen.3 {
+        return (0, 0);
+    }
+    if wraps(pen, w, p.3) { soft(p, pen) } else { (0, 0) }
+}
+
+fn start(pen: Pen) -> u32
+    ensures { result ≡ specs.start pen }
+{
+    plus(pen.1, plus(pen.2.0, pen.2.1))
+}
+
+fn spread(pen: Pen, size: u32, tab: bool, t: u32) -> u32
+    ensures { result ≡ specs.spread pen size tab t }
+{
+    if tab {
+        return minus(stop(start(pen), t), start(pen));
+    }
+    wide(size)
+}
+
+fn word(p: Frame, pen: Pen, first: u32, rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], t: u32) -> u32
+    ensures { result ≡ specs.word p pen first rest.now boxes.now fonts.now modes.now t }
+{
+    if pen.3 {
+        return 0;
+    }
+    reach(rest, boxes, fonts, modes, p.3, (inl(p), 0, 0, 0, first, 0, 0, 0), start(pen), t)
+}
+
+fn fresh(pen: Pen) -> bool
+    ensures { result ≡ specs.fresh pen }
+{
+    if pen.6 {
+        return pen.2.0 == 0;
+    }
+    false
+}
+
+fn blank(pen: Pen, size: u32, held: bool) -> Pen
+    ensures { result ≡ specs.blank pen size held }
+{
+    let gap = if pen.6 { if pen.2.0 > 0 { pen.2.0 } else { wide(size) } } else { 0 };
+    let loose = if fresh(pen) { 0 } else { pen.2.3 };
+    (pen.0, pen.1, (gap, pen.2.1, pen.2.2, loose), held, pen.4, pen.5, pen.6)
+}
+
+fn hung(pen: Pen, w: u32, own: Rise, strut: Rise) -> Pen
+    ensures { result ≡ specs.hung pen w own strut }
+{
+    let at = based(pen);
+    (at.0, at.1, (0, plus(plus(at.2.0, at.2.1), w), (0, 0), 0), false, 0, both(both(both(at.5, strut), own), pen.2.2), true)
+}
+
+fn lined(pen: Pen, strut: Rise) -> Pen
+    ensures { result ≡ specs.lined pen strut }
+{
+    let at = based(pen);
+    (at.0, at.1, (pen.2.0, pen.2.1, (0, 0), 0), at.3, 0, both(both(at.5, strut), pen.2.2), true)
+}
+
+/// What the pen keeps of the edges of elements with no box, as `specs.Edge` says.
+pub type Edge = (u32, u32, u32, Rise, bool, bool, u8);
+
+fn undead(g: Edge) -> Edge
+    ensures { result ≡ specs.undead g }
+{
+    (g.0, g.1, g.2, g.3, g.4, false, g.6)
+}
+
+fn extra(g: Edge) -> u32
+    ensures { result ≡ specs.extra g }
+{
+    plus(g.0, minus(g.1, 1))
+}
+
+fn lay(pen: Pen, n: u32) -> Pen
+    ensures { result ≡ specs.lay pen n }
+{
+    (pen.0, plus(pen.1, n), pen.2, pen.3, pen.4, pen.5, pen.6)
+}
+
+fn hold(pen: Pen) -> Pen
+    ensures { result ≡ specs.hold pen }
+{
+    (pen.0, pen.1, pen.2, true, pen.4, pen.5, pen.6)
+}
+
+fn spent(pen: Pen, m: u8, width: u32) -> Edge
+    ensures { result ≡ specs.spent pen m width }
+{
+    let over: u8 = if wrapping(m) { if pen.1 as u64 > width as u64 * 1000 { 1 } else { 0 } } else { 0 };
+    (0, 0, 0, (0, 0), false, false, over)
+}
+
+fn turns(pen: Pen, g: Edge, w: u32, width: u32) -> bool
+    ensures { result ≡ specs.turns pen g w width }
+{
+    if pen.3 {
+        return false;
+    }
+    if g.4 {
+        return false;
+    }
+    wraps(lay(pen, extra(g)), w, width)
+}
+
+fn turn(pen: Pen, g: Edge) -> Pen
+    ensures { result ≡ specs.turn pen g }
+{
+    (plus(pen.0, deep(pen.5)), minus(g.1, 1), (0, 0, pen.2.2, 0), true, 0, (0, 0), false)
+}
+
+fn place(p: Frame, pen: Pen, g: Edge, w: u32, size: u32, own: Rise, strut: Rise, tab: bool, t: u32) -> (Pen, Rect)
+    ensures { result ≡ specs.place p pen g w size own strut tab t }
+{
+    if turns(pen, g, w, p.3) {
+        return put(p, turn(pen, g), w, size, own, strut, tab, t);
+    }
+    let from = if g.4 { hold(pen) } else { pen };
+    put(p, lay(from, extra(g)), w, size, own, strut, tab, t)
+}
+
+fn passed(p: Frame, pen: Pen, g: Edge, w: u32) -> Tell
+    ensures { result ≡ specs.passed p pen g w }
+{
+    if turns(pen, g, w, p.3) { soft(p, lay(pen, g.0)) } else { (0, 0) }
+}
+
+fn parted(g: Edge) -> Edge
+    ensures { result ≡ specs.parted g }
+{
+    (g.0, g.1, 0, (0, 0), g.4, g.5, g.6)
+}
+
+fn worded(rest: &[Event], m: u8) -> bool
+    ensures { result ≡ specs.worded rest.now m }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return false };
+        if !is_text(e) {
+            return false;
+        }
+        if !space(char(e)) {
+            return true;
+        }
+        if sort(char(e), m) == 1 {
+            return false;
+        }
+        left = others;
+    }
+}
+
+fn moves(p: Frame, pen: Pen, g: Edge, rest: &[Event], m: u8) -> bool
+    ensures { result ≡ specs.moves p pen g rest.now m }
+{
+    if !pen.6 {
+        return false;
+    }
+    if g.4 || g.6 == 1 || g.6 == 2 || g.2 == 0 {
+        return false;
+    }
+    if plus(pen.2.0, pen.2.1) > 0 {
+        return false;
+    }
+    if pen.1 as u64 > p.3 as u64 * 1000 {
+        return worded(rest, m);
+    }
+    false
+}
+
+fn kept(pen: Pen, g: Edge) -> Pen
+    ensures { result ≡ specs.kept pen g }
+{
+    (pen.0, minus(pen.1, minus(g.2, 1)), pen.2, pen.3, pen.4, g.3, pen.6)
+}
+
+fn carried(pen: Pen, g: Edge) -> Pen
+    ensures { result ≡ specs.carried pen g }
+{
+    (plus(pen.0, deep(g.3)), minus(g.2, 1), (0, 0, (0, 0), 0), true, 0, (0, 0), false)
+}
+
+fn peek(e: Event, rest: &[Event], b: Box, m: u8, s: (u32, u32)) -> ((u32, u32), u8)
+    ensures { result ≡ specs.peek e rest.now b m s }
+{
+    let k = kind(e);
+    if s.1 > 0 {
+        let skip = if k == 1 { bump(s.1) } else if k == 2 { s.1 - 1 } else { s.1 };
+        return ((s.0, skip), 0);
+    }
+    if is_text(e) {
+        let a = sort(char(e), m);
+        if a == 2 || a == 3 {
+            return (s, 0);
+        }
+        return (s, 2);
+    }
+    if k == 1 {
+        if b.0 == 1 {
+            return ((s.0, 1), 0);
+        }
+        if !pass(b.0) {
+            return (s, 2);
+        }
+        if breaks(rest) {
+            return (s, 2);
+        }
+        return ((bump(s.0), 0), 0);
+    }
+    if k == 2 {
+        if s.0 == 0 {
+            return (s, 1);
+        }
+        return ((s.0 - 1, 0), 0);
+    }
+    (s, 0)
+}
+
+fn hollow(rest: &[Event], boxes: &[Box], modes: &[u8], s: (u32, u32)) -> bool
+    ensures { result ≡ specs.hollow rest.now boxes.now modes.now s }
+{
+    let mut at = s;
+    let mut left = rest;
+    let mut styles = boxes;
+    let mut folds = modes;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return true };
+        let next = peek(e, others, first_box(styles), first_mode(folds), at);
+        if next.1 != 0 {
+            return next.1 == 1;
+        }
+        at = next.0;
+        left = others;
+        styles = later(styles);
+        folds = modes_from(folds, 1);
+    }
+}
+
+fn drag(e: Event, b: Box, m: u8, cw: u32, s: (bool, u32, u32, u32)) -> ((bool, u32, u32, u32), bool)
+    ensures { result ≡ specs.drag e b m cw s }
+{
+    if s.0 {
+        return ((!is_end(e), s.1, s.2, s.3), false);
+    }
+    if s.3 > 0 {
+        let k = kind(e);
+        let skip = if k == 1 { bump(s.3) } else if k == 2 { s.3 - 1 } else { s.3 };
+        return ((false, s.1, s.2, skip), false);
+    }
+    if is_end(e) {
+        if s.1 == 0 {
+            return (s, true);
+        }
+        return ((false, s.1 - 1, plus(s.2, right_edge(b, cw)), 0), false);
+    }
+    if is_start(e) {
+        if b.0 == 1 {
+            return ((false, s.1, s.2, 1), false);
+        }
+        return (s, true);
+    }
+    if is_text(e) {
+        let a = sort(char(e), m);
+        if a == 2 || a == 3 {
+            return (s, false);
+        }
+    }
+    (s, true)
+}
+
+fn lag(rest: &[Event], boxes: &[Box], modes: &[u8], cw: u32, s: (bool, u32, u32, u32)) -> u32
+    ensures { result ≡ specs.lag rest.now boxes.now modes.now cw s }
+{
+    let mut at = s;
+    let mut left = rest;
+    let mut styles = boxes;
+    let mut folds = modes;
+    'scan: loop {
+        let Some((&e, others)) = left.split_first() else { return at.2 };
+        let next = drag(e, first_box(styles), first_mode(folds), cw, at);
+        if next.1 {
+            return at.2;
+        }
+        at = next.0;
+        left = others;
+        styles = later(styles);
+        folds = modes_from(folds, 1);
+    }
+}
+
+fn bared(pen: Pen, strut: Rise) -> Pen
+    ensures { result ≡ specs.bared pen strut }
+{
+    let at = based(pen);
+    (at.0, at.1, (0, 0, (0, 0), pen.2.3), at.3, 0, both(both(at.5, strut), pen.2.2), true)
+}
+
+fn enter(p: Frame, b: Box, pen: Pen, was: Rise, g: Edge, rest: &[Event], boxes: &[Box], modes: &[u8], strut: Rise) -> ((Pen, Edge), bool)
+    ensures { result ≡ specs.enter p b pen was g rest.now boxes.now modes.now strut }
+{
+    let l = left_edge(b, p.3);
+    if plus(pen.2.0, pen.2.1) > 0 {
+        if g.1 > 0 {
+            return ((pen, (g.0, plus(g.1, l), g.2, g.3, g.4, false, g.6)), false);
+        }
+        if hollow(rest, boxes, modes, (0, 0)) {
+            return ((pen, (plus(g.0, l), g.1, g.2, g.3, g.4, false, g.6)), false);
+        }
+        return ((pen, (g.0, plus(1, l), g.2, g.3, g.4, false, g.6)), false);
+    }
+    if pen.6 {
+        let over = if g.6 == 2 { 1 } else { g.6 };
+        if g.2 > 0 {
+            return ((lay(pen, l), (g.0, g.1, plus(g.2, l), g.3, g.4, false, over)), false);
+        }
+        return ((lay(pen, l), (g.0, g.1, plus(1, l), was, g.4, false, over)), false);
+    }
+    if has_left(b) {
+        return ((bared(lay(pen, l), strut), (0, 0, 0, (0, 0), true, false, 0)), true);
+    }
+    ((pen, undead(g)), false)
+}
+
+fn leave(p: Frame, b: Box, pen: Pen, g: Edge) -> ((Pen, Edge), bool)
+    ensures { result ≡ specs.leave p b pen g }
+{
+    if g.5 {
+        return ((pen, g), false);
+    }
+    let r = right_edge(b, p.3);
+    if plus(pen.2.0, pen.2.1) > 0 {
+        if g.1 > 0 {
+            return ((pen, (g.0, plus(g.1, r), g.2, g.3, g.4, g.5, g.6)), false);
+        }
+        return ((pen, (plus(g.0, r), g.1, g.2, g.3, g.4, g.5, g.6)), false);
+    }
+    if pen.6 {
+        let over = if g.6 == 1 { 2 } else if g.6 == 2 { 3 } else { g.6 };
+        return ((lay(pen, r), (g.0, g.1, 0, (0, 0), g.4, g.5, over)), false);
+    }
+    if has_right(b) {
+        return ((bared(lay(pen, r), (p.7, p.8)), (0, 0, 0, (0, 0), true, false, 0)), true);
+    }
+    ((pen, g), false)
+}
+
+fn write(p: Frame, pen: Pen, g: Edge, c: u32, mode: u8, rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], size: u32, own: Rise, strut: Rise, t: u32) -> ((((Pen, Edge), Rect), bool), Tell)
+    ensures { result ≡ specs.write p pen g c mode rest.now boxes.now fonts.now modes.now size own strut t }
+{
+    if p.0 == 3 {
+        return ((((pen, g), (0, 0, 0, 0, 0)), false), (0, 0));
+    }
+    let a = sort(c, mode);
+    if a == 1 {
+        let open = lined(pen, strut);
+        let more = plus(extra(g), lag(rest, boxes, modes, p.3, (false, inl(p), 0, 0)));
+        return ((((flush(open), (0, 0, 0, (0, 0), false, true, 0)), (0, 0, 0, 0, 0)), true), shut(p, lay(open, more)));
+    }
+    if a == 2 {
+        if moves(p, pen, g, rest, mode) {
+            return ((((carried(pen, g), (0, 0, 0, (0, 0), false, false, 0)), (0, 0, 0, 0, 0)), false), soft(p, kept(pen, g)));
+        }
+        let waits = if g.4 { pen } else { blank(pen, size, false) };
+        return ((((waits, parted(g)), (0, 0, 0, 0, 0)), false), (0, 0));
+    }
+    if a == 3 {
+        let held = if fresh(pen) { eased(pen).3 } else { pen.3 };
+        let waits = if g.4 { pen } else { blank(pen, size, held) };
+        return ((((waits, parted(g)), (0, 0, 0, 0, 0)), false), (0, 0));
+    }
+    if a == 5 || a == 7 {
+        let at = lay(pen, extra(g));
+        return ((((hung(at, spread(at, size, a == 7, t), own, strut), (0, 0, 0, (0, 0), false, false, g.6)), (0, 0, 0, 0, 0)), true), (0, 0));
+    }
+    if a == 4 || a == 6 {
+        let easy = eased(pen);
+        let at = lay(easy, extra(g));
+        let w = word(p, at, spread(at, size, a == 6, t), rest, boxes, fonts, modes, t);
+        let set = place(p, easy, g, w, size, own, strut, a == 6, t);
+        return ((((set.0, spent(set.0, mode, p.3)), (0, 0, 0, 0, 0)), true), passed(p, easy, g, w));
+    }
+    let w = word(p, lay(pen, extra(g)), wide(size), rest, boxes, fonts, modes, t);
+    let set = place(p, pen, g, w, size, own, strut, false, t);
+    ((((set.0, spent(set.0, mode, p.3)), set.1), true), passed(p, pen, g, w))
+}
+
+fn before(p: Frame, b: Box, pen: Pen) -> Pen
+    ensures { result ≡ specs.before p b pen }
+{
+    if p.0 == 3 || b.0 == 1 {
+        return pen;
+    }
+    if blockish(b.0) {
+        return flush(pen);
+    }
+    pen
+}
+
+fn ends(p: Frame, b: Box, pen: Pen) -> Tell
+    ensures { result ≡ specs.ends p b pen }
+{
+    if p.0 == 3 || b.0 == 1 {
+        return (0, 0);
+    }
+    if blockish(b.0) {
+        return shut(p, pen);
+    }
+    (0, 0)
+}
+
+fn after(p: Frame, m: u8, pen: Pen) -> Pen
+    ensures { result ≡ specs.after p m pen }
+{
+    if blocky(p) {
+        return flush(pen);
+    }
+    if boxless(p) {
+        if p.9 == 1 {
+            return loosed(settled(pen), m);
+        }
+        return loosed(pen, m);
+    }
+    pen
+}
+
+fn ended(p: Frame, pen: Pen) -> Tell
+    ensures { result ≡ specs.ended p pen }
+{
+    if blocky(p) { shut(p, pen) } else { (0, 0) }
+}
+
+fn snaps(p: Frame, b: Box, rest: &[Event]) -> bool
+    ensures { result ≡ specs.snaps p b rest.now }
+{
+    if p.0 == 3 || b.0 == 1 {
+        return false;
+    }
+    breaks(rest)
+}
+
+fn tags(p: Frame, b: Box) -> bool
+    ensures { result ≡ specs.tags p b }
+{
+    if p.0 == 3 || b.0 == 1 {
+        return false;
+    }
+    pass(b.0)
+}
+
+fn begun(p: Frame, b: Box, pen: Pen, o: Pen, g: Edge, rest: &[Event], boxes: &[Box], modes: &[u8], strut: Rise) -> ((Pen, Edge), bool)
+    ensures { result ≡ specs.begun p b pen o g rest.now boxes.now modes.now strut }
+{
+    if tags(p, b) {
+        return enter(p, b, o, pen.5, g, rest, boxes, modes, strut);
+    }
+    if p.0 == 3 || b.0 == 1 {
+        return ((o, g), false);
+    }
+    ((o, (0, 0, 0, (0, 0), false, false, 0)), false)
+}
+
+fn finished(p: Frame, b: Box, pen: Pen, g: Edge) -> ((Pen, Edge), bool)
+    ensures { result ≡ specs.finished p b pen g }
+{
+    if boxless(p) {
+        return leave(p, b, pen, g);
+    }
+    if blocky(p) {
+        return ((pen, (0, 0, 0, (0, 0), false, false, 0)), false);
+    }
+    ((pen, g), false)
+}
+
+fn step(view: View, id: usize, e: Event, b: Box, rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], size: u32, lead: u32, mode: u8, all: &[u32], tall: &[u32], stack: &mut Vec<Frame>, pen: Pen, g: Edge) -> (Pen, Edge, Rect, Tell)
+    ensures pen { result.0 ≡ (specs.step view id e b rest.now boxes.now fonts.now modes.now size lead mode all.now tall.now stack.old pen g).0.1.0 }
+    ensures edge { result.1 ≡ (specs.step view id e b rest.now boxes.now fonts.now modes.now size lead mode all.now tall.now stack.old pen g).0.1.1 }
+    ensures rect { result.2 ≡ (specs.step view id e b rest.now boxes.now fonts.now modes.now size lead mode all.now tall.now stack.old pen g).1.0 }
+    ensures told { result.3 ≡ (specs.step view id e b rest.now boxes.now fonts.now modes.now size lead mode all.now tall.now stack.old pen g).1.1 }
+    ensures stack { stack.new ≡ (specs.step view id e b rest.now boxes.now fonts.now modes.now size lead mode all.now tall.now stack.old pen g).0.0 }
+{
+    let p = parent(stack.as_slice(), view);
+    if is_start(e) {
+        if snaps(p, b, rest) {
+            let open = lined(pen, chain(all, tall, p));
+            let more = plus(extra(g), lag(rest, boxes, modes, p.3, (true, inl(p), 0, 0)));
+            relay(stack, view, true, plus(pen.0, pen.4));
+            stack.push((3, id, 0, 0, 0, 0, (0, 0, 4000000000, 0), 0, 0, 0, 0, 0));
+            return (flush(open), (0, 0, 0, (0, 0), false, true, 0), (0, 0, 0, 0, 0), shut(p, lay(open, more)));
+        }
+        let o = opened(id, b, p, before(p, b, pen), both(chain(all, tall, p), rise(size, lead)));
+        let in_ = begun(p, b, pen, o.1, g, rest, boxes, modes, chain(all, tall, p));
+        relay(stack, view, in_.1, plus(pen.0, pen.4));
+        stack.push(o.0);
+        return (in_.0.0, in_.0.1, (0, 0, 0, 0, 0), ends(p, b, lay(pen, extra(g))));
+    }
+    let n = stack.len();
+    if is_end(e) && n > 0 {
+        let c = closed(p, after(p, mode, pen));
+        let out = finished(p, b, c.0.1, g);
+        stack.truncate(n - 1);
+        relay(stack, view, if c.1.0 { true } else { out.1 }, if c.1.0 { c.1.1 } else { plus(pen.0, pen.4) });
+        return (out.0.0, out.0.1, c.0.0, ended(p, lay(pen, extra(g))));
+    }
+    if is_text(e) {
+        let w = write(p, pen, g, char(e), mode, rest, boxes, fonts, modes, size, rise(size, lead), chain(all, tall, p), stride(all, p));
+        relay(stack, view, w.0.1, plus(pen.0, pen.4));
+        return (w.0.0.0.0, w.0.0.0.1, w.0.0.1, w.1);
+    }
+    (pen, g, (0, 0, 0, 0, 0), (0, 0))
+}
+
+/// What `flow` keeps beside an event's rectangle, as `specs.Snap` says.
+pub type Snap = (Frame, Pen, Edge);
+
+pub type Out = ((Rect, Tell), Snap);
+
+fn flow(width: u32, height: u32, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &[u32], modes: &[u8]) -> Vec<Out>
+    ensures { result ≡ specs.flow width height tree.now boxes.now fonts.now leads.now modes.now }
+{
+    let mut out: Vec<Out> = Vec::new();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut pen: Pen = (0, 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false);
+    let mut edge: Edge = (0, 0, 0, (0, 0), false, false, 0);
+    let mut id: usize = 0;
+    let mut left = tree;
+    let mut styles = boxes;
+    let mut sizes = fonts;
+    let mut heights = leads;
+    let mut folds = modes;
+    while let Some((&e, rest)) = left.split_first() {
+        id += 1;
+        let next = later(styles);
+        let smaller = sizes_from(sizes, 1);
+        let later_folds = modes_from(folds, 1);
+        let snap: Snap = (parent(stack.as_slice(), (width, height)), pen, edge);
+        let moved = step((width, height), id, e, first_box(styles), rest, next, smaller, later_folds, first_size(sizes), first_size(heights), first_mode(folds), fonts, leads, &mut stack, pen, edge);
+        pen = moved.0;
+        edge = moved.1;
+        out.push(((moved.2, moved.3), snap));
+        styles = next;
+        sizes = smaller;
+        heights = sizes_from(heights, 1);
+        folds = later_folds;
+        left = rest;
+    }
+    out.push((((0, 0, 0, 0, 0), shut(parent(stack.as_slice(), (width, height)), lay(pen, extra(edge)))), (parent(stack.as_slice(), (width, height)), pen, edge)));
+    out
+}
+
+fn top_box(open: &[Box]) -> Box
+    ensures { result ≡ specs.first_box (drop (length open.now - 1) open.now) }
+{
+    let n = open.len();
+    if n == 0 {
+        return first_box(open);
+    }
+    match open.get(n - 1..) {
+        Some(rest) => first_box(rest),
+        None => first_box(&[]),
+    }
+}
+
+/// The boxes with, at each end tag, the box of the element that ends there.
+fn mated(tree: &[Event], boxes: &[Box]) -> Vec<Box>
+    ensures { result ≡ specs.mated tree.now boxes.now [] }
+{
+    let mut out: Vec<Box> = Vec::new();
+    let mut open: Vec<Box> = Vec::new();
+    let mut left = tree;
+    let mut styles = boxes;
+    while let Some((&e, rest)) = left.split_first() {
+        let b = first_box(styles);
+        if is_start(e) {
+            out.push(b);
+            open.push(b);
+        } else if is_end(e) {
+            out.push(top_box(open.as_slice()));
+            let n = open.len();
+            if n > 0 {
+                open.truncate(n - 1);
+            }
+        } else {
+            out.push(b);
+        }
+        styles = later(styles);
+        left = rest;
+    }
+    out
+}
+
+fn ahead(rest: &[Out]) -> Tell
+    ensures { result ≡ specs.ahead rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&x, others)) = left.split_first() else { return (0, 0) };
+        if x.0.1.0 > 0 {
+            return (x.0.1.0 - 1, x.0.1.1);
+        }
+        left = others;
+    }
+}
+
+fn raised(r: Rect, told: Tell, size: u32) -> Rect
+    ensures { result ≡ specs.raised r told size }
+{
+    if r.0 == 0 && r.3 > 0 {
+        return (r.0, plus(r.1, told.1), minus(plus(r.2, told.0), ascent(size)), r.3, r.4);
+    }
+    r
+}
+
+fn align(all: &[Out], fonts: &[u32]) -> Vec<Rect>
+    ensures { result ≡ specs.align all.now fonts.now }
+{
+    let mut out: Vec<Rect> = Vec::new();
+    let mut left = all;
+    let mut sizes = fonts;
+    while let Some((&x, rest)) = left.split_first() {
+        out.push(raised(x.0.0, ahead(rest), first_size(sizes)));
+        sizes = sizes_from(sizes, 1);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the rectangle of the block that ends there, the cell of the
+/// character that is set there, or zeros.
+///
+/// `view` is the viewport's width and height in 64ths of a pixel, `boxes` are the tree's, from `style::boxes`, `fonts`
+/// its font sizes, from `style::fonts`, `leads` its line heights, from `style::leads`, and `modes` its `white-space`,
+/// from `style::whites`.
+pub fn layout(view: View, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &[u32], modes: &[u8]) -> Vec<Rect>
+    ensures { result ≡ specs.layout view tree.now boxes.now fonts.now leads.now modes.now }
+{
+    let mates = mated(tree, boxes);
+    let flowed = flow(view.0, view.1, tree, mates.as_slice(), fonts, leads, modes);
+    let mut out = align(flowed.as_slice(), fonts);
+    out.truncate(tree.len());
+    out
+}
+
+/// One event with what is known about it, as `specs.Cell` says.
+pub type Cell = (Event, Box, u8, u32, Rect, Tell, Snap, Snap);
+
+fn first_out(outs: &[Out]) -> Out
+    ensures { result ≡ specs.first_out outs.now }
+{
+    match outs.split_first() {
+        Some((&x, _)) => x,
+        None => (
+            ((0, 0, 0, 0, 0), (0, 0)),
+            ((3, 0, 0, 0, 0, 0, (0, 0, 0, 0), 0, 0, 0, 0, 0), (0, 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false), (0, 0, 0, (0, 0), false, false, 0)),
+        ),
+    }
+}
+
+fn outs_from(outs: &[Out], keep: usize) -> &[Out]
+    ensures { result.now ≡ drop keep outs.now }
+{
+    match outs.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn cells(tree: &[Event], boxes: &[Box], modes: &[u8], fonts: &[u32], outs: &[Out]) -> Vec<Cell>
+    ensures { result ≡ specs.cells tree.now boxes.now modes.now fonts.now outs.now }
+{
+    let mut out: Vec<Cell> = Vec::new();
+    let mut left = tree;
+    let mut styles = boxes;
+    let mut folds = modes;
+    let mut sizes = fonts;
+    let mut kept = outs;
+    while let Some((&e, rest)) = left.split_first() {
+        let o = first_out(kept);
+        let after = outs_from(kept, 1);
+        out.push((e, first_box(styles), first_mode(folds), first_size(sizes), o.0.0, o.0.1, o.1, first_out(after).1));
+        styles = later(styles);
+        folds = modes_from(folds, 1);
+        sizes = sizes_from(sizes, 1);
+        kept = after;
+        left = rest;
+    }
+    out
+}
+
+fn waits(pen: Pen) -> bool
+    ensures { result ≡ specs.waits pen }
+{
+    plus(pen.2.0, pen.2.1) > 0
+}
+
+fn role(c: Cell) -> u8
+    ensures { result ≡ specs.role c }
+{
+    let a = sort(char(c.0), c.2);
+    if is_start(c.0) {
+        if c.6.0.0 == 3 || c.1.0 == 1 { 0 } else if c.7.0.0 == 3 { 1 } else if pass(c.1.0) { 2 } else { 1 }
+    } else if is_end(c.0) {
+        if boxless(c.6.0) { 3 } else if blocky(c.6.0) { 1 } else { 0 }
+    } else if is_text(c.0) {
+        if c.6.0.0 == 3 { 0 }
+        else if a == 1 { 1 }
+        else if a == 2 { if c.5.0 > 0 { 6 } else { 0 } }
+        else if a == 3 { 0 }
+        else if a == 5 || a == 7 { 5 }
+        else { 4 }
+    } else {
+        0
+    }
+}
+
+fn own_tell(t: Tell) -> Tell
+    ensures { result ≡ specs.own_tell t }
+{
+    if t.0 > 0 { (t.0 - 1, t.1) } else { (0, 0) }
+}
+
+fn told(rest: &[Cell], fin: Tell) -> Tell
+    ensures { result ≡ specs.told rest.now fin }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&c, others)) = left.split_first() else { return own_tell(fin) };
+        if c.5.0 > 0 {
+            return own_tell(c.5);
+        }
+        left = others;
+    }
+}
+
+fn fits(c: Cell) -> bool
+    ensures { result ≡ specs.fits c }
+{
+    if c.6.1.3 {
+        return true;
+    }
+    if plus(start(c.6.1), extra(c.6.2)) as u64 <= c.6.0.3 as u64 * 1000 {
+        return true;
+    }
+    (c.6.0.3 as u64 * 1000) < plus(c.6.1.1, c.6.1.2.1) as u64
+}
+
+/// What becomes of the tags that wait after a space, as `specs.Spot` says.
+pub type Spot = (u8, u32, u32, Tell, Tell);
+
+fn resolve(rest: &[Cell], fin: Tell) -> Spot
+    ensures { result ≡ specs.resolve rest.now fin }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&c, others)) = left.split_first() else { return (2, 0, 0, (0, 0), (0, 0)) };
+        let r = role(c);
+        if r == 1 {
+            return (2, c.6.1.0, c.6.1.0, own_tell(c.5), own_tell(c.5));
+        }
+        if r == 4 {
+            if c.5.0 > 0 {
+                return (1, c.6.1.0, c.7.1.0, own_tell(c.5), told(others, fin));
+            }
+            return (0, c.6.1.0, c.6.1.0, told(others, fin), told(others, fin));
+        }
+        if r == 5 {
+            return (if fits(c) { 0 } else { 2 }, c.6.1.0, c.6.1.0, told(others, fin), told(others, fin));
+        }
+        left = others;
+    }
+}
+
+fn shifted(rest: &[Cell], fin: Tell) -> (bool, u32, u32, Tell)
+    ensures { result ≡ specs.shifted rest.now fin }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&c, others)) = left.split_first() else { return (false, 0, 0, (0, 0)) };
+        let r = role(c);
+        if r == 6 {
+            return (true, minus(c.6.1.1, minus(c.6.2.2, 1)), plus(c.6.1.0, deep(c.6.2.3)), told(others, fin));
+        }
+        let through = if r == 2 { true } else if r == 0 { if is_text(c.0) { c.6.0.0 == 3 } else { true } } else { false };
+        if !through {
+            return (false, 0, 0, (0, 0));
+        }
+        left = others;
+    }
+}
+
+/// A thing on a line, as `specs.Item` says.
+pub type Item = (u8, u32, u32, u32, u32, u32);
+
+fn spot(p: Frame, x: u32, t: Tell) -> u32
+    ensures { result ≡ specs.spot p x t }
+{
+    plus(plus(p.2, x / 1000), t.1)
+}
+
+fn marked(kind: u8, p: Frame, x: u32, wide: u32, margin: u32, top: u32, t: Tell, n: u32) -> Item
+    ensures { result ≡ specs.marked kind p x wide margin top t n }
+{
+    if kind == 3 {
+        return (kind, spot(p, minus(x, wide), t), spot(p, x, t), plus(top, t.0), n, spot(p, plus(x, margin), t));
+    }
+    (kind, spot(p, x, t), spot(p, plus(x, wide), t), plus(top, t.0), n, spot(p, minus(x, margin), t))
+}
+
+fn pended(kind: u8, c: Cell, s: Spot, cum: u32, wide: u32, margin: u32, n: u32, goes: bool, stays: u32, fold: u32) -> Item
+    ensures { result ≡ specs.pended kind c s cum wide margin n goes stays fold }
+{
+    if goes && s.0 == 1 {
+        return marked(kind, c.6.0, cum, wide, margin, s.2, s.4, plus(n, 1));
+    }
+    let space = if s.0 == 0 { c.7.1.2.0 } else { 0 };
+    marked(kind, c.6.0, plus(minus(plus(plus(c.7.1.1, c.7.1.2.1), space), fold), plus(stays, cum)), wide, margin, s.1, s.3, n)
+}
+
+fn folded(c: Cell, fold: u32) -> u32
+    ensures { result ≡ specs.folded c fold }
+{
+    let r = role(c);
+    if r == 5 {
+        if c.6.1.2.0 > 0 {
+            return if fits(c) { 0 } else { c.6.1.2.0 };
+        }
+        return fold;
+    }
+    if r == 4 || r == 1 {
+        return 0;
+    }
+    fold
+}
+
+fn stopped_at(c: Cell) -> bool
+    ensures { result ≡ specs.stopped_at c }
+{
+    if role(c) == 5 { sort(char(c.0), c.2) == 7 } else { false }
+}
+
+fn unfolded(c: Cell, fold: u32) -> u32
+    ensures { result ≡ specs.unfolded c fold }
+{
+    if stopped_at(c) { 0 } else { folded(c, fold) }
+}
+
+/// The line that a `br` or a kept line break ended last, as `specs.Dead` says.
+pub type Dead = (u32, u32, u32, Tell, u32);
+
+fn top_of(pen: Pen) -> u32
+    ensures { result ≡ specs.top_of pen }
+{
+    if pen.6 { pen.0 } else { plus(pen.0, pen.4) }
+}
+
+fn margin_before(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.margin_before b cw }
+{
+    cap(1000 * part(b.3.3, cw) as u64)
+}
+
+fn margin_after(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.margin_after b cw }
+{
+    cap(1000 * part(b.3.1, cw) as u64)
+}
+
+fn opens(c: Cell, rest: &[Cell], n: u32, fin: Tell, fold: u32) -> Item
+    ensures { result ≡ specs.opens c rest.now n fin fold }
+{
+    let cw = c.6.0.3;
+    let wide = cap(1000 * left_in(c.1, cw) as u64);
+    let margin = margin_before(c.1, cw);
+    if waits(c.7.1) {
+        if c.7.2.1 > 0 {
+            return pended(2, c, resolve(rest, fin), plus(minus(c.6.2.1, 1), margin), wide, margin, n, true, c.6.2.0, fold);
+        }
+        return pended(2, c, resolve(rest, fin), plus(c.6.2.0, margin), wide, margin, n, false, 0, fold);
+    }
+    let at = plus(minus(c.7.1.1, left_edge(c.1, cw)), margin);
+    let moved = shifted(rest, fin);
+    if moved.0 {
+        return marked(2, c.6.0, minus(at, moved.1), wide, margin, moved.2, moved.3, plus(n, 1));
+    }
+    marked(2, c.6.0, at, wide, margin, top_of(c.7.1), told(rest, fin), n)
+}
+
+fn shuts(c: Cell, rest: &[Cell], n: u32, d: Dead, fin: Tell, fold: u32) -> Item
+    ensures { result ≡ specs.shuts c rest.now n d fin fold }
+{
+    let cw = c.6.0.3;
+    let wide = cap(1000 * right_in(c.1, cw) as u64);
+    let margin = margin_after(c.1, cw);
+    let edge = right_edge(c.1, cw);
+    if c.6.2.5 {
+        return marked(3, c.6.0, minus(plus(plus(d.0, d.1), edge), margin), wide, margin, d.2, d.3, d.4);
+    }
+    if waits(c.7.1) {
+        if c.6.2.1 > 0 {
+            return pended(3, c, resolve(rest, fin), minus(plus(minus(c.6.2.1, 1), edge), margin), wide, margin, n, true, c.6.2.0, fold);
+        }
+        return pended(3, c, resolve(rest, fin), minus(plus(c.6.2.0, edge), margin), wide, margin, n, false, 0, fold);
+    }
+    marked(3, c.6.0, minus(c.7.1.1, margin), wide, margin, top_of(c.7.1), told(rest, fin), n)
+}
+
+fn counted(c: Cell, n: u32) -> u32
+    ensures { result ≡ specs.counted c n }
+{
+    if c.5.0 > 0 { plus(n, 1) } else { n }
+}
+
+fn sets(c: Cell, rest: &[Cell], n: u32, fin: Tell, fold: u32) -> Item
+    ensures { result ≡ specs.sets c rest.now n fin fold }
+{
+    let t = told(rest, fin);
+    if role(c) == 5 {
+        let less = folded(c, fold);
+        return (1, spot(c.6.0, minus(plus(start(c.6.1), extra(c.6.2)), less), t), spot(c.6.0, minus(plus(c.7.1.1, c.7.1.2.1), unfolded(c, fold)), t),
+                plus(c.7.1.0, t.0), n, 0);
+    }
+    if c.4.3 > 0 {
+        return (1, plus(c.4.1, t.1), plus(plus(c.4.1, c.4.3), t.1), plus(c.4.2, t.0), counted(c, n), 0);
+    }
+    let from = if c.5.0 > 0 { minus(c.6.2.1, 1) } else { plus(start(c.6.1), extra(c.6.2)) };
+    (1, spot(c.6.0, from, t), spot(c.6.0, c.7.1.1, t), plus(c.7.1.0, t.0), counted(c, n), 0)
+}
+
+fn item(c: Cell, rest: &[Cell], n: u32, d: Dead, fin: Tell, fold: u32) -> Item
+    ensures { result ≡ specs.item c rest.now n d fin fold }
+{
+    let r = role(c);
+    if r == 2 {
+        return opens(c, rest, n, fin, fold);
+    }
+    if r == 3 {
+        return shuts(c, rest, n, d, fin, fold);
+    }
+    if r == 4 || r == 5 {
+        return sets(c, rest, n, fin, fold);
+    }
+    if r == 1 && c.7.2.5 {
+        return marked(1, c.6.0, minus(plus(plus(c.6.1.1, c.6.1.2.1), extra(c.6.2)), fold), 0, 0, plus(c.6.1.0, c.6.1.4), own_tell(c.5), n);
+    }
+    (0, 0, 0, 0, 0, 0)
+}
+
+fn deadened(c: Cell, n: u32, d: Dead, fold: u32) -> Dead
+    ensures { result ≡ specs.deadened c n d fold }
+{
+    let r = role(c);
+    if r == 1 && c.7.2.5 {
+        return (minus(plus(plus(c.6.1.1, c.6.1.2.1), extra(c.6.2)), fold), 0, plus(c.6.1.0, c.6.1.4), own_tell(c.5), n);
+    }
+    if r == 3 && c.6.2.5 {
+        return (d.0, plus(d.1, right_edge(c.1, c.6.0.3)), d.2, d.3, d.4);
+    }
+    d
+}
+
+fn items(all: &[Cell], fin: Tell) -> Vec<Item>
+    ensures { result ≡ specs.items all.now 0 (0, 0, 0, (0, 0), 0) fin 0 }
+{
+    let mut out: Vec<Item> = Vec::new();
+    let mut n: u32 = 0;
+    let mut d: Dead = (0, 0, 0, (0, 0), 0);
+    let mut fold: u32 = 0;
+    let mut left = all;
+    while let Some((&c, rest)) = left.split_first() {
+        out.push(item(c, rest, n, d, fin, fold));
+        let dead = deadened(c, n, d, fold);
+        n = counted(c, n);
+        d = dead;
+        fold = unfolded(c, fold);
+        left = rest;
+    }
+    out
+}
+
+fn first_item(its: &[Item]) -> Item
+    ensures { result ≡ specs.first_item its.now }
+{
+    match its.split_first() {
+        Some((&i, _)) => i,
+        None => (0, 0, 0, 0, 0, 0),
+    }
+}
+
+fn items_from(its: &[Item], keep: usize) -> &[Item]
+    ensures { result.now ≡ drop keep its.now }
+{
+    match its.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn outer(i: Item) -> Item
+    ensures { result ≡ specs.outer i }
+{
+    if i.0 == 2 {
+        return (i.0, i.5, i.2, i.3, i.4, i.5);
+    }
+    if i.0 == 3 {
+        return (i.0, i.1, i.5, i.3, i.4, i.5);
+    }
+    i
+}
+
+/// An element's box on one line while it is gathered, as `specs.Part` says.
+pub type Part = (bool, u32, u32, u32, u32);
+
+fn widened(cur: Part, i: Item) -> Part
+    ensures { result ≡ specs.widened cur i }
+{
+    if i.0 == 0 {
+        return cur;
+    }
+    if cur.0 && cur.1 == i.4 {
+        return (true, cur.1, less(cur.2, i.1), most(cur.3, i.2), cur.4);
+    }
+    (true, i.4, i.1, i.2, i.3)
+}
+
+fn parts(cur: Part, i: Item) -> bool
+    ensures { result ≡ specs.parts cur i }
+{
+    if i.0 == 0 {
+        return false;
+    }
+    if cur.0 {
+        return cur.1 != i.4;
+    }
+    false
+}
+
+fn gather(rest: &[Cell], things: &[Item], first: Part) -> Vec<Part>
+    ensures { result ≡ specs.gather rest.now things.now 0 0 first }
+{
+    let mut out: Vec<Part> = Vec::new();
+    let mut lvl: u32 = 0;
+    let mut skip: u32 = 0;
+    let mut cur = first;
+    let mut left = rest;
+    let mut its = things;
+    'scan: loop {
+        let Some((&c, others)) = left.split_first() else {
+            if cur.0 {
+                out.push(cur);
+            }
+            return out;
+        };
+        if skip > 0 {
+            skip = if is_start(c.0) { bump(skip) } else if is_end(c.0) { skip - 1 } else { skip };
+        } else if is_start(c.0) && role(c) == 1 && c.7.0.0 != 3 {
+            skip = 1;
+        } else {
+            let i = first_item(its);
+            if is_end(c.0) && lvl == 0 {
+                if parts(cur, i) {
+                    out.push(cur);
+                }
+                out.push(widened(cur, i));
+                return out;
+            }
+            let o = outer(i);
+            if parts(cur, o) {
+                out.push(cur);
+            }
+            cur = widened(cur, o);
+            lvl = if is_start(c.0) { bump(lvl) } else if is_end(c.0) { lvl - 1 } else { lvl };
+        }
+        its = items_from(its, 1);
+        left = others;
+    }
+}
+
+/// An inline box: (the element's id, x, y, width, height, and 1 for its first box plus 2 for its last), in 64ths of a pixel.
+pub type Frag = (usize, u32, u32, u32, u32, u8);
+
+fn boxed(id: usize, b: Box, cw: u32, size: u32, all: &[Part], out: &mut Vec<Frag>)
+    ensures { out.new ≡ out.old ++ specs.boxed id b cw size true all.now }
+{
+    let mut first = true;
+    let mut left = all;
+    while let Some((&f, rest)) = left.split_first() {
+        let top = minus(f.4, plus(ascent(size), top_in(b, cw)));
+        let bottom = plus(minus(plus(f.4, line(size)), ascent(size)), bottom_in(b, cw));
+        let last = rest.is_empty();
+        let ends: u8 = if first { if last { 3 } else { 1 } } else if last { 2 } else { 0 };
+        out.push((id, f.2, top, minus(f.3, f.2), minus(bottom, top), ends));
+        first = false;
+        left = rest;
+    }
+}
+
+fn own_boxes(c: Cell, rest: &[Cell], its: &[Item], id: usize, out: &mut Vec<Frag>)
+    ensures { out.new ≡ out.old ++ specs.own_boxes c rest.now its.now id }
+{
+    if role(c) == 2 {
+        let found = gather(rest, items_from(its, 1), widened((false, 0, 0, 0, 0), first_item(its)));
+        boxed(id, c.1, c.6.0.3, c.3, found.as_slice(), out);
+    }
+}
+
+fn inlines(all: &[Cell], things: &[Item]) -> Vec<Frag>
+    ensures { result ≡ specs.inlines all.now things.now 0 }
+{
+    let mut out: Vec<Frag> = Vec::new();
+    let mut id: usize = 0;
+    let mut left = all;
+    let mut its = things;
+    while let Some((&c, rest)) = left.split_first() {
+        id += 1;
+        own_boxes(c, rest, its, id, &mut out);
+        its = items_from(its, 1);
+        left = rest;
+    }
+    out
+}
+
+/// The boxes of the elements that have no box in `layout`, line by line: for each, (the element's id, x, y, width,
+/// height, ends) in 64ths of a pixel, where `ends` is 1 for the element's first box, 2 for its last and 3 for both.
+///
+/// The arguments are `layout`'s.
+pub fn inline_boxes(view: View, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &[u32], modes: &[u8]) -> Vec<Frag>
+    ensures { result ≡ specs.inline_boxes view tree.now boxes.now fonts.now leads.now modes.now }
+{
+    let mates = mated(tree, boxes);
+    let flowed = flow(view.0, view.1, tree, mates.as_slice(), fonts, leads, modes);
+    let all = cells(tree, mates.as_slice(), modes, fonts, flowed.as_slice());
+    let fin = first_out(outs_from(flowed.as_slice(), tree.len())).0.1;
+    let things = items(all.as_slice(), fin);
+    inlines(all.as_slice(), things.as_slice())
+}
+
+#[cfg(test)]
+const UA: [u32; 20] = [100, 105, 118, 44, 112, 123, 100, 105, 115, 112, 108, 97, 121, 58, 98, 108, 111, 99, 107, 125];
+#[cfg(test)]
+const AUTHOR: [u32; 95] = [100, 105, 118, 123, 119, 105, 100, 116, 104, 58, 53, 48, 37, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 97, 117, 116, 111, 59, 109, 97, 114, 103, 105, 110, 45, 114, 105, 103, 104, 116, 58, 97, 117, 116, 111, 59, 112, 97, 100, 100, 105, 110, 103, 45, 116, 111, 112, 58, 49, 112, 120, 125, 32, 112, 123, 104, 101, 105, 103, 104, 116, 58, 50, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 51, 112, 120, 125];
+
+#[test]
+#[partial]
+fn centers_a_block() {
+    // `<div><p></p></div>` in a viewport of 100px, with `div{width:50%;margin-left:auto;margin-right:auto;padding-top:1px}`
+    // and `p{height:2px;margin-left:3px}`, and both blocks by the user agent's sheet.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 112, 62, 60, 47, 112, 62, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&AUTHOR).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // The div starts at event 0 and ends at 9, and the p starts at 5 and ends at 8.
+    assert!(rects.len() == 10);
+    assert!(rects[9].0 == 1 && rects[9].1 == 1600 && rects[9].2 == 0 && rects[9].3 == 3200 && rects[9].4 == 192);
+    assert!(rects[8].0 == 6 && rects[8].1 == 1792 && rects[8].2 == 64 && rects[8].3 == 3008 && rects[8].4 == 128);
+}
+
+#[test]
+#[partial]
+fn breaks_a_line_at_a_space() {
+    // `<div>ab cd</div>` in a viewport of 24px, which is two characters: `cd` goes to a second line.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 98, 32, 99, 100, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((1536, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // The text is events 5 to 9 and the div ends at 10.
+    assert!(rects.len() == 11);
+    assert!(rects[5].0 == 0 && rects[5].1 == 0 && rects[5].2 == 0 && rects[5].3 == 768 && rects[5].4 == 1280);
+    assert!(rects[6].1 == 768 && rects[6].2 == 0 && rects[7].3 == 0);
+    assert!(rects[8].1 == 0 && rects[8].2 == 1280 && rects[9].1 == 768 && rects[9].2 == 1280);
+    assert!(rects[10].0 == 1 && rects[10].3 == 1536 && rects[10].4 == 2560);
+}
+
+#[test]
+#[partial]
+fn moves_a_line_right() {
+    // `<div>ab cd</div>` in a viewport of 48px, which is four characters, with `div{text-align:right}`: each of the two
+    // lines ends at the right edge.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 98, 32, 99, 100, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 116, 101, 120, 116, 45, 97, 108, 105, 103, 110, 58, 114, 105, 103, 104, 116, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((3072, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // The text is events 5 to 9 and the div ends at 10.
+    assert!(rects.len() == 11);
+    assert!(rects[5].1 == 1536 && rects[5].2 == 0 && rects[6].1 == 2304 && rects[6].2 == 0);
+    assert!(rects[8].1 == 1536 && rects[8].2 == 1280 && rects[9].1 == 2304 && rects[9].2 == 1280);
+    assert!(rects[10].0 == 1 && rects[10].1 == 0 && rects[10].3 == 3072 && rects[10].4 == 2560);
+}
+
+#[test]
+#[partial]
+fn makes_a_line_higher() {
+    // `<div>ab</div>` with `div{line-height:40px}`: the line is 40px high, and the text, which is 20px high, is in its middle.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 98, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 108, 105, 110, 101, 45, 104, 101, 105, 103, 104, 116, 58, 52, 48, 112, 120, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // The text is events 5 and 6 and the div ends at 7.
+    assert!(rects.len() == 8);
+    assert!(leads[5] == 2560 && leads[0] == 2560);
+    assert!(rects[5].1 == 0 && rects[5].2 == 640 && rects[5].4 == 1280 && rects[6].1 == 768 && rects[6].2 == 640);
+    assert!(rects[7].0 == 1 && rects[7].2 == 0 && rects[7].4 == 2560);
+}
+
+#[test]
+#[partial]
+fn breaks_a_line_at_a_br() {
+    // `<div>a<br><br>b</div>`: `a` is on the first line, the second is empty, and `b` is on the third.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 60, 98, 114, 62, 60, 98, 114, 62, 98, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // `a` is event 5, each `br` is five events, `b` is event 16 and the div ends at 17.
+    assert!(rects.len() == 18);
+    assert!(rects[5].1 == 0 && rects[5].2 == 0 && rects[5].3 == 768);
+    assert!(rects[16].1 == 0 && rects[16].2 == 2560 && rects[16].3 == 768);
+    assert!(rects[17].0 == 1 && rects[17].4 == 3840);
+}
+
+#[test]
+#[partial]
+fn keeps_spaces_and_stops_wrapping() {
+    // `<div>a  b</div>` with `white-space: pre`: both spaces are kept, so `b` is three characters to the right.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 32, 32, 98, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 119, 104, 105, 116, 101, 45, 115, 112, 97, 99, 101, 58, 112, 114, 101, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // `a` is event 5, the spaces are 6 and 7, and `b` is event 8.
+    assert!(rects.len() == 10);
+    assert!(rects[5].1 == 0 && rects[5].2 == 0);
+    assert!(rects[8].1 == 2304 && rects[8].2 == 0);
+
+    // `<div>aaaa bbbb</div>` with `white-space: nowrap`, in a window 100px wide: nine characters are 108px, and
+    // the second word stays on the first line.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 97, 97, 97, 32, 98, 98, 98, 98, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 119, 104, 105, 116, 101, 45, 115, 112, 97, 99, 101, 58, 110, 111, 119, 114, 97, 112, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // The first `b` is event 10.
+    assert!(rects.len() == 15);
+    assert!(rects[10].1 == 3840 && rects[10].2 == 0);
+
+    // Without it, the second word goes to the next line.
+    let author = sheet::parse(css::tokenize(&[]).as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    assert!(rects.len() == 15);
+    assert!(rects[10].1 == 0 && rects[10].2 == 1280);
+}
+
+#[test]
+#[partial]
+fn sets_a_tab_at_the_next_stop() {
+    // `<div>a<tab>b</div>` with `white-space: pre`: the stops are eight characters apart, so `b` is at 96px.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 9, 98, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 119, 104, 105, 116, 101, 45, 115, 112, 97, 99, 101, 58, 112, 114, 101, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // `a` is event 5, the tab is 6, and `b` is event 7.
+    assert!(rects.len() == 9);
+    assert!(rects[5].1 == 0 && rects[5].2 == 0);
+    assert!(rects[7].1 == 6144 && rects[7].2 == 0);
+}
+
+#[test]
+#[partial]
+fn gives_an_inline_elements_edges_their_room() {
+    // `<div>a<b>c</b>d</div>` with `b { padding-left: 4px; margin-right: 2px }`: `c` is 4px after `a`, and `d` 2px after `c`.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 60, 98, 62, 99, 60, 47, 98, 62, 100, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[98, 123, 112, 97, 100, 100, 105, 110, 103, 45, 108, 101, 102, 116, 58, 52, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 114, 105, 103, 104, 116, 58, 50, 112, 120, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // `a` is event 5, the start tag of `b` is events 6 to 8, `c` is event 9, and `d` is event 11.
+    assert!(rects.len() == 13);
+    assert!(rects[5].1 == 0 && rects[5].3 == 768);
+    assert!(rects[9].1 == 1024 && rects[9].3 == 768);
+    assert!(rects[11].1 == 1920 && rects[11].3 == 768);
+}
+
+#[test]
+#[partial]
+fn finds_an_inline_elements_box() {
+    // The page of the test above: the box of `b` starts where its padding does, 12px in, and ends with `c`, before its margin.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 60, 98, 62, 99, 60, 47, 98, 62, 100, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[98, 123, 112, 97, 100, 100, 105, 110, 103, 45, 108, 101, 102, 116, 58, 52, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 114, 105, 103, 104, 116, 58, 50, 112, 120, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let found = inline_boxes((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // The start tag of `b` is event 6, so its id is 7; the box is its only one, so it is both the first and the last.
+    assert!(found.len() == 1);
+    assert!(found[0].0 == 7 && found[0].1 == 768 && found[0].3 == 1024 && found[0].5 == 3);
+    assert!(found[0].2 == 0 && found[0].4 == 1280);
+}

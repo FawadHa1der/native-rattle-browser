@@ -1,0 +1,2503 @@
+//! Computed style, so far each element's `display` and the lengths of its box.
+//!
+//! `keep`, `display` and `sizes` are proved equal to `specs.keep`, `specs.display` and
+//! `specs.sizes`, which say what the numbers are and what isn't covered.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use cascade::Best;
+use css::Piece;
+use dom::Link;
+use sheet::Node;
+use tokenizer::Event;
+use values::Length;
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn pkind(p: Piece) -> u8
+    ensures { result ≡ specs.pkind p }
+{
+    match p {
+        Piece::Space => 1,
+        Piece::Name => 2,
+        Piece::Char(_) => 3,
+        Piece::IdentEnd => 4,
+        _ => 0,
+    }
+}
+
+fn kind(n: Node) -> u8
+    ensures { result ≡ specs.kind n }
+{
+    match n {
+        Node::Tok(p) => pkind(p),
+        Node::Letter(_) => 9,
+        Node::Important => 10,
+        Node::DeclEnd => 11,
+        Node::Decl => 13,
+        _ => 12,
+    }
+}
+
+fn pchar(p: Piece) -> u32
+    ensures { result ≡ specs.pchar p }
+{
+    match p {
+        Piece::Char(c) => c,
+        _ => 0,
+    }
+}
+
+fn char(n: Node) -> u32
+    ensures { result ≡ specs.char n }
+{
+    match n {
+        Node::Tok(p) => pchar(p),
+        Node::Letter(c) => c,
+        _ => 0,
+    }
+}
+
+fn closes(rest: &[Node]) -> bool
+    ensures { result ≡ specs.closes rest.now }
+{
+    for &n in rest {
+        if kind(n) != 1 {
+            return kind(n) == 10 || kind(n) == 11;
+        }
+    }
+    true
+}
+
+fn ended(rest: &[Node]) -> bool
+    ensures { result ≡ specs.ended rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 4 {
+                return closes(others);
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+fn spelled(word: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.spelled word.now rest.now }
+{
+    let mut word = word;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else { return ended(left) };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 3 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn word(rest: &[Node]) -> u8
+    ensures { result ≡ specs.word rest.now }
+{
+    if spelled(b"none", rest) {
+        return 1;
+    }
+    if spelled(b"block", rest) {
+        return 2;
+    }
+    if spelled(b"inline", rest) {
+        return 3;
+    }
+    if spelled(b"inline-block", rest) {
+        return 4;
+    }
+    if spelled(b"list-item", rest) {
+        return 5;
+    }
+    if spelled(b"flex", rest) {
+        return 6;
+    }
+    if spelled(b"inline-flex", rest) {
+        return 7;
+    }
+    if spelled(b"grid", rest) {
+        return 8;
+    }
+    if spelled(b"inline-grid", rest) {
+        return 9;
+    }
+    if spelled(b"table", rest) {
+        return 10;
+    }
+    if spelled(b"inline-table", rest) {
+        return 11;
+    }
+    if spelled(b"table-row", rest) {
+        return 12;
+    }
+    if spelled(b"table-cell", rest) {
+        return 13;
+    }
+    if spelled(b"table-row-group", rest) {
+        return 14;
+    }
+    if spelled(b"table-header-group", rest) {
+        return 15;
+    }
+    if spelled(b"table-footer-group", rest) {
+        return 16;
+    }
+    if spelled(b"table-column", rest) {
+        return 17;
+    }
+    if spelled(b"table-column-group", rest) {
+        return 18;
+    }
+    if spelled(b"table-caption", rest) {
+        return 19;
+    }
+    if spelled(b"flow-root", rest) {
+        return 20;
+    }
+    if spelled(b"contents", rest) {
+        return 21;
+    }
+    if spelled(b"inherit", rest) {
+        return 30;
+    }
+    if spelled(b"initial", rest) {
+        return 31;
+    }
+    if spelled(b"unset", rest) {
+        return 32;
+    }
+    if spelled(b"revert", rest) {
+        return 33;
+    }
+    if spelled(b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn unspace(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.unspace rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 1 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn named(rest: &[Node]) -> u8
+    ensures { result ≡ specs.named rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return word(others);
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+fn past(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.past rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 9 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn value(rest: &[Node]) -> u8
+    ensures { result ≡ specs.value rest.now }
+{
+    named(unspace(past(rest)))
+}
+
+fn names(property: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.names property.now rest.now }
+{
+    let mut word = property;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else {
+            let Some((&n, _)) = left.split_first() else { return true };
+            return kind(n) != 9;
+        };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 9 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn stroke_word(rest: &[Node]) -> u8
+    ensures { result ≡ specs.stroke_word rest.now }
+{
+    if spelled(b"none", rest) {
+        return 1;
+    }
+    if spelled(b"hidden", rest) {
+        return 2;
+    }
+    if spelled(b"dotted", rest) {
+        return 3;
+    }
+    if spelled(b"dashed", rest) {
+        return 4;
+    }
+    if spelled(b"solid", rest) {
+        return 5;
+    }
+    if spelled(b"double", rest) {
+        return 6;
+    }
+    if spelled(b"groove", rest) {
+        return 7;
+    }
+    if spelled(b"ridge", rest) {
+        return 8;
+    }
+    if spelled(b"inset", rest) {
+        return 9;
+    }
+    if spelled(b"outset", rest) {
+        return 10;
+    }
+    if spelled(b"content-box", rest) {
+        return 11;
+    }
+    if spelled(b"border-box", rest) {
+        return 12;
+    }
+    if spelled(b"inherit", rest) {
+        return 30;
+    }
+    if spelled(b"initial", rest) {
+        return 31;
+    }
+    if spelled(b"unset", rest) {
+        return 32;
+    }
+    if spelled(b"revert", rest) {
+        return 33;
+    }
+    if spelled(b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn stroked(rest: &[Node]) -> u8
+    ensures { result ≡ specs.stroked rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return stroke_word(others);
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+fn lined(rest: &[Node]) -> u8
+    ensures { result ≡ specs.lined rest.now }
+{
+    stroked(unspace(past(rest)))
+}
+
+fn girth_word(rest: &[Node]) -> Length
+    ensures { result ≡ specs.girth_word rest.now }
+{
+    if spelled(b"thin", rest) {
+        return (2, false, 64);
+    }
+    if spelled(b"medium", rest) {
+        return (2, false, 192);
+    }
+    if spelled(b"thick", rest) {
+        return (2, false, 320);
+    }
+    (0, false, 0)
+}
+
+fn girth(rest: &[Node]) -> Length
+    ensures { result ≡ specs.girth rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return girth_word(others);
+            }
+            (0, false, 0)
+        }
+        None => (0, false, 0),
+    }
+}
+
+fn edge(value: &[Node]) -> Length
+    ensures { result ≡ specs.edge value.now }
+{
+    let g = girth(unspace(value));
+    if g.0 == 0 {
+        return values::length(value);
+    }
+    g
+}
+
+fn styles(rest: &[Node]) -> bool
+    ensures { result ≡ specs.styles rest.now }
+{
+    if names(b"border-top-style", rest) {
+        return true;
+    }
+    if names(b"border-right-style", rest) {
+        return true;
+    }
+    if names(b"border-bottom-style", rest) {
+        return true;
+    }
+    names(b"border-left-style", rest)
+}
+
+fn group(rest: &[Node]) -> u8
+    ensures { result ≡ specs.group rest.now }
+{
+    if names(b"width", rest) {
+        return 1;
+    }
+    if names(b"height", rest) {
+        return 1;
+    }
+    if names(b"margin-top", rest) {
+        return 2;
+    }
+    if names(b"margin-right", rest) {
+        return 2;
+    }
+    if names(b"margin-bottom", rest) {
+        return 2;
+    }
+    if names(b"margin-left", rest) {
+        return 2;
+    }
+    if names(b"padding-top", rest) {
+        return 3;
+    }
+    if names(b"padding-right", rest) {
+        return 3;
+    }
+    if names(b"padding-bottom", rest) {
+        return 3;
+    }
+    if names(b"padding-left", rest) {
+        return 3;
+    }
+    if names(b"border-top-width", rest) {
+        return 4;
+    }
+    if names(b"border-right-width", rest) {
+        return 4;
+    }
+    if names(b"border-bottom-width", rest) {
+        return 4;
+    }
+    if names(b"border-left-width", rest) {
+        return 4;
+    }
+    if names(b"min-width", rest) {
+        return 1;
+    }
+    if names(b"min-height", rest) {
+        return 1;
+    }
+    if names(b"max-width", rest) {
+        return 5;
+    }
+    if names(b"max-height", rest) {
+        return 5;
+    }
+    0
+}
+
+fn allowed(g: u8, l: Length) -> bool
+    ensures { result ≡ specs.allowed g l }
+{
+    if l.0 == 0 {
+        return false;
+    }
+    if l.0 >= 30 {
+        return true;
+    }
+    if l.0 == 1 {
+        return g < 3;
+    }
+    if l.1 {
+        return g == 2;
+    }
+    if l.0 == 3 {
+        return g != 4;
+    }
+    true
+}
+
+/// (kind, size), as `specs.Pitch` says.
+pub type Pitch = (u8, u32);
+
+fn font_word(rest: &[Node]) -> Pitch
+    ensures { result ≡ specs.font_word rest.now }
+{
+    if spelled(b"xx-small", rest) {
+        return (6, 1);
+    }
+    if spelled(b"x-small", rest) {
+        return (6, 2);
+    }
+    if spelled(b"small", rest) {
+        return (6, 3);
+    }
+    if spelled(b"medium", rest) {
+        return (6, 4);
+    }
+    if spelled(b"large", rest) {
+        return (6, 5);
+    }
+    if spelled(b"x-large", rest) {
+        return (6, 6);
+    }
+    if spelled(b"xx-large", rest) {
+        return (6, 7);
+    }
+    if spelled(b"xxx-large", rest) {
+        return (6, 8);
+    }
+    if spelled(b"smaller", rest) {
+        return (18, 0);
+    }
+    if spelled(b"larger", rest) {
+        return (19, 0);
+    }
+    (0, 0)
+}
+
+fn keyed(rest: &[Node]) -> Pitch
+    ensures { result ≡ specs.keyed rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return font_word(others);
+            }
+            (0, 0)
+        }
+        None => (0, 0),
+    }
+}
+
+fn lengthy(l: Length) -> Pitch
+    ensures { result ≡ specs.lengthy l }
+{
+    if l.1 {
+        return (0, 0);
+    }
+    if l.0 == 2 {
+        return (1, most(l.2 as u64 * 1000));
+    }
+    if l.0 == 3 {
+        return (3, l.2);
+    }
+    if l.0 == 4 {
+        return (2, l.2);
+    }
+    if l.0 == 5 {
+        return (5, l.2);
+    }
+    if l.0 >= 30 {
+        return (l.0, 0);
+    }
+    (0, 0)
+}
+
+fn pitch(value: &[Node]) -> Pitch
+    ensures { result ≡ specs.pitch value.now }
+{
+    let k = keyed(unspace(value));
+    if k.0 == 0 {
+        return lengthy(values::length(value));
+    }
+    k
+}
+
+fn tinted(rest: &[Node]) -> bool
+    ensures { result ≡ specs.tinted rest.now }
+{
+    if names(b"border-top-color", rest) {
+        return true;
+    }
+    if names(b"border-right-color", rest) {
+        return true;
+    }
+    if names(b"border-bottom-color", rest) {
+        return true;
+    }
+    names(b"border-left-color", rest)
+}
+
+fn sound(k: u8) -> bool
+    ensures { result ≡ specs.sound k }
+{
+    if k == 0 {
+        return false;
+    }
+    if k == 11 {
+        return false;
+    }
+    k != 12
+}
+
+fn fold_word(rest: &[Node]) -> u8
+    ensures { result ≡ specs.fold_word rest.now }
+{
+    if spelled(b"normal", rest) {
+        return 1;
+    }
+    if spelled(b"nowrap", rest) {
+        return 2;
+    }
+    if spelled(b"pre", rest) {
+        return 3;
+    }
+    if spelled(b"pre-wrap", rest) {
+        return 4;
+    }
+    if spelled(b"pre-line", rest) {
+        return 5;
+    }
+    if spelled(b"inherit", rest) {
+        return 30;
+    }
+    if spelled(b"initial", rest) {
+        return 31;
+    }
+    if spelled(b"unset", rest) {
+        return 32;
+    }
+    if spelled(b"revert", rest) {
+        return 33;
+    }
+    if spelled(b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn folded(rest: &[Node]) -> u8
+    ensures { result ≡ specs.folded rest.now }
+{
+    match rest.split_first() {
+        Some((&n, after)) => {
+            if kind(n) == 2 {
+                return fold_word(after);
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+fn folding(rest: &[Node]) -> u8
+    ensures { result ≡ specs.folding rest.now }
+{
+    folded(unspace(past(rest)))
+}
+
+fn normal(rest: &[Node]) -> bool
+    ensures { result ≡ specs.normal rest.now }
+{
+    match rest.split_first() {
+        Some((&n, after)) => kind(n) == 2 && spelled(b"normal", after),
+        None => false,
+    }
+}
+
+fn pace(value: &[Node]) -> Length
+    ensures { result ≡ specs.pace value.now }
+{
+    let l = values::length(value);
+    if l.0 >= 2 && l.0 <= 5 {
+        if l.1 {
+            return (0, false, 0);
+        }
+        return l;
+    }
+    if l.0 >= 30 {
+        return l;
+    }
+    let f = values::factor(value);
+    if f.0 == 1 {
+        return (7, false, f.1);
+    }
+    if normal(unspace(value)) {
+        return (8, false, 0);
+    }
+    (0, false, 0)
+}
+
+fn pfkind(p: Piece) -> u8
+    ensures { result ≡ specs.pfkind p }
+{
+    match p {
+        Piece::Space => 1,
+        Piece::Name => 2,
+        Piece::Char(_) => 3,
+        Piece::IdentEnd => 4,
+        Piece::Str => 5,
+        Piece::StrEnd => 6,
+        Piece::Comma => 7,
+        _ => 0,
+    }
+}
+
+fn fkind(n: Node) -> u8
+    ensures { result ≡ specs.fkind n }
+{
+    match n {
+        Node::Tok(p) => pfkind(p),
+        Node::Letter(_) => 9,
+        Node::Important => 10,
+        Node::DeclEnd => 11,
+        Node::Decl => 13,
+        _ => 12,
+    }
+}
+
+fn stops(rest: &[Node]) -> bool
+    ensures { result ≡ specs.stops rest.now }
+{
+    for &n in rest {
+        if fkind(n) != 1 {
+            return fkind(n) == 7 || fkind(n) == 10 || fkind(n) == 11;
+        }
+    }
+    true
+}
+
+fn halted(rest: &[Node]) -> bool
+    ensures { result ≡ specs.halted rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 4 {
+                return stops(others);
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+fn alone(word: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.alone word.now rest.now }
+{
+    let mut word = word;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else { return halted(left) };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 3 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn reserved(rest: &[Node]) -> bool
+    ensures { result ≡ specs.reserved rest.now }
+{
+    if alone(b"inherit", rest) {
+        return true;
+    }
+    if alone(b"initial", rest) {
+        return true;
+    }
+    if alone(b"unset", rest) {
+        return true;
+    }
+    if alone(b"revert", rest) {
+        return true;
+    }
+    if alone(b"revert-layer", rest) {
+        return true;
+    }
+    alone(b"default", rest)
+}
+
+fn turn(s: u8, k: u8, bad: bool) -> u8
+    ensures { result ≡ specs.turn s k bad }
+{
+    if s == 0 {
+        if k == 1 {
+            return 0;
+        }
+        if k == 2 {
+            return if bad { 9 } else { 1 };
+        }
+        return if k == 5 { 3 } else { 9 };
+    }
+    if s == 1 {
+        if k == 3 {
+            return 1;
+        }
+        return if k == 4 { 2 } else { 9 };
+    }
+    if s == 2 {
+        if k == 1 {
+            return 2;
+        }
+        if k == 2 {
+            return 1;
+        }
+        return if k == 7 { 0 } else { 9 };
+    }
+    if s == 3 {
+        return if k == 6 { 4 } else { 3 };
+    }
+    if k == 1 {
+        return 4;
+    }
+    if k == 7 { 0 } else { 9 }
+}
+
+fn done(s: u8) -> bool
+    ensures { result ≡ specs.done s }
+{
+    s == 2 || s == 4
+}
+
+fn listed(rest: &[Node]) -> bool
+    ensures { result ≡ specs.listed 0 rest.now }
+{
+    let mut s: u8 = 0;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return done(s) };
+        let k = fkind(n);
+        if k == 10 || k == 11 {
+            return done(s);
+        }
+        let next = turn(s, k, reserved(others));
+        if next == 9 {
+            return false;
+        }
+        s = next;
+        left = others;
+    }
+}
+
+fn monod(rest: &[Node]) -> bool
+    ensures { result ≡ specs.monod rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return spelled(b"monospace", others);
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+fn family(value: &[Node]) -> u8
+    ensures { result ≡ specs.family value.now }
+{
+    let v = unspace(value);
+    let wide = named(v);
+    if wide >= 30 {
+        return wide;
+    }
+    if listed(v) {
+        return if monod(v) { 2 } else { 1 };
+    }
+    0
+}
+
+fn fine(rest: &[Node]) -> bool
+    ensures { result ≡ specs.fine rest.now }
+{
+    if names(b"display", rest) {
+        return value(rest) != 0;
+    }
+    if names(b"font-size", rest) {
+        return pitch(past(rest)).0 != 0;
+    }
+    if names(b"background-color", rest) || names(b"color", rest) || tinted(rest) {
+        return values::color(past(rest)).0 != 0;
+    }
+    if styles(rest) {
+        return sound(lined(rest));
+    }
+    if names(b"box-sizing", rest) {
+        return lined(rest) >= 11;
+    }
+    if names(b"text-align", rest) {
+        return leaning(rest) != 0;
+    }
+    if names(b"line-height", rest) {
+        return pace(past(rest)).0 != 0;
+    }
+    if names(b"white-space", rest) {
+        return folding(rest) != 0;
+    }
+    if names(b"font-family", rest) {
+        return family(past(rest)) != 0;
+    }
+    let g = group(rest);
+    if g == 0 {
+        return true;
+    }
+    if g == 5 {
+        if value(rest) == 1 {
+            return true;
+        }
+        return allowed(3, values::length(past(rest)));
+    }
+    if g == 4 {
+        return allowed(g, edge(past(rest)));
+    }
+    allowed(g, values::length(past(rest)))
+}
+
+fn dropped(dropping: bool, n: Node, rest: &[Node]) -> bool
+    ensures { result ≡ specs.dropped dropping n rest.now }
+{
+    if kind(n) == 13 {
+        return !fine(rest);
+    }
+    dropping
+}
+
+/// A style sheet without the declarations that aren't valid.
+pub fn keep(sheet: &[Node]) -> Vec<Node>
+    ensures { result ≡ specs.keep sheet.now }
+{
+    let mut out = Vec::new();
+    let mut dropping = false;
+    let mut left = sheet;
+    while let Some((&n, rest)) = left.split_first() {
+        dropping = dropped(dropping, n, rest);
+        if !dropping {
+            out.push(n);
+        }
+        if kind(n) == 11 {
+            dropping = false;
+        }
+        left = rest;
+    }
+    out
+}
+
+/// The author's style sheet as the cascade takes it: shorthands written out, and without the
+/// declarations that aren't valid.
+pub fn ready(author: &[Node]) -> Vec<Node>
+    ensures { result ≡ specs.ready author.now }
+{
+    keep(shorthand::expand(author).as_slice())
+}
+
+fn beyond(sheet: &[Node], keep: usize) -> &[Node]
+    ensures { result.now ≡ drop keep sheet.now }
+{
+    match sheet.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn pick(sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.pick sheet.now place }
+{
+    if place == 0 {
+        return 0;
+    }
+    value(beyond(sheet, place))
+}
+
+fn head(out: &[u8]) -> u8
+    ensures { result ≡ specs.head out.now }
+{
+    match out.split_first() {
+        Some((&x, _)) => x,
+        None => 0,
+    }
+}
+
+fn since(out: &[u8], keep: usize) -> &[u8]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn at(out: &[u8], id: usize) -> u8
+    ensures { result ≡ specs.at out.now id }
+{
+    if id == 0 {
+        return 3;
+    }
+    head(since(out, id - 1))
+}
+
+fn is_start(e: Event) -> bool
+    ensures { result ≡ specs.is_start e }
+{
+    match e {
+        Event::StartTag => true,
+        _ => false,
+    }
+}
+
+fn first_link(links: &[Link]) -> Link
+    ensures { result ≡ specs.first_link links.now }
+{
+    match links.split_first() {
+        Some((&l, _)) => l,
+        None => (0, 0),
+    }
+}
+
+fn later_links(links: &[Link]) -> &[Link]
+    ensures { result.now ≡ drop 1 links.now }
+{
+    match links.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn first_best(best: &[Best]) -> Best
+    ensures { result ≡ specs.first_best best.now }
+{
+    match best.split_first() {
+        Some((&b, _)) => b,
+        None => (0, 0, 0),
+    }
+}
+
+fn later_best(best: &[Best]) -> &[Best]
+    ensures { result.now ≡ drop 1 best.now }
+{
+    match best.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn usual(u: u8) -> u8
+    ensures { result ≡ specs.usual u }
+{
+    if u >= 1 && u <= 21 { u } else { 3 }
+}
+
+fn settle(a: u8, u: u8, parent: u8) -> u8
+    ensures { result ≡ specs.settle a u parent }
+{
+    if a >= 1 && a <= 21 {
+        return a;
+    }
+    if a == 30 {
+        return parent;
+    }
+    if a == 31 || a == 32 {
+        return 3;
+    }
+    usual(u)
+}
+
+fn one(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], authors: &[Best], agents: &[Best]) -> u8
+    ensures { result ≡ specs.one ua.now author.now out.now e links.now authors.now agents.now }
+{
+    if is_start(e) {
+        return settle(pick(author, first_best(authors).2), pick(ua, first_best(agents).2), at(out, first_link(links).0));
+    }
+    0
+}
+
+fn shown(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.shown ua.now author.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let code = one(ua, author, out.as_slice(), e, joins, ours, theirs);
+        out.push(code);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the display of the element that starts there, and 0 otherwise.
+///
+/// `links` are the tree's, and `ua` and `author` are style sheets from `sheet::parse`.
+pub fn display(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
+    ensures { result ≡ specs.display tree.now links.now ua.now author.now }
+{
+    let ours = ready(author);
+    let theirs = keep(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"display");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"display");
+    shown(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+fn name_of(which: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.name_of which }
+{
+    if which == 1 {
+        return b"width";
+    }
+    if which == 2 {
+        return b"height";
+    }
+    if which == 3 {
+        return b"margin-top";
+    }
+    if which == 4 {
+        return b"margin-right";
+    }
+    if which == 5 {
+        return b"margin-bottom";
+    }
+    if which == 6 {
+        return b"margin-left";
+    }
+    if which == 7 {
+        return b"padding-top";
+    }
+    if which == 8 {
+        return b"padding-right";
+    }
+    if which == 9 {
+        return b"padding-bottom";
+    }
+    if which == 10 {
+        return b"padding-left";
+    }
+    if which == 11 {
+        return b"border-top-width";
+    }
+    if which == 12 {
+        return b"border-right-width";
+    }
+    if which == 13 {
+        return b"border-bottom-width";
+    }
+    if which == 14 {
+        return b"border-left-width";
+    }
+    if which == 15 {
+        return b"min-width";
+    }
+    if which == 16 {
+        return b"max-width";
+    }
+    if which == 17 {
+        return b"min-height";
+    }
+    if which == 18 {
+        return b"max-height";
+    }
+    b""
+}
+
+fn initial(which: u8) -> Length
+    ensures { result ≡ specs.initial which }
+{
+    if which <= 2 || which == 15 || which == 17 {
+        return (1, false, 0);
+    }
+    if which >= 15 {
+        return (6, false, 0);
+    }
+    if which >= 11 {
+        return (2, false, 192);
+    }
+    (2, false, 0)
+}
+
+fn first_length(out: &[Length]) -> Length
+    ensures { result ≡ specs.first_length out.now }
+{
+    match out.split_first() {
+        Some((&l, _)) => l,
+        None => (0, false, 0),
+    }
+}
+
+fn lengths_from(out: &[Length], keep: usize) -> &[Length]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn held(which: u8, out: &[Length], id: usize) -> Length
+    ensures { result ≡ specs.held which out.now id }
+{
+    if id == 0 {
+        return initial(which);
+    }
+    first_length(lengths_from(out, id - 1))
+}
+
+fn declared(which: u8, sheet: &[Node], place: usize) -> Length
+    ensures { result ≡ specs.declared which sheet.now place }
+{
+    if place == 0 {
+        return (0, false, 0);
+    }
+    if which >= 15 {
+        if value(beyond(sheet, place)) == 1 {
+            return (6, false, 0);
+        }
+        return values::length(past(beyond(sheet, place)));
+    }
+    if which >= 11 {
+        return edge(past(beyond(sheet, place)));
+    }
+    values::length(past(beyond(sheet, place)))
+}
+
+fn first_number(out: &[u32]) -> u32
+    ensures { result ≡ specs.first_number out.now }
+{
+    match out.split_first() {
+        Some((&x, _)) => x,
+        None => 0,
+    }
+}
+
+fn numbers_from(out: &[u32], keep: usize) -> &[u32]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn most(v: u64) -> u32
+    ensures { result ≡ specs.most v }
+{
+    if v > 4000000000 { 4000000000 } else { v as u32 }
+}
+
+fn thousandths(a: u32, n: u32) -> u32
+    ensures { result ≡ specs.thousandths a n }
+{
+    most(a as u64 * n as u64 / 1000)
+}
+
+fn percent(a: u32, n: u32) -> u32
+    ensures { result ≡ specs.percent a n }
+{
+    most(a as u64 * n as u64 / 6400)
+}
+
+fn worded(k: u32, m: u8) -> u32
+    ensures { result ≡ specs.worded k m }
+{
+    if m == 2 {
+        return match k {
+            1 => 576000,
+            2 => 640000,
+            3 => 768000,
+            4 => 832000,
+            5 => 1024000,
+            6 => 1280000,
+            7 => 1664000,
+            _ => 2496000,
+        };
+    }
+    match k {
+        1 => 576000,
+        2 => 640000,
+        3 => 832000,
+        4 => 1024000,
+        5 => 1152000,
+        6 => 1536000,
+        7 => 2048000,
+        _ => 3072000,
+    }
+}
+
+/// (size, tag), as `specs.Face` says.
+pub type Face = (u32, u32);
+
+fn stuck(t: u32) -> u32
+    ensures { result ≡ specs.stuck t }
+{
+    if t >= 16 { 16 } else { 0 }
+}
+
+fn raw(c: Pitch, p: Face, root: u32, m: u8) -> Face
+    ensures { result ≡ specs.raw c p root m }
+{
+    if c.0 == 1 {
+        return (c.1, 16);
+    }
+    if c.0 == 2 {
+        return (thousandths(p.0, c.1), stuck(p.1));
+    }
+    if c.0 == 3 {
+        return (percent(p.0, c.1), stuck(p.1));
+    }
+    if c.0 == 5 {
+        return (thousandths(root, c.1), 16);
+    }
+    if c.0 == 6 {
+        return (worded(c.1, m), c.1);
+    }
+    if c.0 == 18 {
+        return (most(p.0 as u64 * 5 / 6), stuck(p.1));
+    }
+    if c.0 == 19 {
+        return (most(p.0 as u64 * 6 / 5), stuck(p.1));
+    }
+    if c.0 == 31 {
+        return (worded(4, m), 4);
+    }
+    p
+}
+
+fn turned(s: u32, m: u8) -> u32
+    ensures { result ≡ specs.turned s m }
+{
+    if m == 2 {
+        return (s as u64 * 13 / 16) as u32;
+    }
+    most(s as u64 * 16 / 13)
+}
+
+fn suited(f: Face, m: u8, pm: u8) -> Face
+    ensures { result ≡ specs.suited f m pm }
+{
+    if m == pm {
+        return f;
+    }
+    if f.1 >= 16 {
+        return f;
+    }
+    if f.1 == 0 {
+        return (turned(f.0, m), 0);
+    }
+    (worded(f.1, m), f.1)
+}
+
+fn font(c: Pitch, p: Face, root: u32, m: u8, pm: u8) -> Face
+    ensures { result ≡ specs.font c p root m pm }
+{
+    suited(raw(c, p, root, m), m, pm)
+}
+
+fn chosen(a: Pitch, u: Pitch) -> Pitch
+    ensures { result ≡ specs.chosen a u }
+{
+    if a.0 == 0 || a.0 >= 33 { u } else { a }
+}
+
+fn pitched(sheet: &[Node], place: usize) -> Pitch
+    ensures { result ≡ specs.pitched sheet.now place }
+{
+    if place == 0 {
+        return (0, 0);
+    }
+    pitch(past(beyond(sheet, place)))
+}
+
+fn base(tree: &[Event], out: &[u32]) -> u32
+    ensures { result ≡ specs.base tree.now out.now }
+{
+    let mut left = tree;
+    let mut sizes = out;
+    'scan: loop {
+        let Some((&e, rest)) = left.split_first() else { return 1024000 };
+        let Some((&f, others)) = sizes.split_first() else { return 1024000 };
+        if is_start(e) {
+            return f;
+        }
+        left = rest;
+        sizes = others;
+    }
+}
+
+fn first_face(out: &[Face]) -> Face
+    ensures { result ≡ specs.first_face out.now }
+{
+    match out.split_first() {
+        Some((&x, _)) => x,
+        None => (0, 0),
+    }
+}
+
+fn faces_from(out: &[Face], keep: usize) -> &[Face]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn elder(out: &[Face], id: usize) -> Face
+    ensures { result ≡ specs.elder out.now id }
+{
+    if id == 0 {
+        return (1024000, 4);
+    }
+    first_face(faces_from(out, id - 1))
+}
+
+fn rooted(tree: &[Event], out: &[Face]) -> u32
+    ensures { result ≡ specs.rooted tree.now out.now }
+{
+    let mut left = tree;
+    let mut sizes = out;
+    'scan: loop {
+        let Some((&e, rest)) = left.split_first() else { return 1024000 };
+        let Some((&f, others)) = sizes.split_first() else { return 1024000 };
+        if is_start(e) {
+            return f.0;
+        }
+        left = rest;
+        sizes = others;
+    }
+}
+
+fn face(ua: &[Node], author: &[Node], tree: &[Event], out: &[Face], e: Event, links: &[Link], ours: &[Best], us: &[Best], all: &[u8], monos: &[u8]) -> Face
+    ensures { result ≡ specs.face ua.now author.now tree.now out.now e links.now ours.now us.now all.now monos.now }
+{
+    let parent = elder(out, first_link(links).0);
+    if is_start(e) {
+        return font(chosen(pitched(author, first_best(ours).2), pitched(ua, first_best(us).2)), parent, rooted(tree, out),
+            head(monos), wider(all, first_link(links).0));
+    }
+    parent
+}
+
+fn faces(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best], monos: &[u8]) -> Vec<Face>
+    ensures { result ≡ specs.faces ua.now author.now tree.now [] tree.now links.now authors.now agents.now monos.now monos.now }
+{
+    let mut out: Vec<Face> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    let mut flags = monos;
+    while let Some((&e, rest)) = left.split_first() {
+        let f = face(ua, author, tree, out.as_slice(), e, joins, ours, theirs, monos, flags);
+        out.push(f);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        flags = since(flags, 1);
+        left = rest;
+    }
+    out
+}
+
+fn sizes_only(all: &[Face]) -> Vec<u32>
+    ensures { result ≡ specs.sizes_only all.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    for &f in all {
+        out.push(f.0);
+    }
+    out
+}
+
+fn monos(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
+    ensures { result ≡ specs.monos tree.now links.now ua.now author.now }
+{
+    let authors = cascade::winners(tree, links, author, b"font-family");
+    let agents = cascade::winners(tree, links, ua, b"font-family");
+    tucks(1, ua, author, tree, links, authors.as_slice(), agents.as_slice())
+}
+
+/// For each event of a tree, the font size, in 64000ths of a pixel, of the element that starts there or that the
+/// event is inside, as `specs.fonts` says.
+pub fn fonts(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u32>
+    ensures { result ≡ specs.fonts tree.now links.now ua.now author.now }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"font-size");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"font-size");
+    let flags = monos(tree, links, theirs.as_slice(), ours.as_slice());
+    let all = faces(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice(), flags.as_slice());
+    sizes_only(all.as_slice())
+}
+
+fn ems(size: u32, n: u32) -> u32
+    ensures { result ≡ specs.ems size n }
+{
+    most(size as u64 * n as u64 / 1000000)
+}
+
+fn fixed(l: Length, size: u32, root: u32) -> Length
+    ensures { result ≡ specs.fixed l size root }
+{
+    if l.0 == 4 {
+        let v = ems(size, l.2);
+        return (2, if v == 0 { false } else { l.1 }, v);
+    }
+    if l.0 == 5 {
+        let v = ems(root, l.2);
+        return (2, if v == 0 { false } else { l.1 }, v);
+    }
+    l
+}
+
+fn plain(which: u8, u: Length) -> Length
+    ensures { result ≡ specs.plain which u }
+{
+    if u.0 >= 1 && u.0 <= 6 { u } else { initial(which) }
+}
+
+fn resolve(which: u8, l: Length, u: Length, parent: Length) -> Length
+    ensures { result ≡ specs.resolve which l u parent }
+{
+    if l.0 >= 1 && l.0 <= 6 {
+        return l;
+    }
+    if l.0 == 30 {
+        return parent;
+    }
+    if l.0 == 31 || l.0 == 32 {
+        return initial(which);
+    }
+    plain(which, u)
+}
+
+fn size(which: u8, ua: &[Node], author: &[Node], out: &[Length], e: Event, links: &[Link], ours: &[Best], us: &[Best], font: u32, root: u32) -> Length
+    ensures { result ≡ specs.size which ua.now author.now out.now e links.now ours.now us.now font root }
+{
+    if is_start(e) {
+        return fixed(resolve(which, declared(which, author, first_best(ours).2), declared(which, ua, first_best(us).2), held(which, out, first_link(links).0)), font, root);
+    }
+    (0, false, 0)
+}
+
+fn sized(which: u8, ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best], fonts: &[u32], root: u32) -> Vec<Length>
+    ensures { result ≡ specs.sized which ua.now author.now [] tree.now links.now authors.now agents.now fonts.now root }
+{
+    let mut out: Vec<Length> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    let mut faces = fonts;
+    while let Some((&e, rest)) = left.split_first() {
+        let l = size(which, ua, author, out.as_slice(), e, joins, ours, theirs, first_number(faces), root);
+        out.push(l);
+        faces = numbers_from(faces, 1);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, a length of the box of the element that starts there.
+///
+/// `ua` and `author` are style sheets from `sheet::parse`, `fonts` are the tree's font sizes from `fonts`, and
+/// `which` is the property's number, as `specs.sizes` gives them.
+pub fn sizes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts: &[u32], which: u8) -> Vec<Length>
+    ensures { result ≡ specs.sizes tree.now links.now ua.now author.now fonts.now which }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), name_of(which));
+    let agents = cascade::winners(tree, links, theirs.as_slice(), name_of(which));
+    sized(which, theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice(), fonts, base(tree, fonts))
+}
+
+fn stated(sheet: &[Node], place: usize) -> (u8, u32)
+    ensures { result ≡ specs.stated sheet.now place }
+{
+    if place == 0 {
+        return (0, 0);
+    }
+    values::color(past(beyond(sheet, place)))
+}
+
+fn above(out: &[u32], id: usize) -> u32
+    ensures { result ≡ specs.above out.now id }
+{
+    if id == 0 {
+        return 255;
+    }
+    first_number(numbers_from(out, id - 1))
+}
+
+fn hue(c: (u8, u32), parent: u32) -> u32
+    ensures { result ≡ specs.hue c parent }
+{
+    if c.0 == 1 {
+        return c.1;
+    }
+    if c.0 == 31 {
+        return 255;
+    }
+    parent
+}
+
+fn tone(author: &[Node], out: &[u32], e: Event, links: &[Link], ours: &[Best]) -> u32
+    ensures { result ≡ specs.tone author.now out.now e links.now ours.now }
+{
+    let parent = above(out, first_link(links).0);
+    if is_start(e) {
+        return hue(stated(author, first_best(ours).2), parent);
+    }
+    parent
+}
+
+fn tones(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best]) -> Vec<u32>
+    ensures { result ≡ specs.tones author.now [] tree.now links.now authors.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    while let Some((&e, rest)) = left.split_first() {
+        let c = tone(author, out.as_slice(), e, joins, ours);
+        out.push(c);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the color of the element that starts there or that it is inside, as `specs.colors` says.
+pub fn colors(tree: &[Event], links: &[Link], author: &[Node]) -> Vec<u32>
+    ensures { result ≡ specs.colors tree.now links.now author.now }
+{
+    let ours = ready(author);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"color");
+    tones(ours.as_slice(), tree, links, authors.as_slice())
+}
+
+fn style_of(side: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.style_of side }
+{
+    if side == 1 {
+        return b"border-top-style";
+    }
+    if side == 2 {
+        return b"border-right-style";
+    }
+    if side == 3 {
+        return b"border-bottom-style";
+    }
+    if side == 4 {
+        return b"border-left-style";
+    }
+    if side == 5 {
+        return b"box-sizing";
+    }
+    b""
+}
+
+fn trim(sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.trim sheet.now place }
+{
+    if place == 0 {
+        return 0;
+    }
+    lined(beyond(sheet, place))
+}
+
+fn stroke(a: u8, u: u8, parent: u8) -> u8
+    ensures { result ≡ specs.stroke a u parent }
+{
+    if a >= 1 && a <= 12 {
+        return a;
+    }
+    if a == 30 {
+        return parent;
+    }
+    if a == 31 || a == 32 {
+        return 1;
+    }
+    if u >= 1 && u <= 12 { u } else { 1 }
+}
+
+fn hem(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
+    ensures { result ≡ specs.hem ua.now author.now out.now e links.now ours.now us.now }
+{
+    if is_start(e) {
+        return stroke(trim(author, first_best(ours).2), trim(ua, first_best(us).2), at(out, first_link(links).0));
+    }
+    0
+}
+
+fn hems(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.hems ua.now author.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let k = hem(ua, author, out.as_slice(), e, joins, ours, theirs);
+        out.push(k);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the `border-style` keyword of a side of the element that starts there, as
+/// `specs.lines` says. The sides are 1 top, 2 right, 3 bottom and 4 left, and 5 gives `box-sizing`.
+pub fn lines(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], side: u8) -> Vec<u8>
+    ensures { result ≡ specs.lines tree.now links.now ua.now author.now side }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), style_of(side));
+    let agents = cascade::winners(tree, links, theirs.as_slice(), style_of(side));
+    hems(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+fn snap(l: Length) -> Length
+    ensures { result ≡ specs.snap l }
+{
+    if l.2 == 0 {
+        return (2, false, 0);
+    }
+    if l.2 < 64 {
+        return (2, false, 64);
+    }
+    (2, false, l.2 / 64 * 64)
+}
+
+fn used(styles: &[u8], widths: &[Length]) -> Vec<Length>
+    ensures { result ≡ specs.used styles.now widths.now }
+{
+    let mut out: Vec<Length> = Vec::new();
+    let mut ws = widths;
+    for &k in styles {
+        if k <= 2 {
+            out.push((2, false, 0));
+        } else {
+            out.push(snap(first_length(ws)));
+        }
+        ws = lengths_from(ws, 1);
+    }
+    out
+}
+
+/// For each event of a tree, the width of a side's border of the element that starts there, as `specs.rims` says.
+pub fn rims(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts: &[u32], side: u8) -> Vec<Length>
+    requires { side ≤ 4 }
+    ensures { result ≡ specs.rims tree.now links.now ua.now author.now fonts.now side }
+{
+    let styles = lines(tree, links, ua, author, side);
+    let widths = sizes(tree, links, ua, author, fonts, side + 10);
+    used(styles.as_slice(), widths.as_slice())
+}
+
+/// The four lengths of a margin, a padding or a border: top, right, bottom, left.
+pub type Edges = (Length, Length, Length, Length);
+
+/// How an element's sizes are bounded, and how its lines are set: (`box-sizing`, `min-width`, `max-width`,
+/// `min-height`, `max-height`, `text-align`).
+pub type Limits = (u8, Length, Length, Length, Length, u8);
+
+fn lean_word(rest: &[Node]) -> u8
+    ensures { result ≡ specs.lean_word rest.now }
+{
+    if spelled(b"left", rest) {
+        return 1;
+    }
+    if spelled(b"right", rest) {
+        return 2;
+    }
+    if spelled(b"center", rest) {
+        return 3;
+    }
+    if spelled(b"justify", rest) {
+        return 4;
+    }
+    if spelled(b"start", rest) {
+        return 5;
+    }
+    if spelled(b"end", rest) {
+        return 6;
+    }
+    if spelled(b"inherit", rest) {
+        return 30;
+    }
+    if spelled(b"initial", rest) {
+        return 31;
+    }
+    if spelled(b"unset", rest) {
+        return 32;
+    }
+    if spelled(b"revert", rest) {
+        return 33;
+    }
+    if spelled(b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn leaned(rest: &[Node]) -> u8
+    ensures { result ≡ specs.leaned rest.now }
+{
+    match rest.split_first() {
+        Some((&n, after)) => {
+            if kind(n) == 2 {
+                return lean_word(after);
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+fn leaning(rest: &[Node]) -> u8
+    ensures { result ≡ specs.leaning rest.now }
+{
+    leaned(unspace(past(rest)))
+}
+
+fn tilt(sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.tilt sheet.now place }
+{
+    if place == 0 {
+        return 0;
+    }
+    leaning(beyond(sheet, place))
+}
+
+fn sided(k: u8) -> u8
+    ensures { result ≡ specs.sided k }
+{
+    if k == 5 {
+        return 1;
+    }
+    if k == 6 {
+        return 2;
+    }
+    k
+}
+
+fn upper(out: &[u8], id: usize) -> u8
+    ensures { result ≡ specs.upper out.now id }
+{
+    if id == 0 {
+        return 1;
+    }
+    head(since(out, id - 1))
+}
+
+fn lean(a: u8, u: u8, parent: u8) -> u8
+    ensures { result ≡ specs.lean a u parent }
+{
+    if a >= 1 && a <= 6 {
+        return sided(a);
+    }
+    if a == 31 {
+        return 1;
+    }
+    if a == 30 || a == 32 {
+        return parent;
+    }
+    if u >= 1 && u <= 6 {
+        return sided(u);
+    }
+    if u == 31 {
+        return 1;
+    }
+    parent
+}
+
+fn tip(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
+    ensures { result ≡ specs.tip ua.now author.now out.now e links.now ours.now us.now }
+{
+    if is_start(e) {
+        return lean(tilt(author, first_best(ours).2), tilt(ua, first_best(us).2), upper(out, first_link(links).0));
+    }
+    0
+}
+
+fn tips(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.tips ua.now author.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let k = tip(ua, author, out.as_slice(), e, joins, ours, theirs);
+        out.push(k);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the `text-align` of the element that starts there, as `specs.aligns`
+/// says: 1 `left`, 2 `right`, 3 `center`, 4 `justify`, and 0 where no element starts.
+pub fn aligns(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
+    ensures { result ≡ specs.aligns tree.now links.now ua.now author.now }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"text-align");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"text-align");
+    tips(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+fn crease(which: u8, sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.crease which sheet.now place }
+{
+    if place == 0 {
+        return 0;
+    }
+    if which == 1 {
+        return family(past(beyond(sheet, place)));
+    }
+    folding(beyond(sheet, place))
+}
+
+fn wider(out: &[u8], id: usize) -> u8
+    ensures { result ≡ specs.wider out.now id }
+{
+    if id == 0 {
+        return 1;
+    }
+    head(since(out, id - 1))
+}
+
+fn pleat(a: u8, u: u8, parent: u8) -> u8
+    ensures { result ≡ specs.pleat a u parent }
+{
+    if a >= 1 && a <= 5 {
+        return a;
+    }
+    if a == 31 {
+        return 1;
+    }
+    if a == 30 || a == 32 {
+        return parent;
+    }
+    if u >= 1 && u <= 5 {
+        return u;
+    }
+    if u == 31 {
+        return 1;
+    }
+    parent
+}
+
+fn tuck(which: u8, ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
+    ensures { result ≡ specs.tuck which ua.now author.now out.now e links.now ours.now us.now }
+{
+    let parent = wider(out, first_link(links).0);
+    if is_start(e) {
+        return pleat(crease(which, author, first_best(ours).2), crease(which, ua, first_best(us).2), parent);
+    }
+    parent
+}
+
+fn tucks(which: u8, ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.tucks which ua.now author.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let k = tuck(which, ua, author, out.as_slice(), e, joins, ours, theirs);
+        out.push(k);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the `white-space` of the element that starts there or that the event is inside, as
+/// `specs.whites` says: 1 `normal`, 2 `nowrap`, 3 `pre`, 4 `pre-wrap`, 5 `pre-line`.
+pub fn whites(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
+    ensures { result ≡ specs.whites tree.now links.now ua.now author.now }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"white-space");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"white-space");
+    tucks(0, theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+fn near_percent(a: u32, n: u32) -> u32
+    ensures { result ≡ specs.near a n 6400000 }
+{
+    most((a as u64 * n as u64 + 3200000) / 6400000)
+}
+
+fn near_em(a: u32, n: u32) -> u32
+    ensures { result ≡ specs.near a n 1000000 }
+{
+    most((a as u64 * n as u64 + 500000) / 1000000)
+}
+
+fn stride(d: Length, font: u32, root: u32) -> Length
+    ensures { result ≡ specs.stride d font root }
+{
+    if d.0 == 8 {
+        return (7, false, 1250);
+    }
+    if d.0 == 3 {
+        return (2, false, near_percent(font, d.2));
+    }
+    if d.0 == 4 {
+        return (2, false, near_em(font, d.2));
+    }
+    if d.0 == 5 {
+        return (2, false, near_em(root, d.2));
+    }
+    d
+}
+
+fn owned(d: Length) -> bool
+    ensures { result ≡ specs.owned d }
+{
+    d.0 >= 2 && d.0 <= 8
+}
+
+fn gait(a: Length, u: Length, parent: Length, font: u32, root: u32) -> Length
+    ensures { result ≡ specs.gait a u parent font root }
+{
+    if owned(a) {
+        return stride(a, font, root);
+    }
+    if a.0 == 31 {
+        return (7, false, 1250);
+    }
+    if a.0 == 30 || a.0 == 32 {
+        return parent;
+    }
+    if owned(u) {
+        return stride(u, font, root);
+    }
+    if u.0 == 31 {
+        return (7, false, 1250);
+    }
+    parent
+}
+
+fn paced(sheet: &[Node], place: usize) -> Length
+    ensures { result ≡ specs.paced sheet.now place }
+{
+    if place == 0 {
+        return (0, false, 0);
+    }
+    pace(past(beyond(sheet, place)))
+}
+
+fn outer(out: &[Length], id: usize) -> Length
+    ensures { result ≡ specs.outer out.now id }
+{
+    if id == 0 {
+        return (7, false, 1250);
+    }
+    first_length(lengths_from(out, id - 1))
+}
+
+fn tread(ua: &[Node], author: &[Node], out: &[Length], e: Event, links: &[Link], ours: &[Best], us: &[Best], font: u32, root: u32) -> Length
+    ensures { result ≡ specs.tread ua.now author.now out.now e links.now ours.now us.now font root }
+{
+    let parent = outer(out, first_link(links).0);
+    if is_start(e) {
+        return gait(paced(author, first_best(ours).2), paced(ua, first_best(us).2), parent, font, root);
+    }
+    parent
+}
+
+fn treads(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best], fonts: &[u32], root: u32) -> Vec<Length>
+    ensures { result ≡ specs.treads ua.now author.now [] tree.now links.now authors.now agents.now fonts.now root }
+{
+    let mut out: Vec<Length> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    let mut faces = fonts;
+    while let Some((&e, rest)) = left.split_first() {
+        let l = tread(ua, author, out.as_slice(), e, joins, ours, theirs, first_number(faces), root);
+        out.push(l);
+        faces = numbers_from(faces, 1);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+fn lead(l: Length, font: u32) -> u32
+    ensures { result ≡ specs.lead l font }
+{
+    if l.0 == 7 { ems(font, l.2) } else { l.2 }
+}
+
+fn led(all: &[Length], fonts: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.led all.now fonts.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut faces = fonts;
+    for &l in all {
+        out.push(lead(l, first_number(faces)));
+        faces = numbers_from(faces, 1);
+    }
+    out
+}
+
+/// For each event of a tree, the `line-height`, in 64ths of a pixel, of the element that starts there or that the
+/// event is inside, as `specs.leads` says. `fonts` are the tree's font sizes from `fonts`.
+pub fn leads(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.leads tree.now links.now ua.now author.now fonts.now }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"line-height");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"line-height");
+    let computed = treads(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice(), fonts, base(tree, fonts));
+    led(computed.as_slice(), fonts)
+}
+
+/// What layout needs of an element: (display, width, height, margin, padding, border, limits).
+pub type Box = (u8, Length, Length, Edges, Edges, Edges, Limits);
+
+fn bounds(kinds: &[u8], least: &[Length], most: &[Length], low: &[Length], high: &[Length], lean: &[u8]) -> Vec<Limits>
+    ensures { result ≡ specs.bounds kinds.now least.now most.now low.now high.now lean.now }
+{
+    let mut out: Vec<Limits> = Vec::new();
+    let mut leasts = least;
+    let mut mosts = most;
+    let mut lows = low;
+    let mut highs = high;
+    let mut leans = lean;
+    for &k in kinds {
+        out.push((k, first_length(leasts), first_length(mosts), first_length(lows), first_length(highs), head(leans)));
+        leasts = lengths_from(leasts, 1);
+        mosts = lengths_from(mosts, 1);
+        lows = lengths_from(lows, 1);
+        highs = lengths_from(highs, 1);
+        leans = since(leans, 1);
+    }
+    out
+}
+
+fn first_limits(all: &[Limits]) -> Limits
+    ensures { result ≡ specs.first_limits all.now }
+{
+    match all.split_first() {
+        Some((&l, _)) => l,
+        None => (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0), 0),
+    }
+}
+
+fn later_limits(all: &[Limits]) -> &[Limits]
+    ensures { result.now ≡ drop 1 all.now }
+{
+    match all.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn edges(top: &[Length], right: &[Length], bottom: &[Length], left: &[Length]) -> Vec<Edges>
+    ensures { result ≡ specs.edges top.now right.now bottom.now left.now }
+{
+    let mut out: Vec<Edges> = Vec::new();
+    let mut rights = right;
+    let mut bottoms = bottom;
+    let mut lefts = left;
+    for &t in top {
+        out.push((t, first_length(rights), first_length(bottoms), first_length(lefts)));
+        rights = lengths_from(rights, 1);
+        bottoms = lengths_from(bottoms, 1);
+        lefts = lengths_from(lefts, 1);
+    }
+    out
+}
+
+fn first_edges(all: &[Edges]) -> Edges
+    ensures { result ≡ specs.first_edges all.now }
+{
+    match all.split_first() {
+        Some((&e, _)) => e,
+        None => ((0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+    }
+}
+
+fn later_edges(all: &[Edges]) -> &[Edges]
+    ensures { result.now ≡ drop 1 all.now }
+{
+    match all.get(1..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn pack(shown: &[u8], widths: &[Length], heights: &[Length], margins: &[Edges], paddings: &[Edges], borders: &[Edges], limits: &[Limits]) -> Vec<Box>
+    ensures { result ≡ specs.pack shown.now widths.now heights.now margins.now paddings.now borders.now limits.now }
+{
+    let mut out: Vec<Box> = Vec::new();
+    let mut ws = widths;
+    let mut hs = heights;
+    let mut ms = margins;
+    let mut ps = paddings;
+    let mut bs = borders;
+    let mut ls = limits;
+    for &d in shown {
+        out.push((d, first_length(ws), first_length(hs), first_edges(ms), first_edges(ps), first_edges(bs), first_limits(ls)));
+        ls = later_limits(ls);
+        bs = later_edges(bs);
+        ws = lengths_from(ws, 1);
+        hs = lengths_from(hs, 1);
+        ms = later_edges(ms);
+        ps = later_edges(ps);
+    }
+    out
+}
+
+/// For each event of a tree, the display and the box lengths of the element that starts there.
+pub fn boxes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<Box>
+    ensures { result ≡ specs.boxes tree.now links.now ua.now author.now }
+{
+    let shown = display(tree, links, ua, author);
+    let faces = fonts(tree, links, ua, author);
+    let fonts = faces.as_slice();
+    let widths = sizes(tree, links, ua, author, fonts, 1);
+    let heights = sizes(tree, links, ua, author, fonts, 2);
+    let a = sizes(tree, links, ua, author, fonts, 3);
+    let b = sizes(tree, links, ua, author, fonts, 4);
+    let c = sizes(tree, links, ua, author, fonts, 5);
+    let d = sizes(tree, links, ua, author, fonts, 6);
+    let margins = edges(a.as_slice(), b.as_slice(), c.as_slice(), d.as_slice());
+    let e = sizes(tree, links, ua, author, fonts, 7);
+    let f = sizes(tree, links, ua, author, fonts, 8);
+    let g = sizes(tree, links, ua, author, fonts, 9);
+    let h = sizes(tree, links, ua, author, fonts, 10);
+    let paddings = edges(e.as_slice(), f.as_slice(), g.as_slice(), h.as_slice());
+    let i = rims(tree, links, ua, author, fonts, 1);
+    let j = rims(tree, links, ua, author, fonts, 2);
+    let k = rims(tree, links, ua, author, fonts, 3);
+    let l = rims(tree, links, ua, author, fonts, 4);
+    let borders = edges(i.as_slice(), j.as_slice(), k.as_slice(), l.as_slice());
+    let sizing = lines(tree, links, ua, author, 5);
+    let m = sizes(tree, links, ua, author, fonts, 15);
+    let n = sizes(tree, links, ua, author, fonts, 16);
+    let o = sizes(tree, links, ua, author, fonts, 17);
+    let q = sizes(tree, links, ua, author, fonts, 18);
+    let r = aligns(tree, links, ua, author);
+    let limits = bounds(sizing.as_slice(), m.as_slice(), n.as_slice(), o.as_slice(), q.as_slice(), r.as_slice());
+    pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice(), borders.as_slice(), limits.as_slice())
+}
+
+fn color_of(side: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.color_of side }
+{
+    if side == 1 {
+        return b"border-top-color";
+    }
+    if side == 2 {
+        return b"border-right-color";
+    }
+    if side == 3 {
+        return b"border-bottom-color";
+    }
+    if side == 4 {
+        return b"border-left-color";
+    }
+    b""
+}
+
+/// A border's color: (it is `currentcolor`, rgba), as `specs.Dye` says.
+pub type Dye = (bool, u32);
+
+fn first_dye(out: &[Dye]) -> Dye
+    ensures { result ≡ specs.first_dye out.now }
+{
+    match out.split_first() {
+        Some((&d, _)) => d,
+        None => (true, 0),
+    }
+}
+
+fn dyes_from(out: &[Dye], keep: usize) -> &[Dye]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn blank(bare: bool, own: u32) -> Dye
+    ensures { result ≡ specs.blank bare own }
+{
+    if bare {
+        return (false, 0);
+    }
+    (true, own)
+}
+
+fn beside(out: &[Dye], id: usize, own: u32, bare: bool) -> Dye
+    ensures { result ≡ specs.beside out.now id own bare }
+{
+    if id == 0 {
+        return blank(bare, own);
+    }
+    first_dye(dyes_from(out, id - 1))
+}
+
+fn dyed(c: (u8, u32), parent: Dye, own: u32, bare: bool) -> Dye
+    ensures { result ≡ specs.dyed c parent own bare }
+{
+    if c.0 == 1 {
+        return (false, c.1);
+    }
+    if c.0 == 2 {
+        return (true, own);
+    }
+    if c.0 == 30 {
+        if parent.0 {
+            return (true, own);
+        }
+        return parent;
+    }
+    blank(bare, own)
+}
+
+fn dye(author: &[Node], out: &[Dye], e: Event, links: &[Link], ours: &[Best], own: u32, bare: bool) -> Dye
+    ensures { result ≡ specs.dye author.now out.now e links.now ours.now own bare }
+{
+    if is_start(e) {
+        return dyed(stated(author, first_best(ours).2), beside(out, first_link(links).0, own, bare), own, bare);
+    }
+    blank(bare, 0)
+}
+
+fn dyes(author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], colors: &[u32], bare: bool) -> Vec<Dye>
+    ensures { result ≡ specs.dyes author.now [] tree.now links.now authors.now colors.now bare }
+{
+    let mut out: Vec<Dye> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut tints = colors;
+    while let Some((&e, rest)) = left.split_first() {
+        let d = dye(author, out.as_slice(), e, joins, ours, first_number(tints), bare);
+        out.push(d);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        tints = numbers_from(tints, 1);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the color of a side's border of the element that starts there, as `specs.hues` says.
+/// `colors` are the tree's, from `colors`, and the sides are 1 top, 2 right, 3 bottom and 4 left.
+pub fn hues(tree: &[Event], links: &[Link], author: &[Node], colors: &[u32], side: u8) -> Vec<Dye>
+    ensures { result ≡ specs.hues tree.now links.now author.now colors.now side }
+{
+    let ours = ready(author);
+    let authors = cascade::winners(tree, links, ours.as_slice(), color_of(side));
+    dyes(ours.as_slice(), tree, links, authors.as_slice(), colors, false)
+}
+
+fn tints(all: &[Dye]) -> Vec<u32>
+    ensures { result ≡ specs.tints all.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    for &d in all {
+        out.push(d.1);
+    }
+    out
+}
+
+/// For each event of a tree, the background color of the element that starts there, as `specs.backgrounds` says.
+/// `colors` are the tree's, from `colors`.
+pub fn backgrounds(tree: &[Event], links: &[Link], author: &[Node], colors: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.backgrounds tree.now links.now author.now colors.now }
+{
+    let ours = ready(author);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"background-color");
+    tints(dyes(ours.as_slice(), tree, links, authors.as_slice(), colors, true).as_slice())
+}
+
+/// Four numbers for an element's sides: top, right, bottom, left.
+pub type Four = (u32, u32, u32, u32);
+
+/// The colors of the four borders of each event's element, from `hues` for each side.
+pub fn quads(top: &[Dye], right: &[Dye], bottom: &[Dye], left: &[Dye]) -> Vec<Four>
+    ensures { result ≡ specs.quads top.now right.now bottom.now left.now }
+{
+    let mut out: Vec<Four> = Vec::new();
+    let mut rights = right;
+    let mut bottoms = bottom;
+    let mut lefts = left;
+    for &t in top {
+        out.push((t.1, first_dye(rights).1, first_dye(bottoms).1, first_dye(lefts).1));
+        rights = dyes_from(rights, 1);
+        bottoms = dyes_from(bottoms, 1);
+        lefts = dyes_from(lefts, 1);
+    }
+    out
+}
+
+/// The widths of the four borders of each box, in 64ths of a pixel.
+pub fn frames(boxes: &[Box]) -> Vec<Four>
+    ensures { result ≡ specs.frames boxes.now }
+{
+    let mut out: Vec<Four> = Vec::new();
+    for &b in boxes {
+        out.push((b.5.0.2, b.5.1.2, b.5.2.2, b.5.3.2));
+    }
+    out
+}
+
+#[test]
+#[partial]
+fn a_wrong_value_is_ignored() {
+    // `<div><b>` with `div{display:block}` for the user agent and `b{display:flex;display:bogus} div{display:inherit}`.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&[100, 105, 118, 123, 100, 105, 115, 112, 108, 97, 121, 58, 98, 108, 111, 99, 107, 125]).as_slice());
+    let author = sheet::parse(css::tokenize(&[98, 123, 100, 105, 115, 112, 108, 97, 121, 58, 102, 108, 101, 120, 59, 100, 105, 115, 112, 108, 97, 121, 58, 98, 111, 103, 117, 115, 125, 32, 100, 105, 118, 123, 100, 105, 115, 112, 108, 97, 121, 58, 105, 110, 104, 101, 114, 105, 116, 125]).as_slice());
+    let none = sheet::parse(css::tokenize(&[]).as_slice());
+    let styled = display(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let plain = display(tree.as_slice(), links.as_slice(), ua.as_slice(), none.as_slice());
+    // The elements start at events 0 and 5.
+    assert!(styled.len() == tree.len() && plain.len() == tree.len());
+    assert!(styled[0] == 3 && styled[5] == 6 && styled[1] == 0);
+    assert!(plain[0] == 2 && plain[5] == 3);
+}
+
+#[test]
+#[partial]
+fn a_negative_width_is_ignored() {
+    // `<div><b>` with `div{width:2px;width:-1px;margin-left:-1px} b{width:inherit;padding-top:auto}`, and
+    // `b{margin:8px}` for the user agent.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 119, 105, 100, 116, 104, 58, 50, 112, 120, 59, 119, 105, 100, 116, 104, 58, 45, 49, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 108, 101, 102, 116, 58, 45, 49, 112, 120, 125, 32, 98, 123, 119, 105, 100, 116, 104, 58, 105, 110, 104, 101, 114, 105, 116, 59, 112, 97, 100, 100, 105, 110, 103, 45, 116, 111, 112, 58, 97, 117, 116, 111, 125]).as_slice());
+    let ua = sheet::parse(css::tokenize(&[98, 123, 109, 97, 114, 103, 105, 110, 58, 56, 112, 120, 125]).as_slice());
+    let fonts = fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let width = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice(), 1);
+    let margin = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice(), 6);
+    let padding = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice(), 7);
+    let height = sizes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice(), 2);
+    // The elements start at events 0 and 5.
+    assert!(width[0].0 == 2 && width[0].2 == 128 && width[5].0 == 2 && width[5].2 == 128);
+    assert!(margin[0].0 == 2 && margin[0].1 && margin[0].2 == 64 && margin[5].2 == 512);
+    assert!(padding[5].0 == 2 && padding[5].2 == 0);
+    assert!(height[0].0 == 1 && height[5].0 == 1);
+}
+
+#[test]
+#[partial]
+fn a_background_is_not_inherited() {
+    // `<div><b>` with `div{background-color:#f00;background-color:bogus} b{background-color:inherit}` and then without the `b` rule.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let both = sheet::parse(css::tokenize(&[100, 105, 118, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 35, 102, 48, 48, 59, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 98, 111, 103, 117, 115, 125, 32, 98, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 105, 110, 104, 101, 114, 105, 116, 125]).as_slice());
+    let one = sheet::parse(css::tokenize(&[100, 105, 118, 123, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 35, 102, 48, 48, 59, 98, 97, 99, 107, 103, 114, 111, 117, 110, 100, 45, 99, 111, 108, 111, 114, 58, 98, 111, 103, 117, 115, 125]).as_slice());
+    let a = backgrounds(tree.as_slice(), links.as_slice(), both.as_slice(), &[]);
+    let b = backgrounds(tree.as_slice(), links.as_slice(), one.as_slice(), &[]);
+    // The elements start at events 0 and 5, and red is 255 * 2^24 + 255.
+    assert!(a[0] == 4278190335 && a[5] == 4278190335);
+    assert!(b[0] == 4278190335 && b[5] == 0);
+}
+
+#[test]
+#[partial]
+fn monospace_has_smaller_text() {
+    // `<div><b><i>`: the elements start at events 0, 5 and 8.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62, 60, 105, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&[]).as_slice());
+    // `div{font-family:monospace}b{font-size:2em}i{font-family:serif}`: 13px, twice that, and back to twice 16px.
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 109, 111, 110, 111, 115, 112, 97, 99, 101, 125, 98, 123, 102, 111, 110, 116, 45, 115, 105, 122, 101, 58, 50, 101, 109, 125, 105, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 115, 101, 114, 105, 102, 125]).as_slice());
+    let sizes = fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    assert!(sizes[0] == 832000 && sizes[5] == 1664000 && sizes[8] == 2048000);
+    // `div{font-family:monospace;font-size:20px}i{font-family:serif}`: a length fixes the size.
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 109, 111, 110, 111, 115, 112, 97, 99, 101, 59, 102, 111, 110, 116, 45, 115, 105, 122, 101, 58, 50, 48, 112, 120, 125, 105, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 115, 101, 114, 105, 102, 125]).as_slice());
+    let sizes = fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    assert!(sizes[0] == 1280000 && sizes[8] == 1280000);
+    // `div{font-family:monospace,serif}b{font-family:monospace;font-family:a 'b'}`: only `monospace` alone counts, and
+    // a family that isn't valid leaves the one before it.
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 109, 111, 110, 111, 115, 112, 97, 99, 101, 44, 115, 101, 114, 105, 102, 125, 98, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 109, 111, 110, 111, 115, 112, 97, 99, 101, 59, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 97, 32, 39, 98, 39, 125]).as_slice());
+    let sizes = fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    assert!(sizes[0] == 1024000 && sizes[5] == 832000 && sizes[8] == 832000);
+}

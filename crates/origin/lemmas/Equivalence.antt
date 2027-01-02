@@ -1,0 +1,23 @@
+-- "Same origin" is an equivalence, and it is equality: no two different origins are the same.
+
+from std.Path use refl, sym, ◌∙◌
+from Rattle.origin.specs use Same
+from Rattle.origin.types use Opaque, Origin, Tuple
+
+pub same-refl : (a : Origin) → Same a a
+same-refl (Opaque _) = refl
+same-refl (Tuple _ _ _) = (refl, refl, refl)
+
+pub same-sym : (a b : Origin) → Same a b → Same b a
+same-sym (Opaque _) (Opaque _) p = sym p
+same-sym (Tuple _ _ _) (Tuple _ _ _) (p, q, r) = (sym p, sym q, sym r)
+same-sym (Opaque _) (Tuple _ _ _) p = absurd p
+same-sym (Tuple _ _ _) (Opaque _) p = absurd p
+
+pub same-trans : (a b c : Origin) → Same a b → Same b c → Same a c
+same-trans (Opaque _) (Opaque _) (Opaque _) p q = p ∙ q
+same-trans (Tuple _ _ _) (Tuple _ _ _) (Tuple _ _ _) (p, q, r) (x, y, z) = (p ∙ x, q ∙ y, r ∙ z)
+same-trans (Opaque _) (Tuple _ _ _) _ p _ = absurd p
+same-trans (Tuple _ _ _) (Opaque _) _ p _ = absurd p
+same-trans (Opaque _) (Opaque _) (Tuple _ _ _) _ q = absurd q
+same-trans (Tuple _ _ _) (Tuple _ _ _) (Opaque _) _ q = absurd q

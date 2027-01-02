@@ -1,0 +1,1370 @@
+//! Reading a declaration's value as a length or as a color.
+//!
+//! `length` and `color` are proved equal to `specs.length` and `specs.color`, which say what the
+//! numbers are and what isn't covered.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use css::Piece;
+use sheet::Node;
+
+/// (kind, negative, size), as `specs.length` says.
+pub type Length = (u8, bool, u32);
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn pkind(p: Piece) -> u8
+    ensures { result ≡ specs.pkind p }
+{
+    match p {
+        Piece::Space => 1,
+        Piece::Name => 2,
+        Piece::Char(_) => 3,
+        Piece::IdentEnd => 4,
+        Piece::Num => 5,
+        Piece::Digit(_) => 6,
+        Piece::NumberEnd => 7,
+        Piece::PercentEnd => 8,
+        Piece::UnitStart => 9,
+        Piece::DimensionEnd => 10,
+        Piece::Hash => 11,
+        Piece::HashId => 11,
+        Piece::HashEnd => 12,
+        Piece::FunctionEnd => 13,
+        Piece::Comma => 14,
+        Piece::CloseParen => 15,
+        Piece::Delim(c) => if c == 47 { 16 } else { 0 },
+        _ => 0,
+    }
+}
+
+fn kind(n: Node) -> u8
+    ensures { result ≡ specs.kind n }
+{
+    match n {
+        Node::Tok(p) => pkind(p),
+        Node::Important => 21,
+        Node::DeclEnd => 22,
+        _ => 23,
+    }
+}
+
+fn pchar(p: Piece) -> u32
+    ensures { result ≡ specs.pchar p }
+{
+    match p {
+        Piece::Char(c) => c,
+        Piece::Digit(c) => c,
+        _ => 0,
+    }
+}
+
+fn char(n: Node) -> u32
+    ensures { result ≡ specs.char n }
+{
+    match n {
+        Node::Tok(p) => pchar(p),
+        _ => 0,
+    }
+}
+
+fn closes(rest: &[Node]) -> bool
+    ensures { result ≡ specs.closes rest.now }
+{
+    for &n in rest {
+        if kind(n) != 1 {
+            return kind(n) == 21 || kind(n) == 22;
+        }
+    }
+    true
+}
+
+fn ended(end: u8, rest: &[Node]) -> bool
+    ensures { result ≡ specs.ended end rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == end {
+                return closes(others);
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+fn spelled(end: u8, word: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.spelled end word.now rest.now }
+{
+    let mut word = word;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else { return ended(end, left) };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 3 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn unit(rest: &[Node]) -> u8
+    ensures { result ≡ specs.unit rest.now }
+{
+    if spelled(10, b"px", rest) {
+        return 1;
+    }
+    if spelled(10, b"em", rest) {
+        return 2;
+    }
+    if spelled(10, b"rem", rest) {
+        return 3;
+    }
+    if spelled(10, b"pt", rest) {
+        return 4;
+    }
+    if spelled(10, b"pc", rest) {
+        return 5;
+    }
+    if spelled(10, b"in", rest) {
+        return 6;
+    }
+    if spelled(10, b"cm", rest) {
+        return 7;
+    }
+    if spelled(10, b"mm", rest) {
+        return 8;
+    }
+    if spelled(10, b"q", rest) {
+        return 9;
+    }
+    0
+}
+
+fn keyword(rest: &[Node]) -> u8
+    ensures { result ≡ specs.keyword rest.now }
+{
+    if spelled(4, b"auto", rest) {
+        return 1;
+    }
+    if spelled(4, b"inherit", rest) {
+        return 30;
+    }
+    if spelled(4, b"initial", rest) {
+        return 31;
+    }
+    if spelled(4, b"unset", rest) {
+        return 32;
+    }
+    if spelled(4, b"revert", rest) {
+        return 33;
+    }
+    if spelled(4, b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn cap(v: u64) -> u32
+    ensures { result ≡ specs.cap v }
+{
+    if v > 4000000000 { 4000000000 } else { v as u32 }
+}
+
+fn scaled(n: u32, unit: u8) -> u32
+    ensures { result ≡ specs.scaled n unit }
+{
+    let wide = n as u64;
+    if unit == 0 {
+        return cap(wide * 64 / 1000);
+    }
+    if unit == 1 {
+        return cap(wide * 64 / 1000);
+    }
+    if unit == 2 {
+        return cap(wide);
+    }
+    if unit == 3 {
+        return cap(wide);
+    }
+    if unit == 4 {
+        return cap(wide * 256 / 3000);
+    }
+    if unit == 5 {
+        return cap(wide * 1024 / 1000);
+    }
+    if unit == 6 {
+        return cap(wide * 6144 / 1000);
+    }
+    if unit == 7 {
+        return cap(wide * 3072 / 1270);
+    }
+    if unit == 8 {
+        return cap(wide * 3072 / 12700);
+    }
+    cap(wide * 3072 / 50800)
+}
+
+fn worth(places: u8) -> u32
+    ensures { result ≡ specs.worth places }
+{
+    if places == 0 {
+        return 100;
+    }
+    if places == 1 {
+        return 10;
+    }
+    if places == 2 {
+        return 1;
+    }
+    0
+}
+
+fn is_digit(c: u32) -> bool
+    ensures { result ≡ specs.is_digit c }
+{
+    c >= 48 && c <= 57
+}
+
+fn number(rest: &[Node]) -> (bool, bool, u32)
+    ensures { result ≡ specs.number rest.now }
+{
+    let mut bad = false;
+    let mut neg = false;
+    let mut n: u32 = 0;
+    let mut places: u8 = 0;
+    let mut dot = false;
+    for &d in rest {
+        if kind(d) != 6 {
+            return (bad, neg, n);
+        }
+        let c = char(d);
+        if c == 45 {
+            neg = true;
+        } else if c == 43 {
+        } else if c == 46 {
+            dot = true;
+        } else if is_digit(c) {
+            if dot {
+                if n < 2000000000 {
+                    n = n + (c - 48) * worth(places);
+                }
+                if places < 3 {
+                    places = places + 1;
+                }
+            } else if n < 100000000 {
+                n = n * 10 + (c - 48) * 1000;
+            } else {
+                n = 1000000000;
+            }
+        } else {
+            bad = true;
+        }
+    }
+    (bad, neg, n)
+}
+
+fn past(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.past rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 6 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn sized(k: u8, neg: bool, size: u32) -> Length
+    ensures { result ≡ specs.sized k neg size }
+{
+    if size == 0 {
+        return (k, false, size);
+    }
+    (k, neg, size)
+}
+
+fn sort(unit: u8) -> u8
+    ensures { result ≡ specs.sort unit }
+{
+    if unit == 2 {
+        return 4;
+    }
+    if unit == 3 {
+        return 5;
+    }
+    2
+}
+
+fn measure(c: (bool, bool, u32), tail: &[Node]) -> Length
+    ensures { result ≡ specs.measure c tail.now }
+{
+    let Some((&n, rest)) = tail.split_first() else { return (0, false, 0) };
+    if c.0 {
+        return (0, false, 0);
+    }
+    if kind(n) == 7 {
+        if c.2 == 0 && closes(rest) {
+            return (2, false, 0);
+        }
+        return (0, false, 0);
+    }
+    if kind(n) == 8 {
+        if closes(rest) {
+            return sized(3, c.1, scaled(c.2, 0));
+        }
+        return (0, false, 0);
+    }
+    if kind(n) == 9 {
+        let u = unit(rest);
+        if u == 0 {
+            return (0, false, 0);
+        }
+        return sized(sort(u), c.1, scaled(c.2, u));
+    }
+    (0, false, 0)
+}
+
+fn unspace(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.unspace rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 1 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn read(value: &[Node]) -> Length
+    ensures { result ≡ specs.read value.now }
+{
+    let Some((&n, rest)) = value.split_first() else { return (0, false, 0) };
+    if kind(n) == 2 {
+        return (keyword(rest), false, 0);
+    }
+    if kind(n) == 5 {
+        return measure(number(rest), past(rest));
+    }
+    (0, false, 0)
+}
+
+/// A declaration's value as a length. `value` is the declaration's nodes after its name's letters.
+pub fn length(value: &[Node]) -> Length
+    ensures { result ≡ specs.length value.now }
+{
+    read(unspace(value))
+}
+
+/// (1, thousandths) for a number with no unit that isn't negative, and (0, 0) otherwise.
+pub type Factor = (u8, u32);
+
+fn bare(c: (bool, bool, u32), tail: &[Node]) -> Factor
+    ensures { result ≡ specs.bare c tail.now }
+{
+    let Some((&n, rest)) = tail.split_first() else { return (0, 0) };
+    if c.0 {
+        return (0, 0);
+    }
+    if kind(n) == 7 && closes(rest) {
+        if c.1 && c.2 > 0 {
+            return (0, 0);
+        }
+        return (1, c.2);
+    }
+    (0, 0)
+}
+
+fn lone(value: &[Node]) -> Factor
+    ensures { result ≡ specs.lone value.now }
+{
+    let Some((&n, rest)) = value.split_first() else { return (0, 0) };
+    if kind(n) == 5 {
+        return bare(number(rest), past(rest));
+    }
+    (0, 0)
+}
+
+/// A declaration's value as a number with no unit, as `specs.factor` says. `value` is the declaration's nodes
+/// after its name's letters.
+pub fn factor(value: &[Node]) -> Factor
+    ensures { result ≡ specs.factor value.now }
+{
+    lone(unspace(value))
+}
+
+/// (kind, rgba), as `specs.color` says.
+pub type Color = (u8, u32);
+
+fn named(rest: &[Node]) -> Color
+    ensures { result ≡ specs.named rest.now }
+{
+    if spelled(4, b"aliceblue", rest) {
+        return (1, 4042850303);
+    }
+    if spelled(4, b"antiquewhite", rest) {
+        return (1, 4209760255);
+    }
+    if spelled(4, b"aqua", rest) {
+        return (1, 16777215);
+    }
+    if spelled(4, b"aquamarine", rest) {
+        return (1, 2147472639);
+    }
+    if spelled(4, b"azure", rest) {
+        return (1, 4043309055);
+    }
+    if spelled(4, b"beige", rest) {
+        return (1, 4126530815);
+    }
+    if spelled(4, b"bisque", rest) {
+        return (1, 4293182719);
+    }
+    if spelled(4, b"black", rest) {
+        return (1, 255);
+    }
+    if spelled(4, b"blanchedalmond", rest) {
+        return (1, 4293643775);
+    }
+    if spelled(4, b"blue", rest) {
+        return (1, 65535);
+    }
+    if spelled(4, b"blueviolet", rest) {
+        return (1, 2318131967);
+    }
+    if spelled(4, b"brown", rest) {
+        return (1, 2771004159);
+    }
+    if spelled(4, b"burlywood", rest) {
+        return (1, 3736635391);
+    }
+    if spelled(4, b"cadetblue", rest) {
+        return (1, 1604231423);
+    }
+    if spelled(4, b"chartreuse", rest) {
+        return (1, 2147418367);
+    }
+    if spelled(4, b"chocolate", rest) {
+        return (1, 3530104575);
+    }
+    if spelled(4, b"coral", rest) {
+        return (1, 4286533887);
+    }
+    if spelled(4, b"cornflowerblue", rest) {
+        return (1, 1687547391);
+    }
+    if spelled(4, b"cornsilk", rest) {
+        return (1, 4294499583);
+    }
+    if spelled(4, b"crimson", rest) {
+        return (1, 3692313855);
+    }
+    if spelled(4, b"cyan", rest) {
+        return (1, 16777215);
+    }
+    if spelled(4, b"darkblue", rest) {
+        return (1, 35839);
+    }
+    if spelled(4, b"darkcyan", rest) {
+        return (1, 9145343);
+    }
+    if spelled(4, b"darkgoldenrod", rest) {
+        return (1, 3095792639);
+    }
+    if spelled(4, b"darkgray", rest) {
+        return (1, 2846468607);
+    }
+    if spelled(4, b"darkgreen", rest) {
+        return (1, 6553855);
+    }
+    if spelled(4, b"darkgrey", rest) {
+        return (1, 2846468607);
+    }
+    if spelled(4, b"darkkhaki", rest) {
+        return (1, 3182914559);
+    }
+    if spelled(4, b"darkmagenta", rest) {
+        return (1, 2332068863);
+    }
+    if spelled(4, b"darkolivegreen", rest) {
+        return (1, 1433087999);
+    }
+    if spelled(4, b"darkorange", rest) {
+        return (1, 4287365375);
+    }
+    if spelled(4, b"darkorchid", rest) {
+        return (1, 2570243327);
+    }
+    if spelled(4, b"darkred", rest) {
+        return (1, 2332033279);
+    }
+    if spelled(4, b"darksalmon", rest) {
+        return (1, 3918953215);
+    }
+    if spelled(4, b"darkseagreen", rest) {
+        return (1, 2411499519);
+    }
+    if spelled(4, b"darkslateblue", rest) {
+        return (1, 1211993087);
+    }
+    if spelled(4, b"darkslategray", rest) {
+        return (1, 793726975);
+    }
+    if spelled(4, b"darkslategrey", rest) {
+        return (1, 793726975);
+    }
+    if spelled(4, b"darkturquoise", rest) {
+        return (1, 13554175);
+    }
+    if spelled(4, b"darkviolet", rest) {
+        return (1, 2483082239);
+    }
+    if spelled(4, b"deeppink", rest) {
+        return (1, 4279538687);
+    }
+    if spelled(4, b"deepskyblue", rest) {
+        return (1, 12582911);
+    }
+    if spelled(4, b"dimgray", rest) {
+        return (1, 1768516095);
+    }
+    if spelled(4, b"dimgrey", rest) {
+        return (1, 1768516095);
+    }
+    if spelled(4, b"dodgerblue", rest) {
+        return (1, 512819199);
+    }
+    if spelled(4, b"firebrick", rest) {
+        return (1, 2988581631);
+    }
+    if spelled(4, b"floralwhite", rest) {
+        return (1, 4294635775);
+    }
+    if spelled(4, b"forestgreen", rest) {
+        return (1, 579543807);
+    }
+    if spelled(4, b"fuchsia", rest) {
+        return (1, 4278255615);
+    }
+    if spelled(4, b"gainsboro", rest) {
+        return (1, 3705462015);
+    }
+    if spelled(4, b"ghostwhite", rest) {
+        return (1, 4177068031);
+    }
+    if spelled(4, b"gold", rest) {
+        return (1, 4292280575);
+    }
+    if spelled(4, b"goldenrod", rest) {
+        return (1, 3668254975);
+    }
+    if spelled(4, b"gray", rest) {
+        return (1, 2155905279);
+    }
+    if spelled(4, b"green", rest) {
+        return (1, 8388863);
+    }
+    if spelled(4, b"greenyellow", rest) {
+        return (1, 2919182335);
+    }
+    if spelled(4, b"grey", rest) {
+        return (1, 2155905279);
+    }
+    if spelled(4, b"honeydew", rest) {
+        return (1, 4043305215);
+    }
+    if spelled(4, b"hotpink", rest) {
+        return (1, 4285117695);
+    }
+    if spelled(4, b"indianred", rest) {
+        return (1, 3445382399);
+    }
+    if spelled(4, b"indigo", rest) {
+        return (1, 1258324735);
+    }
+    if spelled(4, b"ivory", rest) {
+        return (1, 4294963455);
+    }
+    if spelled(4, b"khaki", rest) {
+        return (1, 4041641215);
+    }
+    if spelled(4, b"lavender", rest) {
+        return (1, 3873897215);
+    }
+    if spelled(4, b"lavenderblush", rest) {
+        return (1, 4293981695);
+    }
+    if spelled(4, b"lawngreen", rest) {
+        return (1, 2096890111);
+    }
+    if spelled(4, b"lemonchiffon", rest) {
+        return (1, 4294626815);
+    }
+    if spelled(4, b"lightblue", rest) {
+        return (1, 2916673279);
+    }
+    if spelled(4, b"lightcoral", rest) {
+        return (1, 4034953471);
+    }
+    if spelled(4, b"lightcyan", rest) {
+        return (1, 3774873599);
+    }
+    if spelled(4, b"lightgoldenrodyellow", rest) {
+        return (1, 4210742015);
+    }
+    if spelled(4, b"lightgray", rest) {
+        return (1, 3553874943);
+    }
+    if spelled(4, b"lightgreen", rest) {
+        return (1, 2431553791);
+    }
+    if spelled(4, b"lightgrey", rest) {
+        return (1, 3553874943);
+    }
+    if spelled(4, b"lightpink", rest) {
+        return (1, 4290167295);
+    }
+    if spelled(4, b"lightsalmon", rest) {
+        return (1, 4288707327);
+    }
+    if spelled(4, b"lightseagreen", rest) {
+        return (1, 548580095);
+    }
+    if spelled(4, b"lightskyblue", rest) {
+        return (1, 2278488831);
+    }
+    if spelled(4, b"lightslategray", rest) {
+        return (1, 2005441023);
+    }
+    if spelled(4, b"lightslategrey", rest) {
+        return (1, 2005441023);
+    }
+    if spelled(4, b"lightsteelblue", rest) {
+        return (1, 2965692159);
+    }
+    if spelled(4, b"lightyellow", rest) {
+        return (1, 4294959359);
+    }
+    if spelled(4, b"lime", rest) {
+        return (1, 16711935);
+    }
+    if spelled(4, b"limegreen", rest) {
+        return (1, 852308735);
+    }
+    if spelled(4, b"linen", rest) {
+        return (1, 4210091775);
+    }
+    if spelled(4, b"magenta", rest) {
+        return (1, 4278255615);
+    }
+    if spelled(4, b"maroon", rest) {
+        return (1, 2147483903);
+    }
+    if spelled(4, b"mediumaquamarine", rest) {
+        return (1, 1724754687);
+    }
+    if spelled(4, b"mediumblue", rest) {
+        return (1, 52735);
+    }
+    if spelled(4, b"mediumorchid", rest) {
+        return (1, 3126187007);
+    }
+    if spelled(4, b"mediumpurple", rest) {
+        return (1, 2473647103);
+    }
+    if spelled(4, b"mediumseagreen", rest) {
+        return (1, 1018393087);
+    }
+    if spelled(4, b"mediumslateblue", rest) {
+        return (1, 2070474495);
+    }
+    if spelled(4, b"mediumspringgreen", rest) {
+        return (1, 16423679);
+    }
+    if spelled(4, b"mediumturquoise", rest) {
+        return (1, 1221709055);
+    }
+    if spelled(4, b"mediumvioletred", rest) {
+        return (1, 3340076543);
+    }
+    if spelled(4, b"midnightblue", rest) {
+        return (1, 421097727);
+    }
+    if spelled(4, b"mintcream", rest) {
+        return (1, 4127193855);
+    }
+    if spelled(4, b"mistyrose", rest) {
+        return (1, 4293190143);
+    }
+    if spelled(4, b"moccasin", rest) {
+        return (1, 4293178879);
+    }
+    if spelled(4, b"navajowhite", rest) {
+        return (1, 4292783615);
+    }
+    if spelled(4, b"navy", rest) {
+        return (1, 33023);
+    }
+    if spelled(4, b"oldlace", rest) {
+        return (1, 4260751103);
+    }
+    if spelled(4, b"olive", rest) {
+        return (1, 2155872511);
+    }
+    if spelled(4, b"olivedrab", rest) {
+        return (1, 1804477439);
+    }
+    if spelled(4, b"orange", rest) {
+        return (1, 4289003775);
+    }
+    if spelled(4, b"orangered", rest) {
+        return (1, 4282712319);
+    }
+    if spelled(4, b"orchid", rest) {
+        return (1, 3664828159);
+    }
+    if spelled(4, b"palegoldenrod", rest) {
+        return (1, 4008225535);
+    }
+    if spelled(4, b"palegreen", rest) {
+        return (1, 2566625535);
+    }
+    if spelled(4, b"paleturquoise", rest) {
+        return (1, 2951671551);
+    }
+    if spelled(4, b"palevioletred", rest) {
+        return (1, 3681588223);
+    }
+    if spelled(4, b"papayawhip", rest) {
+        return (1, 4293907967);
+    }
+    if spelled(4, b"peachpuff", rest) {
+        return (1, 4292524543);
+    }
+    if spelled(4, b"peru", rest) {
+        return (1, 3448061951);
+    }
+    if spelled(4, b"pink", rest) {
+        return (1, 4290825215);
+    }
+    if spelled(4, b"plum", rest) {
+        return (1, 3718307327);
+    }
+    if spelled(4, b"powderblue", rest) {
+        return (1, 2967529215);
+    }
+    if spelled(4, b"purple", rest) {
+        return (1, 2147516671);
+    }
+    if spelled(4, b"red", rest) {
+        return (1, 4278190335);
+    }
+    if spelled(4, b"rosybrown", rest) {
+        return (1, 3163525119);
+    }
+    if spelled(4, b"royalblue", rest) {
+        return (1, 1097458175);
+    }
+    if spelled(4, b"saddlebrown", rest) {
+        return (1, 2336560127);
+    }
+    if spelled(4, b"salmon", rest) {
+        return (1, 4202722047);
+    }
+    if spelled(4, b"sandybrown", rest) {
+        return (1, 4104413439);
+    }
+    if spelled(4, b"seagreen", rest) {
+        return (1, 780883967);
+    }
+    if spelled(4, b"seashell", rest) {
+        return (1, 4294307583);
+    }
+    if spelled(4, b"sienna", rest) {
+        return (1, 2689740287);
+    }
+    if spelled(4, b"silver", rest) {
+        return (1, 3233857791);
+    }
+    if spelled(4, b"skyblue", rest) {
+        return (1, 2278484991);
+    }
+    if spelled(4, b"slateblue", rest) {
+        return (1, 1784335871);
+    }
+    if spelled(4, b"slategray", rest) {
+        return (1, 1887473919);
+    }
+    if spelled(4, b"slategrey", rest) {
+        return (1, 1887473919);
+    }
+    if spelled(4, b"snow", rest) {
+        return (1, 4294638335);
+    }
+    if spelled(4, b"springgreen", rest) {
+        return (1, 16744447);
+    }
+    if spelled(4, b"steelblue", rest) {
+        return (1, 1182971135);
+    }
+    if spelled(4, b"tan", rest) {
+        return (1, 3535047935);
+    }
+    if spelled(4, b"teal", rest) {
+        return (1, 8421631);
+    }
+    if spelled(4, b"thistle", rest) {
+        return (1, 3636451583);
+    }
+    if spelled(4, b"tomato", rest) {
+        return (1, 4284696575);
+    }
+    if spelled(4, b"turquoise", rest) {
+        return (1, 1088475391);
+    }
+    if spelled(4, b"violet", rest) {
+        return (1, 4001558271);
+    }
+    if spelled(4, b"wheat", rest) {
+        return (1, 4125012991);
+    }
+    if spelled(4, b"white", rest) {
+        return (1, 4294967295);
+    }
+    if spelled(4, b"whitesmoke", rest) {
+        return (1, 4126537215);
+    }
+    if spelled(4, b"yellow", rest) {
+        return (1, 4294902015);
+    }
+    if spelled(4, b"yellowgreen", rest) {
+        return (1, 2597139199);
+    }
+    (0, 0)
+}
+
+fn hexit(c: u32) -> u32
+    ensures { result ≡ specs.hexit c }
+{
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55;
+    }
+    16
+}
+
+fn digits(rest: &[Node]) -> (bool, u8, u64)
+    ensures { result ≡ specs.digits true 0 0 rest.now }
+{
+    let mut ok = true;
+    let mut n: u8 = 0;
+    let mut sum: u64 = 0;
+    for &d in rest {
+        if kind(d) != 3 {
+            return (ok, n, sum);
+        }
+        let h = hexit(char(d));
+        if h == 16 {
+            ok = false;
+        }
+        if n < 9 {
+            n = n + 1;
+        }
+        if sum < 4294967296 && h < 16 {
+            sum = sum * 16 + h as u64;
+        }
+    }
+    (ok, n, sum)
+}
+
+fn after_chars(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.after_chars rest.now }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return left };
+        if kind(n) != 3 {
+            return left;
+        }
+        left = others;
+    }
+}
+
+fn short(n: u8, v: u64) -> u64
+    requires { v < 65536 }
+    ensures { result ≡ specs.short n v }
+{
+    if n == 3 {
+        return (v / 256) * 17 * 16777216 + ((v / 16) % 16) * 17 * 65536 + (v % 16) * 17 * 256 + 255;
+    }
+    (v / 4096) * 17 * 16777216 + ((v / 256) % 16) * 17 * 65536 + ((v / 16) % 16) * 17 * 256 + (v % 16) * 17
+}
+
+fn narrow(v: u64) -> u32
+    ensures { result ≡ cond (ltb 4294967295 v) 4294967295 v }
+{
+    if v > 4294967295 { 4294967295 } else { v as u32 }
+}
+
+fn hex_value(n: u8, v: u64) -> Color
+    ensures { result ≡ specs.hex_value n v }
+{
+    if n == 3 && v < 4096 {
+        return (1, narrow(short(3, v)));
+    }
+    if n == 4 && v < 65536 {
+        return (1, narrow(short(4, v)));
+    }
+    if n == 6 && v < 16777216 {
+        return (1, narrow(v * 256 + 255));
+    }
+    if n == 8 && v < 4294967296 {
+        return (1, narrow(v));
+    }
+    (0, 0)
+}
+
+fn hex(rest: &[Node]) -> Color
+    ensures { result ≡ specs.hex rest.now }
+{
+    let d = digits(rest);
+    if d.0 && ended(12, after_chars(rest)) {
+        return hex_value(d.1, d.2);
+    }
+    (0, 0)
+}
+
+fn word_color(rest: &[Node]) -> Color
+    ensures { result ≡ specs.word_color rest.now }
+{
+    let k = keyword(rest);
+    if k >= 30 {
+        return (k, 0);
+    }
+    if spelled(4, b"transparent", rest) {
+        return (1, 0);
+    }
+    if spelled(4, b"currentcolor", rest) {
+        return (2, 0);
+    }
+    if spelled(4, b"rebeccapurple", rest) {
+        return (1, 1714657791);
+    }
+    named(rest)
+}
+
+fn calls(end: u8, name: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.calls end name.now rest.now }
+{
+    let mut word = name;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return false };
+        let Some((&w, letters)) = word.split_first() else { return kind(n) == end };
+        if kind(n) != 3 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+/// One value of a function: (1 a number or 2 a percentage or 0 neither, negative, thousandths).
+type Part = (u8, bool, u32);
+
+fn ending(c: (bool, bool, u32), tail: &[Node]) -> Part
+    ensures { result ≡ specs.ending c tail.now }
+{
+    let Some((&n, _)) = tail.split_first() else { return (0, false, 0) };
+    if c.0 {
+        return (0, false, 0);
+    }
+    if kind(n) == 7 {
+        return (1, c.1, c.2);
+    }
+    if kind(n) == 8 {
+        return (2, c.1, c.2);
+    }
+    (0, false, 0)
+}
+
+fn part(a: &[Node]) -> Part
+    ensures { result ≡ specs.part a.now }
+{
+    let Some((&n, rest)) = a.split_first() else { return (0, false, 0) };
+    if kind(n) == 5 {
+        return ending(number(rest), past(rest));
+    }
+    (0, false, 0)
+}
+
+fn tail(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ drop 1 rest.now }
+{
+    match rest.get(1..) {
+        Some(more) => more,
+        None => &[],
+    }
+}
+
+fn leave(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.leave rest.now }
+{
+    let Some((&n, more)) = rest.split_first() else { return &[] };
+    if kind(n) == 9 {
+        return tail(after_chars(more));
+    }
+    more
+}
+
+fn beyond(a: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.beyond a.now }
+{
+    let Some((_, rest)) = a.split_first() else { return &[] };
+    leave(past(rest))
+}
+
+fn mark(rest: &[Node]) -> u8
+    ensures { result ≡ specs.mark rest.now }
+{
+    let Some((&n, _)) = rest.split_first() else { return 0 };
+    if kind(n) == 14 {
+        return 1;
+    }
+    if kind(n) == 16 {
+        return 2;
+    }
+    if kind(n) == 15 {
+        return 3;
+    }
+    0
+}
+
+fn onward(rest: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.onward rest.now }
+{
+    let a = unspace(rest);
+    if mark(a) == 0 {
+        return a;
+    }
+    unspace(tail(a))
+}
+
+fn shape(a: u8, b: u8, c: u8, d: u8) -> u8
+    ensures { result ≡ specs.shape a b c d }
+{
+    if a == 1 {
+        if b != 1 {
+            return 0;
+        }
+        if c == 3 {
+            return 1;
+        }
+        if c == 1 && d == 3 {
+            return 2;
+        }
+        return 0;
+    }
+    if a != 0 || b != 0 {
+        return 0;
+    }
+    if c == 3 {
+        return 3;
+    }
+    if c == 2 && d == 3 {
+        return 4;
+    }
+    0
+}
+
+fn fit(s: u8, a: u8, b: u8, c: u8, d: u8) -> bool
+    ensures { result ≡ specs.fit s a b c d }
+{
+    if s == 0 || a == 0 || b == 0 || c == 0 {
+        return false;
+    }
+    if s < 3 && !(a == b && b == c) {
+        return false;
+    }
+    if s == 2 || s == 4 {
+        return d != 0;
+    }
+    true
+}
+
+fn byte(v: u64) -> u32
+    ensures { result ≡ specs.byte v }
+{
+    if v > 255 { 255 } else { v as u32 }
+}
+
+fn channel(p: Part) -> u32
+    ensures { result ≡ specs.channel p }
+{
+    if p.1 {
+        return 0;
+    }
+    if p.0 == 2 {
+        return byte((p.2 as u64 * 255 + 50000) / 100000);
+    }
+    byte((p.2 as u64 + 500) / 1000)
+}
+
+fn opacity(p: Part) -> u32
+    ensures { result ≡ specs.opacity p }
+{
+    if p.1 {
+        return 0;
+    }
+    if p.0 == 2 {
+        return byte((p.2 as u64 * 255 + 50000) / 100000);
+    }
+    byte((p.2 as u64 * 255 + 500) / 1000)
+}
+
+fn pack(r: u32, g: u32, b: u32, a: u32) -> u32
+    ensures { result ≡ specs.pack r g b a }
+{
+    narrow(r as u64 * 16777216 + g as u64 * 65536 + b as u64 * 256 + a as u64)
+}
+
+fn veil(s: u8, p: Part) -> u32
+    ensures { result ≡ specs.veil s p }
+{
+    if s == 2 || s == 4 {
+        return opacity(p);
+    }
+    255
+}
+
+fn second(a: &[Node]) -> &[Node]
+    ensures { result.now ≡ specs.second a.now }
+{
+    onward(beyond(a))
+}
+
+fn rgb(a: &[Node]) -> Color
+    ensures { result ≡ specs.rgb a.now }
+{
+    let b = second(a);
+    let c = second(b);
+    let d = second(c);
+    let e = second(d);
+    let s = shape(mark(unspace(beyond(a))), mark(unspace(beyond(b))), mark(unspace(beyond(c))), mark(unspace(beyond(d))));
+    let first = part(a);
+    let next = part(b);
+    let third = part(c);
+    let last = part(d);
+    if !fit(s, first.0, next.0, third.0, last.0) {
+        return (0, 0);
+    }
+    let out = if s == 1 || s == 3 { d } else { e };
+    if !closes(out) {
+        return (0, 0);
+    }
+    (1, pack(channel(first), channel(next), channel(third), veil(s, last)))
+}
+
+fn angle(rest: &[Node]) -> u32
+    ensures { result ≡ specs.angle rest.now }
+{
+    if calls(10, b"deg", rest) {
+        return 10;
+    }
+    if calls(10, b"turn", rest) {
+        return 3600;
+    }
+    if calls(10, b"grad", rest) {
+        return 9;
+    }
+    0
+}
+
+fn around(neg: bool, n: u32, each: u32) -> u32
+    ensures { result ≡ specs.around neg n each }
+{
+    let h = (n as u64 * each as u64) % 3600000;
+    if neg {
+        return ((3600000 - h) % 3600000) as u32;
+    }
+    h as u32
+}
+
+/// A hue: (whether it is one, 10000ths of a degree).
+type Hue = (bool, u32);
+
+fn angled(c: (bool, bool, u32), tail: &[Node]) -> Hue
+    ensures { result ≡ specs.angled c tail.now }
+{
+    let Some((&n, rest)) = tail.split_first() else { return (false, 0) };
+    if c.0 {
+        return (false, 0);
+    }
+    if kind(n) == 7 {
+        return (true, around(c.1, c.2, 10));
+    }
+    if kind(n) == 9 {
+        let each = angle(rest);
+        if each == 0 {
+            return (false, 0);
+        }
+        return (true, around(c.1, c.2, each));
+    }
+    (false, 0)
+}
+
+fn hue(a: &[Node]) -> Hue
+    ensures { result ≡ specs.hue a.now }
+{
+    let Some((&n, rest)) = a.split_first() else { return (false, 0) };
+    if kind(n) == 5 {
+        return angled(number(rest), past(rest));
+    }
+    (false, 0)
+}
+
+fn level(p: Part) -> u32
+    ensures { result ≡ specs.level p }
+{
+    if p.1 { 0 } else { p.2 }
+}
+
+fn tone(n: u8, h: u32, s: u32, l: u32) -> u32
+    ensures { result ≡ specs.tone n h s l }
+{
+    let s = if s > 100000 { 100000 } else { s };
+    let l = if l > 100000 { 100000 } else { l };
+    let m = if l < 100000 - l { l } else { 100000 - l };
+    let k = (n as u64 * 300000 + h as u64) % 3600000;
+    let up = if k > 600000 { k - 600000 } else { 0 };
+    let down = if 3000000 > k { 3000000 - k } else { 0 };
+    let near = if up < down { up } else { down };
+    let t = if near < 600000 { near } else { 600000 };
+    let base = l as u64 * 30000000000;
+    let wide = s as u64 * m as u64;
+    if t <= 300000 {
+        return byte((255 * (base + wide * (300000 - t)) + 1500000000000000) / 3000000000000000);
+    }
+    let off = wide * (t - 300000);
+    let left = if base > off { base - off } else { 0 };
+    byte((255 * left + 1500000000000000) / 3000000000000000)
+}
+
+fn suit(s: u8, h: bool, b: u8, c: u8, d: u8) -> bool
+    ensures { result ≡ specs.suit s h b c d }
+{
+    if s == 0 || !h || b == 0 || c == 0 {
+        return false;
+    }
+    if s < 3 && !(b == 2 && c == 2) {
+        return false;
+    }
+    if s == 2 || s == 4 {
+        return d != 0;
+    }
+    true
+}
+
+fn hsl(a: &[Node]) -> Color
+    ensures { result ≡ specs.hsl a.now }
+{
+    let b = second(a);
+    let c = second(b);
+    let d = second(c);
+    let e = second(d);
+    let s = shape(mark(unspace(beyond(a))), mark(unspace(beyond(b))), mark(unspace(beyond(c))), mark(unspace(beyond(d))));
+    let first = hue(a);
+    let next = part(b);
+    let third = part(c);
+    let last = part(d);
+    if !suit(s, first.0, next.0, third.0, last.0) {
+        return (0, 0);
+    }
+    let out = if s == 1 || s == 3 { d } else { e };
+    if !closes(out) {
+        return (0, 0);
+    }
+    let sat = level(next);
+    let light = level(third);
+    (1, pack(tone(0, first.1, sat, light), tone(8, first.1, sat, light), tone(4, first.1, sat, light), veil(s, last)))
+}
+
+fn func(rest: &[Node]) -> Color
+    ensures { result ≡ specs.func rest.now }
+{
+    if calls(13, b"rgb", rest) || calls(13, b"rgba", rest) {
+        return rgb(unspace(tail(after_chars(rest))));
+    }
+    if calls(13, b"hsl", rest) || calls(13, b"hsla", rest) {
+        return hsl(unspace(tail(after_chars(rest))));
+    }
+    (0, 0)
+}
+
+fn head_kind(rest: &[Node]) -> u8
+    ensures { result ≡ specs.head_kind rest.now }
+{
+    match rest.split_first() {
+        Some((&n, _)) => kind(n),
+        None => 0,
+    }
+}
+
+fn paint(value: &[Node]) -> Color
+    ensures { result ≡ specs.paint value.now }
+{
+    let Some((&n, rest)) = value.split_first() else { return (0, 0) };
+    if kind(n) == 2 {
+        if head_kind(after_chars(rest)) == 13 {
+            return func(rest);
+        }
+        return word_color(rest);
+    }
+    if kind(n) == 11 {
+        return hex(rest);
+    }
+    (0, 0)
+}
+
+/// A declaration's value as a color. `value` is the declaration's nodes after its name's letters.
+pub fn color(value: &[Node]) -> Color
+    ensures { result ≡ specs.color value.now }
+{
+    paint(unspace(value))
+}
+
+#[test]
+#[partial]
+fn reads_a_point_size() {
+    // `a{b:-1.5pt;c:auto;d:3}`: each value starts after `Decl` and one letter.
+    let sheet = sheet::parse(css::tokenize(&[97, 123, 98, 58, 45, 49, 46, 53, 112, 116, 59, 99, 58, 97, 117, 116, 111, 59, 100, 58, 51, 125]).as_slice());
+    // The rule's selector is nodes 0 to 3, and `Block`, `Decl` and the letter `b` are 4 to 6.
+    let b = length(&sheet[7..]);
+    let c = length(&sheet[19..]);
+    let d = length(&sheet[28..]);
+    // 1.5pt is 2px, which is 128 64ths.
+    assert!(b.0 == 2 && b.1 && b.2 == 128);
+    assert!(c.0 == 1 && !c.1 && c.2 == 0);
+    assert!(d.0 == 0);
+}

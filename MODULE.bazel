@@ -1,0 +1,9 @@
+"""A web browser engine in Rattle, with proofs."""
+
+module(name = "native_rattle_browser")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

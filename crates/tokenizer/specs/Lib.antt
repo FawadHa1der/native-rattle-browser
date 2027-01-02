@@ -1,0 +1,732 @@
+-- The HTML tokenizer of the HTML Standard, section 13.2.5, as a function on code points.
+--
+-- A token comes as a run of events, so that no state needs a buffer: `StartTag, Name 98, TagDone`
+-- is `<b>`. The tokenizer looks ahead where the standard does: for `doctype`, `public` and `system`,
+-- for the end tag that closes title, textarea, style and the like, and for a named character
+-- reference. Unlike the standard's, it switches itself to the text states after the start tags
+-- that need them, which the standard leaves to the tree builder, so it is right for HTML elements
+-- and not for SVG or MathML ones. What isn't here: the script states for `<!--` inside a script,
+-- which is read as plain script text, and CDATA sections, which are bogus comments as in HTML
+-- content. A tag that the input ends in has no `TagDone`, and the standard drops it.
+
+pub mod Entities
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.ascii.specs use between, is_alpha, is_digit, is_whitespace, lower
+pub from Rattle.tokenizer.specs.Entities use part0, part1, part2
+from Rattle.tokenizer.types use
+    Text, StartTag, EndTag, Name, Attribute, Letter, Value, SelfClose, TagDone, Comment, Remark, CommentDone,
+    Doctype, DocName, PublicId, PublicLetter, SystemId, SystemLetter, Quirks, DoctypeDone,
+    Event, State, Data, TagOpen, EndTagOpen, TagName, BeforeKey, Key, AfterKey, BeforeValue, DoubleQuoted,
+    SingleQuoted, Unquoted, AfterQuoted, SelfClosing, Bogus, MarkupOpen, MarkupDash, CommentStart,
+    CommentStartDash, CommentText, CommentLess, CommentLessBang, CommentLessBangDash, CommentLessBangDashes,
+    CommentEndDash, CommentEnd, CommentEndBang,
+    BeforeDoctypeName, DoctypeOpen, DoctypeName, AfterDoctypeName, AfterPublicKeyword, BeforePublicId, PublicDouble,
+    PublicSingle, AfterPublicId, BetweenIds, AfterSystemKeyword, BeforeSystemId,
+    SystemDouble, SystemSingle, AfterSystemId, BogusDoctype
+
+-- The state after a character, and what the character emits.
+abbrev pub Step : Type 0
+Step = State × List Event
+
+-- Emits first, and then does another state's step. The standard calls this "reconsume".
+abbrev pub after : List Event → Step → Step
+after first step = (step.0, first ++ step.1)
+
+abbrev pub text : ℕ → Step
+text c =
+  cond (eqb c 60) (TagOpen, [])
+    (Data, (Text c ∷ []))
+
+abbrev pub bogus : ℕ → Step
+bogus c =
+  cond (eqb c 62) (Data, (CommentDone ∷ []))
+    (cond (eqb c 0) (Bogus, (Remark 65533 ∷ []))
+      (Bogus, (Remark c ∷ [])))
+
+abbrev pub tag_name : ℕ → Step
+tag_name c =
+  cond (is_whitespace c) (BeforeKey, [])
+    (cond (eqb c 47) (SelfClosing, [])
+      (cond (eqb c 62) (Data, (TagDone ∷ []))
+        (cond (eqb c 0) (TagName, (Name 65533 ∷ []))
+          (TagName, (Name (lower c) ∷ [])))))
+
+abbrev pub key_text : ℕ → Step
+key_text c =
+  cond (eqb c 0) (Key, (Letter 65533 ∷ []))
+    (Key, (Letter (lower c) ∷ []))
+
+abbrev pub after_key : ℕ → Step
+after_key c =
+  cond (is_whitespace c) (AfterKey, [])
+    (cond (eqb c 47) (SelfClosing, [])
+      (cond (eqb c 61) (BeforeValue, [])
+        (cond (eqb c 62) (Data, (TagDone ∷ []))
+          (after (Attribute ∷ []) (key_text c)))))
+
+abbrev pub key : ℕ → Step
+key c =
+  cond (is_whitespace c) (AfterKey, [])
+    (cond (eqb c 47) (SelfClosing, [])
+      (cond (eqb c 61) (BeforeValue, [])
+        (cond (eqb c 62) (Data, (TagDone ∷ []))
+          (key_text c))))
+
+abbrev pub before_key : ℕ → Step
+before_key c =
+  cond (is_whitespace c) (BeforeKey, [])
+    (cond (eqb c 61) (Key, (Attribute ∷ Letter 61 ∷ []))
+      (after_key c))
+
+abbrev pub unquoted : ℕ → Step
+unquoted c =
+  cond (is_whitespace c) (BeforeKey, [])
+    (cond (eqb c 62) (Data, (TagDone ∷ []))
+      (cond (eqb c 0) (Unquoted, (Value 65533 ∷ []))
+        (Unquoted, (Value c ∷ []))))
+
+abbrev pub before_value : ℕ → Step
+before_value c =
+  cond (is_whitespace c) (BeforeValue, [])
+    (cond (eqb c 34) (DoubleQuoted, [])
+      (cond (eqb c 39) (SingleQuoted, [])
+        (unquoted c)))
+
+abbrev pub double_quoted : ℕ → Step
+double_quoted c =
+  cond (eqb c 34) (AfterQuoted, [])
+    (cond (eqb c 0) (DoubleQuoted, (Value 65533 ∷ []))
+      (DoubleQuoted, (Value c ∷ [])))
+
+abbrev pub single_quoted : ℕ → Step
+single_quoted c =
+  cond (eqb c 39) (AfterQuoted, [])
+    (cond (eqb c 0) (SingleQuoted, (Value 65533 ∷ []))
+      (SingleQuoted, (Value c ∷ [])))
+
+abbrev pub after_quoted : ℕ → Step
+after_quoted c =
+  cond (is_whitespace c) (BeforeKey, [])
+    (cond (eqb c 47) (SelfClosing, [])
+      (cond (eqb c 62) (Data, (TagDone ∷ []))
+        (before_key c)))
+
+abbrev pub self_closing : ℕ → Step
+self_closing c =
+  cond (eqb c 62) (Data, (SelfClose ∷ TagDone ∷ []))
+    (before_key c)
+
+abbrev pub tag_open : ℕ → Step
+tag_open c =
+  cond (eqb c 33) (MarkupOpen, [])
+    (cond (eqb c 47) (EndTagOpen, [])
+      (cond (eqb c 63) (after (Comment ∷ []) (bogus c))
+        (cond (is_alpha c) (after (StartTag ∷ []) (tag_name c))
+          (after (Text 60 ∷ []) (text c)))))
+
+abbrev pub end_tag_open : ℕ → Step
+end_tag_open c =
+  cond (eqb c 62) (Data, [])
+    (cond (is_alpha c) (after (EndTag ∷ []) (tag_name c))
+      (after (Comment ∷ []) (bogus c)))
+
+abbrev pub markup_open : ℕ → Step
+markup_open c =
+  cond (eqb c 45) (MarkupDash, [])
+    (after (Comment ∷ []) (bogus c))
+
+abbrev pub markup_dash : ℕ → Step
+markup_dash c =
+  cond (eqb c 45) (CommentStart, (Comment ∷ []))
+    (after (Comment ∷ Remark 45 ∷ []) (bogus c))
+
+abbrev pub comment : ℕ → Step
+comment c =
+  cond (eqb c 60) (CommentLess, (Remark 60 ∷ []))
+    (cond (eqb c 45) (CommentEndDash, [])
+      (cond (eqb c 0) (CommentText, (Remark 65533 ∷ []))
+        (CommentText, (Remark c ∷ []))))
+
+abbrev pub comment_start_dash : ℕ → Step
+comment_start_dash c =
+  cond (eqb c 45) (CommentEnd, [])
+    (cond (eqb c 62) (Data, (CommentDone ∷ []))
+      (after (Remark 45 ∷ []) (comment c)))
+
+abbrev pub comment_start : ℕ → Step
+comment_start c =
+  cond (eqb c 45) (CommentStartDash, [])
+    (cond (eqb c 62) (Data, (CommentDone ∷ []))
+      (comment c))
+
+abbrev pub comment_less : ℕ → Step
+comment_less c =
+  cond (eqb c 33) (CommentLessBang, (Remark 33 ∷ []))
+    (cond (eqb c 60) (CommentLess, (Remark 60 ∷ []))
+      (comment c))
+
+abbrev pub comment_end_dash : ℕ → Step
+comment_end_dash c =
+  cond (eqb c 45) (CommentEnd, [])
+    (after (Remark 45 ∷ []) (comment c))
+
+abbrev pub comment_end : ℕ → Step
+comment_end c =
+  cond (eqb c 62) (Data, (CommentDone ∷ []))
+    (cond (eqb c 33) (CommentEndBang, [])
+      (cond (eqb c 45) (CommentEnd, (Remark 45 ∷ []))
+        (after (Remark 45 ∷ Remark 45 ∷ []) (comment c))))
+
+abbrev pub comment_end_bang : ℕ → Step
+comment_end_bang c =
+  cond (eqb c 45) (CommentEndDash, (Remark 45 ∷ Remark 45 ∷ Remark 33 ∷ []))
+    (cond (eqb c 62) (Data, (CommentDone ∷ []))
+      (after (Remark 45 ∷ Remark 45 ∷ Remark 33 ∷ []) (comment c)))
+
+abbrev pub comment_less_bang : ℕ → Step
+comment_less_bang c =
+  cond (eqb c 45) (CommentLessBangDash, [])
+    (comment c)
+
+abbrev pub comment_less_bang_dash : ℕ → Step
+comment_less_bang_dash c =
+  cond (eqb c 45) (CommentLessBangDashes, [])
+    (comment_end_dash c)
+
+-- The DOCTYPE states, written by tools/doctype.py.
+
+abbrev pub before_doctype_name : ℕ → Step
+before_doctype_name c =
+  cond (is_whitespace c) (BeforeDoctypeName, [])
+    (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+      (cond (eqb c 0) (DoctypeName, (DocName 65533 ∷ []))
+        (DoctypeName, (DocName (lower c) ∷ []))))
+
+abbrev pub doctype_open : ℕ → Step
+doctype_open c =
+  cond (is_whitespace c) (BeforeDoctypeName, [])
+    (before_doctype_name c)
+
+abbrev pub doctype_name : ℕ → Step
+doctype_name c =
+  cond (is_whitespace c) (AfterDoctypeName, [])
+    (cond (eqb c 62) (Data, (DoctypeDone ∷ []))
+      (cond (eqb c 0) (DoctypeName, (DocName 65533 ∷ []))
+        (DoctypeName, (DocName (lower c) ∷ []))))
+
+abbrev pub after_doctype_name : ℕ → Step
+after_doctype_name c =
+  cond (is_whitespace c) (AfterDoctypeName, [])
+    (cond (eqb c 62) (Data, (DoctypeDone ∷ []))
+      (BogusDoctype, (Quirks ∷ [])))
+
+abbrev pub after_public_keyword : ℕ → Step
+after_public_keyword c =
+  cond (is_whitespace c) (BeforePublicId, [])
+    (cond (eqb c 34) (PublicDouble, (PublicId ∷ []))
+      (cond (eqb c 39) (PublicSingle, (PublicId ∷ []))
+        (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+          (BogusDoctype, (Quirks ∷ [])))))
+
+abbrev pub before_public_id : ℕ → Step
+before_public_id c =
+  cond (is_whitespace c) (BeforePublicId, [])
+    (cond (eqb c 34) (PublicDouble, (PublicId ∷ []))
+      (cond (eqb c 39) (PublicSingle, (PublicId ∷ []))
+        (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+          (BogusDoctype, (Quirks ∷ [])))))
+
+abbrev pub public_double : ℕ → Step
+public_double c =
+  cond (eqb c 34) (AfterPublicId, [])
+    (cond (eqb c 0) (PublicDouble, (PublicLetter 65533 ∷ []))
+      (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+        (PublicDouble, (PublicLetter c ∷ []))))
+
+abbrev pub public_single : ℕ → Step
+public_single c =
+  cond (eqb c 39) (AfterPublicId, [])
+    (cond (eqb c 0) (PublicSingle, (PublicLetter 65533 ∷ []))
+      (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+        (PublicSingle, (PublicLetter c ∷ []))))
+
+abbrev pub after_public_id : ℕ → Step
+after_public_id c =
+  cond (is_whitespace c) (BetweenIds, [])
+    (cond (eqb c 62) (Data, (DoctypeDone ∷ []))
+      (cond (eqb c 34) (SystemDouble, (SystemId ∷ []))
+        (cond (eqb c 39) (SystemSingle, (SystemId ∷ []))
+          (BogusDoctype, (Quirks ∷ [])))))
+
+abbrev pub between_ids : ℕ → Step
+between_ids c =
+  cond (is_whitespace c) (BetweenIds, [])
+    (cond (eqb c 62) (Data, (DoctypeDone ∷ []))
+      (cond (eqb c 34) (SystemDouble, (SystemId ∷ []))
+        (cond (eqb c 39) (SystemSingle, (SystemId ∷ []))
+          (BogusDoctype, (Quirks ∷ [])))))
+
+abbrev pub after_system_keyword : ℕ → Step
+after_system_keyword c =
+  cond (is_whitespace c) (BeforeSystemId, [])
+    (cond (eqb c 34) (SystemDouble, (SystemId ∷ []))
+      (cond (eqb c 39) (SystemSingle, (SystemId ∷ []))
+        (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+          (BogusDoctype, (Quirks ∷ [])))))
+
+abbrev pub before_system_id : ℕ → Step
+before_system_id c =
+  cond (is_whitespace c) (BeforeSystemId, [])
+    (cond (eqb c 34) (SystemDouble, (SystemId ∷ []))
+      (cond (eqb c 39) (SystemSingle, (SystemId ∷ []))
+        (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+          (BogusDoctype, (Quirks ∷ [])))))
+
+abbrev pub system_double : ℕ → Step
+system_double c =
+  cond (eqb c 34) (AfterSystemId, [])
+    (cond (eqb c 0) (SystemDouble, (SystemLetter 65533 ∷ []))
+      (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+        (SystemDouble, (SystemLetter c ∷ []))))
+
+abbrev pub system_single : ℕ → Step
+system_single c =
+  cond (eqb c 39) (AfterSystemId, [])
+    (cond (eqb c 0) (SystemSingle, (SystemLetter 65533 ∷ []))
+      (cond (eqb c 62) (Data, (Quirks ∷ DoctypeDone ∷ []))
+        (SystemSingle, (SystemLetter c ∷ []))))
+
+abbrev pub after_system_id : ℕ → Step
+after_system_id c =
+  cond (is_whitespace c) (AfterSystemId, [])
+    (cond (eqb c 62) (Data, (DoctypeDone ∷ []))
+      (BogusDoctype, []))
+
+abbrev pub bogus_doctype : ℕ → Step
+bogus_doctype c =
+  cond (eqb c 62) (Data, (DoctypeDone ∷ []))
+    (BogusDoctype, [])
+
+abbrev pub step : State → ℕ → Step
+step Data = text
+step TagOpen = tag_open
+step EndTagOpen = end_tag_open
+step TagName = tag_name
+step BeforeKey = before_key
+step Key = key
+step AfterKey = after_key
+step BeforeValue = before_value
+step DoubleQuoted = double_quoted
+step SingleQuoted = single_quoted
+step Unquoted = unquoted
+step AfterQuoted = after_quoted
+step SelfClosing = self_closing
+step Bogus = bogus
+step MarkupOpen = markup_open
+step MarkupDash = markup_dash
+step CommentStart = comment_start
+step CommentStartDash = comment_start_dash
+step CommentText = comment
+step CommentLess = comment_less
+step CommentLessBang = comment_less_bang
+step CommentLessBangDash = comment_less_bang_dash
+step CommentLessBangDashes = comment_end
+step CommentEndDash = comment_end_dash
+step CommentEnd = comment_end
+step CommentEndBang = comment_end_bang
+step BeforeDoctypeName = before_doctype_name
+step DoctypeOpen = doctype_open
+step DoctypeName = doctype_name
+step AfterDoctypeName = after_doctype_name
+step AfterPublicKeyword = after_public_keyword
+step BeforePublicId = before_public_id
+step PublicDouble = public_double
+step PublicSingle = public_single
+step AfterPublicId = after_public_id
+step BetweenIds = between_ids
+step AfterSystemKeyword = after_system_keyword
+step BeforeSystemId = before_system_id
+step SystemDouble = system_double
+step SystemSingle = system_single
+step AfterSystemId = after_system_id
+step BogusDoctype = bogus_doctype
+
+-- What the end of the input emits.
+abbrev pub finish : State → List Event
+finish Data = []
+finish TagOpen = (Text 60 ∷ [])
+finish EndTagOpen = (Text 60 ∷ Text 47 ∷ [])
+finish TagName = []
+finish BeforeKey = []
+finish Key = []
+finish AfterKey = []
+finish BeforeValue = []
+finish DoubleQuoted = []
+finish SingleQuoted = []
+finish Unquoted = []
+finish AfterQuoted = []
+finish SelfClosing = []
+finish Bogus = (CommentDone ∷ [])
+finish MarkupOpen = (Comment ∷ CommentDone ∷ [])
+finish MarkupDash = (Comment ∷ Remark 45 ∷ CommentDone ∷ [])
+finish CommentStart = (CommentDone ∷ [])
+finish CommentStartDash = (CommentDone ∷ [])
+finish CommentText = (CommentDone ∷ [])
+finish CommentLess = (CommentDone ∷ [])
+finish CommentLessBang = (CommentDone ∷ [])
+finish CommentLessBangDash = (CommentDone ∷ [])
+finish CommentLessBangDashes = (CommentDone ∷ [])
+finish CommentEndDash = (CommentDone ∷ [])
+finish CommentEnd = (CommentDone ∷ [])
+finish CommentEndBang = (CommentDone ∷ [])
+finish BeforeDoctypeName = (Quirks ∷ DoctypeDone ∷ [])
+finish DoctypeOpen = (Quirks ∷ DoctypeDone ∷ [])
+finish DoctypeName = (Quirks ∷ DoctypeDone ∷ [])
+finish AfterDoctypeName = (Quirks ∷ DoctypeDone ∷ [])
+finish AfterPublicKeyword = (Quirks ∷ DoctypeDone ∷ [])
+finish BeforePublicId = (Quirks ∷ DoctypeDone ∷ [])
+finish PublicDouble = (Quirks ∷ DoctypeDone ∷ [])
+finish PublicSingle = (Quirks ∷ DoctypeDone ∷ [])
+finish AfterPublicId = (Quirks ∷ DoctypeDone ∷ [])
+finish BetweenIds = (Quirks ∷ DoctypeDone ∷ [])
+finish AfterSystemKeyword = (Quirks ∷ DoctypeDone ∷ [])
+finish BeforeSystemId = (Quirks ∷ DoctypeDone ∷ [])
+finish SystemDouble = (Quirks ∷ DoctypeDone ∷ [])
+finish SystemSingle = (Quirks ∷ DoctypeDone ∷ [])
+finish AfterSystemId = (Quirks ∷ DoctypeDone ∷ [])
+finish BogusDoctype = (DoctypeDone ∷ [])
+
+-- What follows is the part of the tokenizer that looks ahead, or that keeps more than a state.
+
+-- The first character, or zero when there is none.
+abbrev pub head : List ℕ → ℕ
+head [] = 0
+head (c ∷ _) = c
+
+-- Whitespace, `/` or `>`: what ends a tag's name.
+abbrev pub delimits : ℕ → Bool
+delimits c = cond (is_whitespace c) true (cond (eqb c 47) true (eqb c 62))
+
+-- Whether the text starts with a lowercase word, whatever the text's case. A strict match also
+-- wants the word to end there, as a tag's name does.
+abbrev pub starts : Bool → List ℕ → List ℕ → Bool
+starts strict [] text = cond strict (delimits (head text)) true
+starts strict (w ∷ word) [] = false
+starts strict (w ∷ word) (c ∷ text) = cond (eqb (lower c) w) (starts strict word text) false
+
+abbrev pub title : List ℕ
+title = (116 ∷ 105 ∷ 116 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub textarea : List ℕ
+textarea = (116 ∷ 101 ∷ 120 ∷ 116 ∷ 97 ∷ 114 ∷ 101 ∷ 97 ∷ [])
+
+abbrev pub style : List ℕ
+style = (115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ [])
+
+abbrev pub xmp : List ℕ
+xmp = (120 ∷ 109 ∷ 112 ∷ [])
+
+abbrev pub iframe : List ℕ
+iframe = (105 ∷ 102 ∷ 114 ∷ 97 ∷ 109 ∷ 101 ∷ [])
+
+abbrev pub noembed : List ℕ
+noembed = (110 ∷ 111 ∷ 101 ∷ 109 ∷ 98 ∷ 101 ∷ 100 ∷ [])
+
+abbrev pub noframes : List ℕ
+noframes = (110 ∷ 111 ∷ 102 ∷ 114 ∷ 97 ∷ 109 ∷ 101 ∷ 115 ∷ [])
+
+abbrev pub script : List ℕ
+script = (115 ∷ 99 ∷ 114 ∷ 105 ∷ 112 ∷ 116 ∷ [])
+
+abbrev pub plaintext : List ℕ
+plaintext = (112 ∷ 108 ∷ 97 ∷ 105 ∷ 110 ∷ 116 ∷ 101 ∷ 120 ∷ 116 ∷ [])
+
+abbrev pub doctype : List ℕ
+doctype = (100 ∷ 111 ∷ 99 ∷ 116 ∷ 121 ∷ 112 ∷ 101 ∷ [])
+
+abbrev pub ublic : List ℕ
+ublic = (117 ∷ 98 ∷ 108 ∷ 105 ∷ 99 ∷ [])
+
+abbrev pub ystem : List ℕ
+ystem = (121 ∷ 115 ∷ 116 ∷ 101 ∷ 109 ∷ [])
+
+-- Which element a start tag opens, of those whose content isn't markup: 1 and 2 hold text with
+-- character references, 3 to 8 hold text alone, and 9, plaintext, never ends. Zero is any other.
+abbrev pub classify : List ℕ → ℕ
+classify rest =
+  cond (starts true title rest) 1
+    (cond (starts true textarea rest) 2
+    (cond (starts true style rest) 3
+    (cond (starts true xmp rest) 4
+    (cond (starts true iframe rest) 5
+    (cond (starts true noembed rest) 6
+    (cond (starts true noframes rest) 7
+    (cond (starts true script rest) 8
+    (cond (starts true plaintext rest) 9
+    (0)))))))))
+
+abbrev pub word : ℕ → List ℕ
+word tag =
+  cond (eqb tag 1) title
+    (cond (eqb tag 2) textarea
+    (cond (eqb tag 3) style
+    (cond (eqb tag 4) xmp
+    (cond (eqb tag 5) iframe
+    (cond (eqb tag 6) noembed
+    (cond (eqb tag 7) noframes
+    (cond (eqb tag 8) script
+    (plaintext))))))))
+
+-- Whether what follows a `<` is the end tag of the element that the text is in.
+abbrev pub closes : ℕ → List ℕ → Bool
+closes tag [] = false
+closes tag (s ∷ name) = cond (eqb s 47) (starts true (word tag) name) false
+
+-- Named character references. The table is `part0`, `part1` and `part2`, one run of numbers per
+-- name: its length, its letters, a zero, and the two characters that it stands for.
+
+-- (length, first, second, last letter, next character) of the longest name that the text starts with.
+abbrev pub Found : Type 0
+Found = ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- A reading of the table: (phase, length, still matching, text left, first, last letter, found).
+abbrev pub Scan : Type 0
+Scan = ℕ × ℕ × Bool × List ℕ × ℕ × ℕ × Found
+
+abbrev pub letter : ℕ → List ℕ → Bool × List ℕ
+letter x [] = (false, [])
+letter x (c ∷ rest) = cond (eqb c x) (true, rest) (false, [])
+
+abbrev pub see : List ℕ → Scan → ℕ → Scan
+see text (phase, n, ok, rest, first, last, found) x =
+  cond (eqb phase 0) (1, x, true, text, 0, 0, found)
+    (cond (eqb phase 1)
+      (cond (eqb x 0) (2, n, ok, rest, first, last, found)
+        (cond ok (1, n, (letter x rest).0, (letter x rest).1, first, x, found) (1, n, false, rest, first, last, found)))
+      (cond (eqb phase 2) (3, n, ok, rest, x, last, found)
+        (0, n, ok, rest, first, last, cond (cond ok (ltb found.0 n) false) (n, first, x, last, head rest) found)))
+
+abbrev pub scan : List ℕ → Scan → List ℕ → Scan
+scan text state [] = state
+scan text state (x ∷ table) = scan text (see text state x) table
+
+abbrev pub start : Found → Scan
+start found = (0, 0, false, [], 0, 0, found)
+
+unfoldable pub find : List ℕ → Found
+find text =
+  (scan text (start (scan text (start (scan text (start (0, 0, 0, 0, 0)) part0).6) part1).6) part2).6
+
+-- Numeric character references.
+
+-- A character as text, or as a part of an attribute's value.
+abbrev pub put : ℕ → ℕ → Event
+put back c = cond (eqb back 0) (Text c) (Value c)
+
+-- A digit's value, or 99.
+abbrev pub digit : ℕ → ℕ
+digit c = cond (is_digit c) (c - 48) 99
+
+abbrev pub hex : ℕ → ℕ
+hex c = cond (is_digit c) (c - 48) (cond (between 97 102 c) (c - 87) (cond (between 65 70 c) (c - 55) 99))
+
+-- One more digit, with no growth past the last code point.
+abbrev pub grow16 : ℕ → ℕ → ℕ
+grow16 code d = cond (ltb 1114111 code) code (code * 16 + d)
+
+abbrev pub grow10 : ℕ → ℕ → ℕ
+grow10 code d = cond (ltb 1114111 code) code (code * 10 + d)
+
+-- The standard's table for 0x80 to 0x9F, which are read as Windows-1252.
+abbrev pub c1 : ℕ → ℕ
+c1 code =
+  cond (eqb code 128) 8364
+    (cond (eqb code 130) 8218
+    (cond (eqb code 131) 402
+    (cond (eqb code 132) 8222
+    (cond (eqb code 133) 8230
+    (cond (eqb code 134) 8224
+    (cond (eqb code 135) 8225
+    (cond (eqb code 136) 710
+    (cond (eqb code 137) 8240
+    (cond (eqb code 138) 352
+    (cond (eqb code 139) 8249
+    (cond (eqb code 140) 338
+    (cond (eqb code 142) 381
+    (cond (eqb code 145) 8216
+    (cond (eqb code 146) 8217
+    (cond (eqb code 147) 8220
+    (cond (eqb code 148) 8221
+    (cond (eqb code 149) 8226
+    (cond (eqb code 150) 8211
+    (cond (eqb code 151) 8212
+    (cond (eqb code 152) 732
+    (cond (eqb code 153) 8482
+    (cond (eqb code 154) 353
+    (cond (eqb code 155) 8250
+    (cond (eqb code 156) 339
+    (cond (eqb code 158) 382
+    (cond (eqb code 159) 376
+    (code)))))))))))))))))))))))))))
+
+-- The character that a number stands for.
+abbrev pub fix : ℕ → ℕ
+fix code =
+  cond (eqb code 0) 65533 (cond (ltb 1114111 code) 65533 (cond (between 55296 57343 code) 65533 (c1 code)))
+
+-- A numeric reference's step: (mode, code, whether the character was used up), and what to emit.
+-- Mode 1 is after `&#`, 2 after `&#x`, with the `x` as the code, 3 in hex digits and 4 in decimal.
+abbrev pub Counted : Type 0
+Counted = (ℕ × ℕ × Bool) × List Event
+
+abbrev pub numeric_start : ℕ → ℕ → Counted
+numeric_start back c =
+  cond (cond (eqb c 120) true (eqb c 88)) ((2, c, true), [])
+    (cond (ltb (digit c) 10) ((4, digit c, true), [])
+      ((0, 0, false), (put back 38 ∷ put back 35 ∷ [])))
+
+abbrev pub hex_start : ℕ → ℕ → ℕ → Counted
+hex_start back code c =
+  cond (ltb (hex c) 16) ((3, hex c, true), [])
+    ((0, 0, false), (put back 38 ∷ put back 35 ∷ put back code ∷ []))
+
+abbrev pub hex_more : ℕ → ℕ → ℕ → Counted
+hex_more back code c =
+  cond (ltb (hex c) 16) ((3, grow16 code (hex c), true), [])
+    ((0, 0, eqb c 59), (put back (fix code) ∷ []))
+
+abbrev pub decimal_more : ℕ → ℕ → ℕ → Counted
+decimal_more back code c =
+  cond (ltb (digit c) 10) ((4, grow10 code (digit c), true), [])
+    ((0, 0, eqb c 59), (put back (fix code) ∷ []))
+
+abbrev pub numeric : ℕ → ℕ → ℕ → ℕ → Counted
+numeric mode back code c =
+  cond (eqb mode 1) (numeric_start back c)
+    (cond (eqb mode 2) (hex_start back code c)
+      (cond (eqb mode 3) (hex_more back code c)
+        (cond (eqb mode 4) (decimal_more back code c)
+          ((0, 0, false), []))))
+
+-- What `&` does: (mode, how many characters to skip), and what to emit.
+abbrev pub Referred : Type 0
+Referred = (ℕ × ℕ) × List Event
+
+abbrev pub is_alnum : ℕ → Bool
+is_alnum c = cond (is_alpha c) true (is_digit c)
+
+-- In an attribute, a name with no `;` before `=` or a letter or digit is no reference.
+abbrev pub legacy : ℕ → ℕ → ℕ → Bool
+legacy back last next =
+  cond (eqb back 0) false (cond (eqb last 59) false (cond (eqb next 61) true (is_alnum next)))
+
+abbrev pub second : ℕ → ℕ → List Event
+second back c = cond (eqb c 0) [] (put back c ∷ [])
+
+abbrev pub named : ℕ → Found → Referred
+named back f =
+  cond (eqb f.0 0) ((0, 0), (put back 38 ∷ []))
+    (cond (legacy back f.3 f.4) ((0, 0), (put back 38 ∷ []))
+      ((0, f.0), (put back f.1 ∷ second back f.2)))
+
+abbrev pub amp : ℕ → List ℕ → Referred
+amp back rest =
+  cond (eqb (head rest) 35) ((1, 1), [])
+    (named back (find rest))
+
+-- A step outside a numeric reference: (state, element, mode, back, skip), and what to emit.
+abbrev pub Out : Type 0
+Out = (State × ℕ × ℕ × ℕ × ℕ) × List Event
+
+abbrev pub refer : State → ℕ → ℕ → List ℕ → Out
+refer state tag back rest = ((state, tag, (amp back rest).0.0, back, (amp back rest).0.1), (amp back rest).1)
+
+abbrev pub plainly : State → ℕ → ℕ → Out
+plainly state tag c = (((step state c).0, tag, 0, 0, 0), (step state c).1)
+
+abbrev pub content : ℕ → List ℕ → Out
+content c rest =
+  cond (eqb c 38) (refer Data 0 0 rest)
+    (cond (eqb c 60) ((TagOpen, classify rest, 0, 0, 0), [])
+      ((Data, 0, 0, 0, 0), (Text c ∷ [])))
+
+-- Text inside title, textarea, style, script and the like.
+abbrev pub raw : ℕ → ℕ → List ℕ → Out
+raw tag c rest =
+  cond (cond (eqb c 60) (cond (eqb tag 9) false (closes tag rest)) false) ((TagOpen, 0, 0, 0, 0), [])
+    (cond (eqb c 0) ((Data, tag, 0, 0, 0), (Text 65533 ∷ []))
+      (cond (cond (eqb c 38) (leb tag 2) false) (refer Data tag 0 rest)
+        ((Data, tag, 0, 0, 0), (Text c ∷ []))))
+
+-- After `<`. A `<` or an `&` here is text that starts again, which the standard calls reconsuming.
+abbrev pub markup : ℕ → ℕ → List ℕ → Out
+markup tag c rest =
+  cond (cond (eqb c 33) (starts false doctype rest) false) ((DoctypeOpen, tag, 0, 0, 7), (Doctype ∷ []))
+    (cond (eqb c 38) ((refer Data 0 0 rest).0, Text 60 ∷ (refer Data 0 0 rest).1)
+      (cond (eqb c 60) ((TagOpen, classify rest, 0, 0, 0), (Text 60 ∷ []))
+        (plainly TagOpen tag c)))
+
+abbrev pub keyword : ℕ → ℕ → List ℕ → Out
+keyword tag c rest =
+  cond (cond (eqb (lower c) 112) (starts false ublic rest) false) ((AfterPublicKeyword, tag, 0, 0, 5), [])
+    (cond (cond (eqb (lower c) 115) (starts false ystem rest) false) ((AfterSystemKeyword, tag, 0, 0, 5), [])
+      (plainly AfterDoctypeName tag c))
+
+abbrev pub value : State → State → ℕ → ℕ → List ℕ → Out
+value here there tag c rest =
+  cond (eqb c 38) (refer there tag 1 rest)
+    (plainly here tag c)
+
+abbrev pub plain : State → ℕ → ℕ → List ℕ → Out
+plain Data tag c rest = cond (eqb tag 0) (content c rest) (raw tag c rest)
+plain TagOpen tag c rest = markup tag c rest
+plain AfterDoctypeName tag c rest = keyword tag c rest
+plain BeforeValue tag c rest = value BeforeValue Unquoted tag c rest
+plain DoubleQuoted tag c rest = value DoubleQuoted DoubleQuoted tag c rest
+plain SingleQuoted tag c rest = value SingleQuoted SingleQuoted tag c rest
+plain Unquoted tag c rest = value Unquoted Unquoted tag c rest
+plain state tag c rest = plainly state tag c
+
+-- The whole of the tokenizer's memory: (state, element, mode, back, code, skip).
+abbrev pub Machine : Type 0
+Machine = State × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Moved : Type 0
+Moved = Machine × List Event
+
+abbrev pub landed : List Event → Out → Moved
+landed first out = ((out.0.0, out.0.1, out.0.2, out.0.3, 0, out.0.4), first ++ out.1)
+
+abbrev pub resume : State → ℕ → ℕ → ℕ → List ℕ → Counted → Moved
+resume state tag back c rest n =
+  cond n.0.2 ((state, tag, n.0.0, back, n.0.1, 0), n.1)
+    (landed n.1 (plain state tag c rest))
+
+-- One character, with the text after it in view.
+abbrev pub advance : Machine → ℕ → List ℕ → Moved
+advance (state, tag, mode, back, code, skip) c rest =
+  cond (ltb 0 skip) ((state, tag, mode, back, code, skip - 1), [])
+    (resume state tag back c rest (numeric mode back code c))
+
+-- What a reference that the input ends in emits.
+abbrev pub pending : ℕ → ℕ → ℕ → List Event
+pending mode back code =
+  cond (eqb mode 1) (put back 38 ∷ put back 35 ∷ [])
+    (cond (eqb mode 2) (put back 38 ∷ put back 35 ∷ put back code ∷ [])
+      (cond (eqb mode 3) (put back (fix code) ∷ [])
+        (cond (eqb mode 4) (put back (fix code) ∷ []) [])))
+
+abbrev pub ending : Machine → List Event
+ending (state, tag, mode, back, code, skip) = pending mode back code ++ finish state
+
+abbrev pub run : Machine → List ℕ → List Event
+run machine [] = ending machine
+run machine (c ∷ rest) = (advance machine c rest).1 ++ run (advance machine c rest).0 rest
+
+abbrev pub tokenize : List ℕ → List Event
+tokenize = run (Data, 0, 0, 0, 0, 0)

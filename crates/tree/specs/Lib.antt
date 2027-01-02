@@ -1,0 +1,343 @@
+-- Tree construction: which element each piece of a document is inside.
+--
+-- The input is the tokenizer's events. The output is the same kind of list, made into a tree in
+-- document order: `StartTag`, the element's name and attributes, and `TagDone` open an element,
+-- and a bare `EndTag` closes the last one that is still open. Every element that opens is
+-- closed, and nothing closes that wasn't opened.
+--
+-- This is a part of the HTML Standard's section 13.2.6, not all of it. It has the void elements,
+-- the end tags that are left out after p, li, dd, dt and option, and an end tag's search for
+-- its element, which a special element stops and, for `</li>`, an ol or ul, and the empty p of a lone `</p>`. The crate
+-- `implied` adds html, head and body before this. It has no
+-- tables' rules, no forms' rules, and no adoption agency, so `<b><i></b>` closes both.
+
+
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, leb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.tokenizer.types use
+    Text, StartTag, EndTag, Name, SelfClose, TagDone, Comment, Remark, CommentDone,
+    Doctype, DocName, PublicId, PublicLetter, SystemId, SystemLetter, Quirks, DoctypeDone, Event
+
+abbrev pub is_name : Event → Bool
+is_name (Name _) = true
+is_name _ = false
+
+abbrev pub letter : Event → ℕ
+letter (Name c) = c
+letter _ = 0
+
+abbrev pub is_start : Event → Bool
+is_start StartTag = true
+is_start _ = false
+
+abbrev pub is_end : Event → Bool
+is_end EndTag = true
+is_end _ = false
+
+abbrev pub is_done : Event → Bool
+is_done TagDone = true
+is_done _ = false
+
+abbrev pub is_self : Event → Bool
+is_self SelfClose = true
+is_self _ = false
+
+-- What goes into the tree as it is: text, comments and the DOCTYPE.
+abbrev pub passes : Event → Bool
+passes (Text _) = true
+passes Comment = true
+passes (Remark _) = true
+passes CommentDone = true
+passes Doctype = true
+passes (DocName _) = true
+passes PublicId = true
+passes (PublicLetter _) = true
+passes SystemId = true
+passes (SystemLetter _) = true
+passes Quirks = true
+passes DoctypeDone = true
+passes _ = false
+
+abbrev pub named : List Event → Bool
+named [] = false
+named (e ∷ _) = is_name e
+
+-- Whether two tags have the same name. A tag's name is the `Name` events that it starts with.
+abbrev pub same : List Event → List Event → Bool
+same [] b = cond (named b) false true
+same (x ∷ a) [] = cond (is_name x) false true
+same (x ∷ a) (y ∷ b) =
+  cond (is_name x)
+    (cond (is_name y) (cond (eqb (letter x) (letter y)) (same a b) false) false)
+    (cond (is_name y) false true)
+
+-- Whether a tag's name is this word.
+abbrev pub spells : List ℕ → List Event → Bool
+spells [] name = cond (named name) false true
+spells (w ∷ word) [] = false
+spells (w ∷ word) (x ∷ name) = cond (is_name x) (cond (eqb (letter x) w) (spells word name) false) false
+
+-- Written by tools/elements.py.
+abbrev pub class : List Event → ℕ
+class name =
+  cond (spells (112 ∷ []) name) 1 (  -- p
+  cond (spells (108 ∷ 105 ∷ []) name) 2 (  -- li
+  cond (spells (100 ∷ 100 ∷ []) name) 3 (  -- dd
+  cond (spells (100 ∷ 116 ∷ []) name) 3 (  -- dt
+  cond (spells (111 ∷ 112 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) name) 4 (  -- option
+  cond (spells (97 ∷ 112 ∷ 112 ∷ 108 ∷ 101 ∷ 116 ∷ []) name) 5 (  -- applet
+  cond (spells (99 ∷ 97 ∷ 112 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) name) 5 (  -- caption
+  cond (spells (104 ∷ 116 ∷ 109 ∷ 108 ∷ []) name) 5 (  -- html
+  cond (spells (116 ∷ 100 ∷ []) name) 5 (  -- td
+  cond (spells (116 ∷ 104 ∷ []) name) 5 (  -- th
+  cond (spells (109 ∷ 97 ∷ 114 ∷ 113 ∷ 117 ∷ 101 ∷ 101 ∷ []) name) 5 (  -- marquee
+  cond (spells (111 ∷ 98 ∷ 106 ∷ 101 ∷ 99 ∷ 116 ∷ []) name) 5 (  -- object
+  cond (spells (116 ∷ 101 ∷ 109 ∷ 112 ∷ 108 ∷ 97 ∷ 116 ∷ 101 ∷ []) name) 5 (  -- template
+  cond (spells (98 ∷ 117 ∷ 116 ∷ 116 ∷ 111 ∷ 110 ∷ []) name) 5 (  -- button
+  cond (spells (116 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ []) name) 6 (  -- table
+  cond (spells (97 ∷ 100 ∷ 100 ∷ 114 ∷ 101 ∷ 115 ∷ 115 ∷ []) name) 7 (  -- address
+  cond (spells (100 ∷ 105 ∷ 118 ∷ []) name) 7 (  -- div
+  cond (spells (97 ∷ 114 ∷ 116 ∷ 105 ∷ 99 ∷ 108 ∷ 101 ∷ []) name) 8 (  -- article
+  cond (spells (97 ∷ 115 ∷ 105 ∷ 100 ∷ 101 ∷ []) name) 8 (  -- aside
+  cond (spells (98 ∷ 108 ∷ 111 ∷ 99 ∷ 107 ∷ 113 ∷ 117 ∷ 111 ∷ 116 ∷ 101 ∷ []) name) 8 (  -- blockquote
+  cond (spells (99 ∷ 101 ∷ 110 ∷ 116 ∷ 101 ∷ 114 ∷ []) name) 8 (  -- center
+  cond (spells (100 ∷ 101 ∷ 116 ∷ 97 ∷ 105 ∷ 108 ∷ 115 ∷ []) name) 8 (  -- details
+  cond (spells (100 ∷ 105 ∷ 97 ∷ 108 ∷ 111 ∷ 103 ∷ []) name) 8 (  -- dialog
+  cond (spells (100 ∷ 105 ∷ 114 ∷ []) name) 8 (  -- dir
+  cond (spells (100 ∷ 108 ∷ []) name) 8 (  -- dl
+  cond (spells (102 ∷ 105 ∷ 101 ∷ 108 ∷ 100 ∷ 115 ∷ 101 ∷ 116 ∷ []) name) 8 (  -- fieldset
+  cond (spells (102 ∷ 105 ∷ 103 ∷ 99 ∷ 97 ∷ 112 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) name) 8 (  -- figcaption
+  cond (spells (102 ∷ 105 ∷ 103 ∷ 117 ∷ 114 ∷ 101 ∷ []) name) 8 (  -- figure
+  cond (spells (102 ∷ 111 ∷ 111 ∷ 116 ∷ 101 ∷ 114 ∷ []) name) 8 (  -- footer
+  cond (spells (104 ∷ 101 ∷ 97 ∷ 100 ∷ 101 ∷ 114 ∷ []) name) 8 (  -- header
+  cond (spells (104 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ []) name) 8 (  -- hgroup
+  cond (spells (109 ∷ 97 ∷ 105 ∷ 110 ∷ []) name) 8 (  -- main
+  cond (spells (109 ∷ 101 ∷ 110 ∷ 117 ∷ []) name) 8 (  -- menu
+  cond (spells (110 ∷ 97 ∷ 118 ∷ []) name) 8 (  -- nav
+  cond (spells (115 ∷ 101 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) name) 8 (  -- section
+  cond (spells (115 ∷ 117 ∷ 109 ∷ 109 ∷ 97 ∷ 114 ∷ 121 ∷ []) name) 8 (  -- summary
+  cond (spells (104 ∷ 49 ∷ []) name) 8 (  -- h1
+  cond (spells (104 ∷ 50 ∷ []) name) 8 (  -- h2
+  cond (spells (104 ∷ 51 ∷ []) name) 8 (  -- h3
+  cond (spells (104 ∷ 52 ∷ []) name) 8 (  -- h4
+  cond (spells (104 ∷ 53 ∷ []) name) 8 (  -- h5
+  cond (spells (104 ∷ 54 ∷ []) name) 8 (  -- h6
+  cond (spells (112 ∷ 114 ∷ 101 ∷ []) name) 8 (  -- pre
+  cond (spells (108 ∷ 105 ∷ 115 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ []) name) 8 (  -- listing
+  cond (spells (102 ∷ 111 ∷ 114 ∷ 109 ∷ []) name) 8 (  -- form
+  cond (spells (104 ∷ 114 ∷ []) name) 8 (  -- hr
+  cond (spells (120 ∷ 109 ∷ 112 ∷ []) name) 8 (  -- xmp
+  cond (spells (112 ∷ 108 ∷ 97 ∷ 105 ∷ 110 ∷ 116 ∷ 101 ∷ 120 ∷ 116 ∷ []) name) 8 (  -- plaintext
+  cond (spells (115 ∷ 101 ∷ 97 ∷ 114 ∷ 99 ∷ 104 ∷ []) name) 8 (  -- search
+  cond (spells (97 ∷ 114 ∷ 101 ∷ 97 ∷ []) name) 9 (  -- area
+  cond (spells (98 ∷ 97 ∷ 115 ∷ 101 ∷ []) name) 9 (  -- base
+  cond (spells (98 ∷ 97 ∷ 115 ∷ 101 ∷ 102 ∷ 111 ∷ 110 ∷ 116 ∷ []) name) 9 (  -- basefont
+  cond (spells (98 ∷ 103 ∷ 115 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ []) name) 9 (  -- bgsound
+  cond (spells (98 ∷ 111 ∷ 100 ∷ 121 ∷ []) name) 9 (  -- body
+  cond (spells (98 ∷ 114 ∷ []) name) 9 (  -- br
+  cond (spells (99 ∷ 111 ∷ 108 ∷ []) name) 9 (  -- col
+  cond (spells (99 ∷ 111 ∷ 108 ∷ 103 ∷ 114 ∷ 111 ∷ 117 ∷ 112 ∷ []) name) 9 (  -- colgroup
+  cond (spells (101 ∷ 109 ∷ 98 ∷ 101 ∷ 100 ∷ []) name) 9 (  -- embed
+  cond (spells (102 ∷ 114 ∷ 97 ∷ 109 ∷ 101 ∷ []) name) 9 (  -- frame
+  cond (spells (102 ∷ 114 ∷ 97 ∷ 109 ∷ 101 ∷ 115 ∷ 101 ∷ 116 ∷ []) name) 9 (  -- frameset
+  cond (spells (104 ∷ 101 ∷ 97 ∷ 100 ∷ []) name) 9 (  -- head
+  cond (spells (105 ∷ 102 ∷ 114 ∷ 97 ∷ 109 ∷ 101 ∷ []) name) 9 (  -- iframe
+  cond (spells (105 ∷ 109 ∷ 103 ∷ []) name) 9 (  -- img
+  cond (spells (105 ∷ 110 ∷ 112 ∷ 117 ∷ 116 ∷ []) name) 9 (  -- input
+  cond (spells (107 ∷ 101 ∷ 121 ∷ 103 ∷ 101 ∷ 110 ∷ []) name) 9 (  -- keygen
+  cond (spells (108 ∷ 105 ∷ 110 ∷ 107 ∷ []) name) 9 (  -- link
+  cond (spells (109 ∷ 101 ∷ 116 ∷ 97 ∷ []) name) 9 (  -- meta
+  cond (spells (110 ∷ 111 ∷ 101 ∷ 109 ∷ 98 ∷ 101 ∷ 100 ∷ []) name) 9 (  -- noembed
+  cond (spells (110 ∷ 111 ∷ 102 ∷ 114 ∷ 97 ∷ 109 ∷ 101 ∷ 115 ∷ []) name) 9 (  -- noframes
+  cond (spells (110 ∷ 111 ∷ 115 ∷ 99 ∷ 114 ∷ 105 ∷ 112 ∷ 116 ∷ []) name) 9 (  -- noscript
+  cond (spells (112 ∷ 97 ∷ 114 ∷ 97 ∷ 109 ∷ []) name) 9 (  -- param
+  cond (spells (115 ∷ 99 ∷ 114 ∷ 105 ∷ 112 ∷ 116 ∷ []) name) 9 (  -- script
+  cond (spells (115 ∷ 101 ∷ 108 ∷ 101 ∷ 99 ∷ 116 ∷ []) name) 9 (  -- select
+  cond (spells (115 ∷ 111 ∷ 117 ∷ 114 ∷ 99 ∷ 101 ∷ []) name) 9 (  -- source
+  cond (spells (115 ∷ 116 ∷ 121 ∷ 108 ∷ 101 ∷ []) name) 9 (  -- style
+  cond (spells (116 ∷ 98 ∷ 111 ∷ 100 ∷ 121 ∷ []) name) 9 (  -- tbody
+  cond (spells (116 ∷ 101 ∷ 120 ∷ 116 ∷ 97 ∷ 114 ∷ 101 ∷ 97 ∷ []) name) 9 (  -- textarea
+  cond (spells (116 ∷ 102 ∷ 111 ∷ 111 ∷ 116 ∷ []) name) 9 (  -- tfoot
+  cond (spells (116 ∷ 104 ∷ 101 ∷ 97 ∷ 100 ∷ []) name) 9 (  -- thead
+  cond (spells (116 ∷ 105 ∷ 116 ∷ 108 ∷ 101 ∷ []) name) 9 (  -- title
+  cond (spells (116 ∷ 114 ∷ []) name) 9 (  -- tr
+  cond (spells (116 ∷ 114 ∷ 97 ∷ 99 ∷ 107 ∷ []) name) 9 (  -- track
+  cond (spells (119 ∷ 98 ∷ 114 ∷ []) name) 9 (  -- wbr
+  cond (spells (111 ∷ 108 ∷ []) name) 10 (  -- ol
+  cond (spells (117 ∷ 108 ∷ []) name) 10 (  -- ul
+  0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+abbrev pub void : List Event → Bool
+void name =
+  cond (spells (97 ∷ 114 ∷ 101 ∷ 97 ∷ []) name) true (  -- area
+  cond (spells (98 ∷ 97 ∷ 115 ∷ 101 ∷ []) name) true (  -- base
+  cond (spells (98 ∷ 97 ∷ 115 ∷ 101 ∷ 102 ∷ 111 ∷ 110 ∷ 116 ∷ []) name) true (  -- basefont
+  cond (spells (98 ∷ 103 ∷ 115 ∷ 111 ∷ 117 ∷ 110 ∷ 100 ∷ []) name) true (  -- bgsound
+  cond (spells (98 ∷ 114 ∷ []) name) true (  -- br
+  cond (spells (99 ∷ 111 ∷ 108 ∷ []) name) true (  -- col
+  cond (spells (101 ∷ 109 ∷ 98 ∷ 101 ∷ 100 ∷ []) name) true (  -- embed
+  cond (spells (102 ∷ 114 ∷ 97 ∷ 109 ∷ 101 ∷ []) name) true (  -- frame
+  cond (spells (104 ∷ 114 ∷ []) name) true (  -- hr
+  cond (spells (105 ∷ 109 ∷ 103 ∷ []) name) true (  -- img
+  cond (spells (105 ∷ 110 ∷ 112 ∷ 117 ∷ 116 ∷ []) name) true (  -- input
+  cond (spells (107 ∷ 101 ∷ 121 ∷ 103 ∷ 101 ∷ 110 ∷ []) name) true (  -- keygen
+  cond (spells (108 ∷ 105 ∷ 110 ∷ 107 ∷ []) name) true (  -- link
+  cond (spells (109 ∷ 101 ∷ 116 ∷ 97 ∷ []) name) true (  -- meta
+  cond (spells (112 ∷ 97 ∷ 114 ∷ 97 ∷ 109 ∷ []) name) true (  -- param
+  cond (spells (115 ∷ 111 ∷ 117 ∷ 114 ∷ 99 ∷ 101 ∷ []) name) true (  -- source
+  cond (spells (116 ∷ 114 ∷ 97 ∷ 99 ∷ 107 ∷ []) name) true (  -- track
+  cond (spells (119 ∷ 98 ∷ 114 ∷ []) name) true (  -- wbr
+  false))))))))))))))))))
+
+-- Whether an element drops a line break that comes right after its start tag: pre, listing
+-- and textarea, as the standard has it, so that the tag can stand on a line of its own.
+abbrev pub lined : List Event → Bool
+lined name =
+  cond (spells (112 ∷ 114 ∷ 101 ∷ []) name) true (  -- pre
+  cond (spells (108 ∷ 105 ∷ 115 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ []) name) true (  -- listing
+  spells (116 ∷ 101 ∷ 120 ∷ 116 ∷ 97 ∷ 114 ∷ 101 ∷ 97 ∷ []) name))  -- textarea
+
+abbrev pub is_break : Event → Bool
+is_break (Text c) = eqb c 10
+is_break _ = false
+
+-- Whether a tag is whole. The tokenizer leaves the last tag unfinished when the input ends in it.
+abbrev pub finished : List Event → Bool
+finished [] = false
+finished (e ∷ rest) = cond (is_done e) true (finished rest)
+
+-- One `EndTag` for each element.
+abbrev pub ends : List ℕ → List Event
+ends [] = []
+ends (_ ∷ rest) = EndTag ∷ ends rest
+
+-- The rules that close open elements. An open element is known by where its name starts in the
+-- input. A rule looks down from the innermost one for an element that it `hits`, and gives up
+-- at one that it `walls`. Rules 1 to 4 look for a class: p, li, dd or dt, and option. Rule 5 is
+-- an end tag of an ordinary element, which looks for its name and which any special element
+-- stops. Rule 6 is an end tag of a special element, which only the classes 5 and 6 stop. Rule 7
+-- is `</li>`, which ol and ul, class 10, stop too.
+
+abbrev pub wall : ℕ → Bool
+wall k = cond (eqb k 5) true (eqb k 6)
+
+abbrev pub hard : ℕ → Bool
+hard k = cond (wall k) true (cond (eqb k 8) true (cond (eqb k 9) true (eqb k 10)))
+
+abbrev pub hits : ℕ → ℕ → List Event → List Event → Bool
+hits rule k entry name = cond (leb 5 rule) (same entry name) (eqb k rule)
+
+abbrev pub walls : ℕ → ℕ → Bool
+walls rule k =
+  cond (eqb rule 1) (wall k)
+    (cond (eqb rule 2) (cond (eqb k 3) true (hard k))
+      (cond (eqb rule 3) (cond (eqb k 2) true (hard k))
+        (cond (eqb rule 4) (cond (eqb k 4) false true)
+          (cond (eqb rule 5) (cond (eqb k 0) false (cond (eqb k 4) false true))
+            (cond (eqb rule 7) (cond (eqb k 10) true (wall k)) (wall k))))))
+
+-- How many open elements a rule keeps: it reads them outermost first, with `i` as the count so
+-- far, `none` for when it finds nothing, and `best` as its answer so far.
+abbrev pub cut : List Event → ℕ → List Event → ℕ → ℕ → ℕ → List ℕ → ℕ
+cut input rule name i none best [] = best
+cut input rule name i none best (at ∷ stack) =
+  cut input rule name (i + 1) none
+    (cond (hits rule (class (drop at input)) (drop at input) name) i
+      (cond (walls rule (class (drop at input))) none best))
+    stack
+
+abbrev pub keep : List Event → ℕ → List Event → List ℕ → ℕ
+keep input rule name stack = cut input rule name 0 (length stack) (length stack) stack
+
+-- The open elements after a rule, and what it emits.
+abbrev pub Tidy : Type 0
+Tidy = List ℕ × List Event
+
+abbrev pub tidy : List Event → ℕ → List Event → List ℕ → Tidy
+tidy input rule name stack = (take (keep input rule name stack) stack, ends (drop (keep input rule name stack) stack))
+
+abbrev pub closes_p : ℕ → Bool
+closes_p k = cond (eqb k 1) true (cond (eqb k 2) true (cond (eqb k 3) true (cond (eqb k 6) true (cond (eqb k 7) true (cond (eqb k 8) true (eqb k 10))))))
+
+abbrev pub first_tidy : List Event → ℕ → List Event → List ℕ → Tidy
+first_tidy input k name stack =
+  cond (eqb k 2) (tidy input 2 name stack)
+    (cond (eqb k 3) (tidy input 3 name stack)
+      (cond (eqb k 4) (tidy input 4 name stack) (stack, [])))
+
+abbrev pub second_tidy : List Event → ℕ → List Event → List ℕ → Tidy
+second_tidy input k name stack = cond (closes_p k) (tidy input 1 name stack) (stack, [])
+
+-- A step: (the open elements, the mode), and what to emit. Mode 0 is between tags, 1 is in a
+-- start tag, 2 in a void element's start tag, and 3 in a tag that leaves nothing in the tree.
+abbrev pub Built : Type 0
+Built = (List ℕ × ℕ) × List Event
+
+abbrev pub opened : List Event → ℕ → List ℕ → List Event → Built
+opened input at stack name =
+  ((cond (void name) (second_tidy input (class name) name (first_tidy input (class name) name stack).0).0
+      ((second_tidy input (class name) name (first_tidy input (class name) name stack).0).0 ++ (at ∷ [])),
+    cond (void name) 2 1),
+   (first_tidy input (class name) name stack).1
+     ++ ((second_tidy input (class name) name (first_tidy input (class name) name stack).0).1 ++ (StartTag ∷ [])))
+
+abbrev pub end_rule : ℕ → ℕ
+end_rule k = cond (eqb k 0) 5 (cond (eqb k 4) 5 (cond (eqb k 2) 7 6))
+
+-- An end tag. A `</p>` with no p to close stands for an empty p.
+abbrev pub closed : List Event → List ℕ → List Event → Built
+closed input stack name =
+  cond (cond (eqb (class name) 1) (eqb (keep input 6 name stack) (length stack)) false)
+    ((stack, 3), (StartTag ∷ Name 112 ∷ TagDone ∷ EndTag ∷ []))
+    (((tidy input (end_rule (class name)) name stack).0, 3), (tidy input (end_rule (class name)) name stack).1)
+
+abbrev pub between : List Event → ℕ → List ℕ → Event → List Event → Built
+between input at stack e rest =
+  cond (is_start e) (cond (finished rest) (opened input at stack rest) ((stack, 3), []))
+    (cond (is_end e) (cond (finished rest) (closed input stack rest) ((stack, 3), []))
+      (cond (passes e) ((stack, 0), (e ∷ [])) ((stack, 0), [])))
+
+abbrev pub inside : List ℕ → ℕ → Event → Built
+inside stack mode e =
+  cond (eqb mode 3) ((stack, cond (is_done e) 0 3), [])
+    (cond (is_done e) ((stack, 0), cond (eqb mode 2) (TagDone ∷ EndTag ∷ []) (TagDone ∷ []))
+      (cond (is_self e) ((stack, mode), []) ((stack, mode), (e ∷ []))))
+
+-- One event, at `at` events from the start, with the events after it in view.
+abbrev pub step : List Event → ℕ → List ℕ → ℕ → Event → List Event → Built
+step input at stack mode e rest =
+  cond (eqb mode 0) (between input at stack e rest) (inside stack mode e)
+
+abbrev pub run : List Event → ℕ → List ℕ → ℕ → List Event → List Event
+run input at stack mode [] = ends stack
+run input at stack mode (e ∷ rest) =
+  (step input (at + 1) stack mode e rest).1
+    ++ run input (at + 1) (step input (at + 1) stack mode e rest).0.0 (step input (at + 1) stack mode e rest).0.1 rest
+
+abbrev pub build : List Event → List Event
+build input = run input 0 [] 0 input
+
+-- The line break that is the very next thing after the start tag of a pre, listing or textarea
+-- is dropped, and `unbroken` does so on the tokenizer's events, before anything else reads
+-- them: a stray tag or a comment in between keeps the line break. The states: 0 anywhere, 1 in
+-- such a start tag, and 2 right after it.
+abbrev pub plain : Event → List Event → ℕ × List Event
+plain e rest = (cond (is_start e) (cond (lined rest) 1 0) 0, e ∷ [])
+
+abbrev pub lead : ℕ → Event → List Event → ℕ × List Event
+lead s e rest =
+  cond (eqb s 1) (cond (is_done e) 2 1, e ∷ [])
+    (cond (eqb s 2) (cond (is_break e) (0, []) (plain e rest)) (plain e rest))
+
+abbrev pub trim : ℕ → List Event → List Event
+trim s [] = []
+trim s (e ∷ rest) = (lead s e rest).1 ++ trim (lead s e rest).0 rest
+
+abbrev pub unbroken : List Event → List Event
+unbroken input = trim 0 input

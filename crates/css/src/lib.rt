@@ -1,0 +1,866 @@
+//! The CSS tokenizer of CSS Syntax Level 3, section 4.
+//!
+//! `tokenize` is proved equal to `specs.tokenize`, which says how a token is written as pieces.
+
+#![targets("x86_64-linux")]
+#![total]
+
+const REPLACEMENT: u32 = 0xFFFD;
+
+/// What `first`, `second` and `third` give past the end of the input.
+const END: u32 = 0x110000;
+
+/// A piece of a token.
+#[derive(Drop, Clone, Copy)]
+pub enum Piece {
+    Name,
+    At,
+    Hash,
+    HashId,
+    Str,
+    Num,
+    Char(u32),
+    Digit(u32),
+    IdentEnd,
+    FunctionEnd,
+    UrlStart,
+    UrlEnd,
+    BadUrlEnd,
+    AtEnd,
+    HashEnd,
+    StrEnd,
+    BadStrEnd,
+    NumberEnd,
+    PercentEnd,
+    UnitStart,
+    DimensionEnd,
+    Delim(u32),
+    Space,
+    Cdo,
+    Cdc,
+    Colon,
+    Semi,
+    Comma,
+    OpenSquare,
+    CloseSquare,
+    OpenParen,
+    CloseParen,
+    OpenCurly,
+    CloseCurly,
+}
+
+/// The tokenizer's memory: (state, kind, back, quote, code, count, url, skip).
+pub type Machine = (u8, u8, u8, u32, u32, u8, u8, usize);
+
+fn clean(c: u32) -> u32
+    ensures { result ≡ specs.clean c }
+{
+    if c == 12 {
+        return 10;
+    }
+    if c == 13 {
+        return 10;
+    }
+    if c == 0 {
+        return REPLACEMENT;
+    }
+    if c >= 0xD800 && c <= 0xDFFF {
+        return REPLACEMENT;
+    }
+    c
+}
+
+/// Makes LF the only newline, and replaces NUL and surrogates.
+pub fn preprocess(text: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.preprocess text.now }
+{
+    let mut out = Vec::new();
+    let mut after = false;
+    for &c in text {
+        if !(after && c == 10) {
+            out.push(clean(c));
+        }
+        after = c == 13;
+    }
+    out
+}
+
+fn is_alpha(c: u32) -> bool
+    ensures { result ≡ specs.is_alpha c }
+{
+    c >= 65 && c <= 90 || c >= 97 && c <= 122
+}
+
+fn is_digit(c: u32) -> bool
+    ensures { result ≡ specs.is_digit c }
+{
+    c >= 48 && c <= 57
+}
+
+fn lower(c: u32) -> u32
+    ensures { result ≡ specs.lower c }
+{
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn first(text: &[u32]) -> u32
+    ensures { result ≡ specs.first text.now }
+{
+    match text.split_first() {
+        Some((&c, _)) => c,
+        None => END,
+    }
+}
+
+fn second(text: &[u32]) -> u32
+    ensures { result ≡ specs.second text.now }
+{
+    match text.split_first() {
+        Some((_, rest)) => first(rest),
+        None => END,
+    }
+}
+
+fn third(text: &[u32]) -> u32
+    ensures { result ≡ specs.third text.now }
+{
+    match text.split_first() {
+        Some((_, rest)) => second(rest),
+        None => END,
+    }
+}
+
+fn is_ws(c: u32) -> bool
+    ensures { result ≡ specs.is_ws c }
+{
+    c == 10 || c == 9 || c == 32
+}
+
+fn is_name_start(c: u32) -> bool
+    ensures { result ≡ specs.is_name_start c }
+{
+    is_alpha(c) || c == 95 || c >= 128 && c <= 0x10FFFF
+}
+
+fn is_name(c: u32) -> bool
+    ensures { result ≡ specs.is_name c }
+{
+    is_name_start(c) || is_digit(c) || c == 45
+}
+
+fn non_printable(c: u32) -> bool
+    ensures { result ≡ specs.non_printable c }
+{
+    c <= 8 || c == 11 || c >= 14 && c <= 31 || c == 127
+}
+
+fn hex(c: u32) -> u32
+    ensures { result ≡ specs.hex c }
+{
+    if is_digit(c) {
+        return c - 48;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55;
+    }
+    99
+}
+
+fn valid_escape(a: u32, b: u32) -> bool
+    ensures { result ≡ specs.valid_escape a b }
+{
+    a == 92 && b != 10
+}
+
+fn starts_ident(a: u32, b: u32, c: u32) -> bool
+    ensures { result ≡ specs.starts_ident a b c }
+{
+    if a == 45 {
+        return is_name_start(b) || b == 45 || valid_escape(b, c);
+    }
+    is_name_start(a) || valid_escape(a, b)
+}
+
+fn starts_number(a: u32, b: u32, c: u32) -> bool
+    ensures { result ≡ specs.starts_number a b c }
+{
+    if a == 43 || a == 45 {
+        return is_digit(b) || b == 46 && is_digit(c);
+    }
+    if a == 46 {
+        return is_digit(b);
+    }
+    is_digit(a)
+}
+
+fn solid(rest: &[u32]) -> u32
+    ensures { result ≡ specs.solid rest.now }
+{
+    for &c in rest {
+        if !is_ws(c) {
+            return c;
+        }
+    }
+    END
+}
+
+fn fresh(state: u8) -> Machine
+    ensures { result ≡ specs.fresh state }
+{
+    (state, 0, 0, 0, 0, 0, 0, 0)
+}
+
+fn skipping(state: u8, skip: usize) -> Machine
+    ensures { result ≡ specs.skipping state skip }
+{
+    (state, 0, 0, 0, 0, 0, 0, skip)
+}
+
+fn naming(kind: u8, url: u8) -> Machine
+    ensures { result ≡ specs.naming kind url }
+{
+    (2, kind, 0, 0, 0, 0, url, 0)
+}
+
+fn quoting(quote: u32) -> Machine
+    ensures { result ≡ specs.quoting quote }
+{
+    (5, 0, 0, quote, 0, 0, 0, 0)
+}
+
+fn progress(url: u8, c: u32) -> u8
+    ensures { result ≡ specs.progress url c }
+{
+    if url == 0 {
+        return if lower(c) == 117 { 1 } else { 4 };
+    }
+    if url == 1 {
+        return if lower(c) == 114 { 2 } else { 4 };
+    }
+    if url == 2 {
+        return if lower(c) == 108 { 3 } else { 4 };
+    }
+    4
+}
+
+fn name_end(kind: u8) -> Piece
+    ensures { result ≡ specs.name_end kind }
+{
+    if kind == 0 {
+        return Piece::IdentEnd;
+    }
+    if kind == 1 {
+        return Piece::AtEnd;
+    }
+    if kind == 2 {
+        return Piece::HashEnd;
+    }
+    Piece::DimensionEnd
+}
+
+fn escaped(kind: u8, back: u8, quote: u32, url: u8, rest: &[u32]) -> Machine
+    ensures { result ≡ specs.escaped kind back quote url rest.now }
+{
+    if hex(first(rest)) < 16 {
+        return (3, kind, back, quote, 0, 0, url, 0);
+    }
+    (4, kind, back, quote, 0, 0, url, 0)
+}
+
+fn punct(c: u32, pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.punct c).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.punct c).1 }
+{
+    if c == 40 {
+        pieces.push(Piece::OpenParen);
+    } else if c == 41 {
+        pieces.push(Piece::CloseParen);
+    } else if c == 44 {
+        pieces.push(Piece::Comma);
+    } else if c == 58 {
+        pieces.push(Piece::Colon);
+    } else if c == 59 {
+        pieces.push(Piece::Semi);
+    } else if c == 91 {
+        pieces.push(Piece::OpenSquare);
+    } else if c == 93 {
+        pieces.push(Piece::CloseSquare);
+    } else if c == 123 {
+        pieces.push(Piece::OpenCurly);
+    } else if c == 125 {
+        pieces.push(Piece::CloseCurly);
+    } else {
+        pieces.push(Piece::Delim(c));
+    }
+    fresh(0)
+}
+
+fn hash(rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.hash rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.hash rest.now).1 }
+{
+    if is_name(first(rest)) || valid_escape(first(rest), second(rest)) {
+        if starts_ident(first(rest), second(rest), third(rest)) {
+            pieces.push(Piece::HashId);
+        } else {
+            pieces.push(Piece::Hash);
+        }
+        return naming(2, 4);
+    }
+    pieces.push(Piece::Delim(35));
+    fresh(0)
+}
+
+fn plus(rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.plus rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.plus rest.now).1 }
+{
+    if starts_number(43, first(rest), second(rest)) {
+        pieces.push(Piece::Num);
+        pieces.push(Piece::Digit(43));
+        return fresh(10);
+    }
+    pieces.push(Piece::Delim(43));
+    fresh(0)
+}
+
+fn dot(rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.dot rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.dot rest.now).1 }
+{
+    if is_digit(first(rest)) {
+        pieces.push(Piece::Num);
+        pieces.push(Piece::Digit(46));
+        return fresh(11);
+    }
+    pieces.push(Piece::Delim(46));
+    fresh(0)
+}
+
+fn minus(rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.minus rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.minus rest.now).1 }
+{
+    if starts_number(45, first(rest), second(rest)) {
+        pieces.push(Piece::Num);
+        pieces.push(Piece::Digit(45));
+        return fresh(10);
+    }
+    if first(rest) == 45 && second(rest) == 62 {
+        pieces.push(Piece::Cdc);
+        return skipping(0, 2);
+    }
+    if starts_ident(45, first(rest), second(rest)) {
+        pieces.push(Piece::Name);
+        pieces.push(Piece::Char(45));
+        return naming(0, 4);
+    }
+    pieces.push(Piece::Delim(45));
+    fresh(0)
+}
+
+fn less(rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.less rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.less rest.now).1 }
+{
+    if first(rest) == 33 && (second(rest) == 45 && third(rest) == 45) {
+        pieces.push(Piece::Cdo);
+        return skipping(0, 3);
+    }
+    pieces.push(Piece::Delim(60));
+    fresh(0)
+}
+
+fn at(rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.at rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.at rest.now).1 }
+{
+    if starts_ident(first(rest), second(rest), third(rest)) {
+        pieces.push(Piece::At);
+        return naming(1, 4);
+    }
+    pieces.push(Piece::Delim(64));
+    fresh(0)
+}
+
+fn backslash(rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.backslash rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.backslash rest.now).1 }
+{
+    if valid_escape(92, first(rest)) {
+        pieces.push(Piece::Name);
+        return escaped(0, 2, 0, 0, rest);
+    }
+    pieces.push(Piece::Delim(92));
+    fresh(0)
+}
+
+fn slash(rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.slash rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.slash rest.now).1 }
+{
+    if first(rest) == 42 {
+        return skipping(1, 1);
+    }
+    pieces.push(Piece::Delim(47));
+    fresh(0)
+}
+
+fn top(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.top c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.top c rest.now).1 }
+{
+    if is_ws(c) {
+        pieces.push(Piece::Space);
+        return fresh(14);
+    }
+    if c == 34 {
+        pieces.push(Piece::Str);
+        return quoting(34);
+    }
+    if c == 39 {
+        pieces.push(Piece::Str);
+        return quoting(39);
+    }
+    if c == 35 {
+        return hash(rest, pieces);
+    }
+    if c == 43 {
+        return plus(rest, pieces);
+    }
+    if c == 46 {
+        return dot(rest, pieces);
+    }
+    if c == 45 {
+        return minus(rest, pieces);
+    }
+    if c == 60 {
+        return less(rest, pieces);
+    }
+    if c == 64 {
+        return at(rest, pieces);
+    }
+    if c == 92 {
+        return backslash(rest, pieces);
+    }
+    if c == 47 {
+        return slash(rest, pieces);
+    }
+    if is_digit(c) {
+        pieces.push(Piece::Num);
+        pieces.push(Piece::Digit(c));
+        return fresh(10);
+    }
+    if is_name_start(c) {
+        pieces.push(Piece::Name);
+        pieces.push(Piece::Char(c));
+        return naming(0, progress(0, c));
+    }
+    punct(c, pieces)
+}
+
+fn name_done(kind: u8, url: u8, c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.name_done kind url c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.name_done kind url c rest.now).1 }
+{
+    if kind == 0 {
+        if c == 40 {
+            if url == 3 && (solid(rest) != 34 && solid(rest) != 39) {
+                pieces.push(Piece::UrlStart);
+                return fresh(6);
+            }
+            pieces.push(Piece::FunctionEnd);
+            return fresh(0);
+        }
+        pieces.push(Piece::IdentEnd);
+        return top(c, rest, pieces);
+    }
+    pieces.push(name_end(kind));
+    top(c, rest, pieces)
+}
+
+fn name_step(kind: u8, url: u8, c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.name_step kind url c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.name_step kind url c rest.now).1 }
+{
+    if is_name(c) {
+        pieces.push(Piece::Char(c));
+        return naming(kind, progress(url, c));
+    }
+    if valid_escape(c, first(rest)) {
+        return escaped(kind, 2, 0, url, rest);
+    }
+    name_done(kind, url, c, rest, pieces)
+}
+
+fn string_step(quote: u32, c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.string_step quote c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.string_step quote c rest.now).1 }
+{
+    if c == quote {
+        pieces.push(Piece::StrEnd);
+        return fresh(0);
+    }
+    if c == 10 {
+        pieces.push(Piece::BadStrEnd);
+        return top(c, rest, pieces);
+    }
+    if c == 92 {
+        if first(rest) == END {
+            return quoting(quote);
+        }
+        if first(rest) == 10 {
+            return (5, 0, 0, quote, 0, 0, 0, 1);
+        }
+        return escaped(0, 5, quote, 0, rest);
+    }
+    pieces.push(Piece::Char(c));
+    quoting(quote)
+}
+
+fn bad_url_step(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.bad_url_step c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.bad_url_step c rest.now).1 }
+{
+    if c == 41 {
+        pieces.push(Piece::BadUrlEnd);
+        return fresh(0);
+    }
+    if valid_escape(c, first(rest)) {
+        return skipping(9, 1);
+    }
+    fresh(9)
+}
+
+fn url_bad(c: u32) -> bool
+    ensures { result ≡ specs.url_bad c }
+{
+    c == 34 || c == 39 || c == 40 || non_printable(c)
+}
+
+fn url_step(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.url_step c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.url_step c rest.now).1 }
+{
+    if c == 41 {
+        pieces.push(Piece::UrlEnd);
+        return fresh(0);
+    }
+    if is_ws(c) {
+        return fresh(8);
+    }
+    if url_bad(c) {
+        return fresh(9);
+    }
+    if c == 92 {
+        if valid_escape(92, first(rest)) {
+            return escaped(0, 7, 0, 0, rest);
+        }
+        return fresh(9);
+    }
+    pieces.push(Piece::Char(c));
+    fresh(7)
+}
+
+fn url_lead(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.url_lead c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.url_lead c rest.now).1 }
+{
+    if is_ws(c) {
+        return fresh(6);
+    }
+    url_step(c, rest, pieces)
+}
+
+fn url_tail(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.url_tail c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.url_tail c rest.now).1 }
+{
+    if is_ws(c) {
+        return fresh(8);
+    }
+    if c == 41 {
+        pieces.push(Piece::UrlEnd);
+        return fresh(0);
+    }
+    bad_url_step(c, rest, pieces)
+}
+
+fn resume(kind: u8, back: u8, quote: u32, url: u8, c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.resume kind back quote url c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.resume kind back quote url c rest.now).1 }
+{
+    if back == 2 {
+        return name_step(kind, url, c, rest, pieces);
+    }
+    if back == 5 {
+        return string_step(quote, c, rest, pieces);
+    }
+    url_step(c, rest, pieces)
+}
+
+fn returned(kind: u8, back: u8, quote: u32, url: u8) -> Machine
+    ensures { result ≡ specs.returned kind back quote url }
+{
+    (back, kind, 0, quote, 0, 0, url, 0)
+}
+
+fn fix(code: u32) -> u32
+    ensures { result ≡ specs.fix code }
+{
+    if code == 0 {
+        return REPLACEMENT;
+    }
+    if code > 0x10FFFF {
+        return REPLACEMENT;
+    }
+    if code >= 0xD800 && code <= 0xDFFF {
+        return REPLACEMENT;
+    }
+    code
+}
+
+fn grow(code: u32, d: u32) -> u32
+    requires { d < 16 }
+    ensures { result ≡ specs.grow code d }
+{
+    if code > 0x10FFFF { code } else { code * 16 + d }
+}
+
+fn hex_step(kind: u8, back: u8, quote: u32, code: u32, count: u8, url: u8, c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.hex_step kind back quote code count url c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.hex_step kind back quote code count url c rest.now).1 }
+{
+    let d = hex(c);
+    if d < 16 && count < 6 {
+        return (3, kind, back, quote, grow(code, d), count + 1, url, 0);
+    }
+    let found = fix(code);
+    pieces.push(Piece::Char(found));
+    if is_ws(c) {
+        return returned(kind, back, quote, progress(url, found));
+    }
+    resume(kind, back, quote, progress(url, found), c, rest, pieces)
+}
+
+fn exponent(c: u32, rest: &[u32]) -> bool
+    ensures { result ≡ specs.exponent c rest.now }
+{
+    if c == 101 || c == 69 {
+        if is_digit(first(rest)) {
+            return true;
+        }
+        if first(rest) == 43 || first(rest) == 45 {
+            return is_digit(second(rest));
+        }
+        return false;
+    }
+    false
+}
+
+fn number_done(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.number_done c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.number_done c rest.now).1 }
+{
+    if starts_ident(c, first(rest), second(rest)) {
+        pieces.push(Piece::UnitStart);
+        return name_step(3, 4, c, rest, pieces);
+    }
+    if c == 37 {
+        pieces.push(Piece::PercentEnd);
+        return fresh(0);
+    }
+    pieces.push(Piece::NumberEnd);
+    top(c, rest, pieces)
+}
+
+fn int_step(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.int_step c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.int_step c rest.now).1 }
+{
+    if is_digit(c) {
+        pieces.push(Piece::Digit(c));
+        return fresh(10);
+    }
+    if c == 46 && is_digit(first(rest)) {
+        pieces.push(Piece::Digit(46));
+        return fresh(11);
+    }
+    if exponent(c, rest) {
+        pieces.push(Piece::Digit(c));
+        return fresh(12);
+    }
+    number_done(c, rest, pieces)
+}
+
+fn frac_step(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.frac_step c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.frac_step c rest.now).1 }
+{
+    if is_digit(c) {
+        pieces.push(Piece::Digit(c));
+        return fresh(11);
+    }
+    if exponent(c, rest) {
+        pieces.push(Piece::Digit(c));
+        return fresh(12);
+    }
+    number_done(c, rest, pieces)
+}
+
+fn exp_step(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.exp_step c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.exp_step c rest.now).1 }
+{
+    if is_digit(c) {
+        pieces.push(Piece::Digit(c));
+        return fresh(13);
+    }
+    number_done(c, rest, pieces)
+}
+
+fn comment_step(c: u32, rest: &[u32]) -> Machine
+    ensures { result ≡ (specs.comment_step c rest.now).0 }
+{
+    if c == 42 && first(rest) == 47 {
+        return skipping(0, 1);
+    }
+    fresh(1)
+}
+
+fn space_step(c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.space_step c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.space_step c rest.now).1 }
+{
+    if is_ws(c) {
+        return fresh(14);
+    }
+    top(c, rest, pieces)
+}
+
+fn step(machine: Machine, c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.step machine c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.step machine c rest.now).1 }
+{
+    let (state, kind, back, quote, code, count, url, _) = machine;
+    if state == 0 {
+        return top(c, rest, pieces);
+    }
+    if state == 1 {
+        return comment_step(c, rest);
+    }
+    if state == 2 {
+        return name_step(kind, url, c, rest, pieces);
+    }
+    if state == 3 {
+        return hex_step(kind, back, quote, code, count, url, c, rest, pieces);
+    }
+    if state == 4 {
+        pieces.push(Piece::Char(c));
+        return returned(kind, back, quote, progress(url, c));
+    }
+    if state == 5 {
+        return string_step(quote, c, rest, pieces);
+    }
+    if state == 6 {
+        return url_lead(c, rest, pieces);
+    }
+    if state == 7 {
+        return url_step(c, rest, pieces);
+    }
+    if state == 8 {
+        return url_tail(c, rest, pieces);
+    }
+    if state == 9 {
+        return bad_url_step(c, rest, pieces);
+    }
+    if state == 10 {
+        return int_step(c, rest, pieces);
+    }
+    if state == 11 {
+        return frac_step(c, rest, pieces);
+    }
+    if state == 12 {
+        pieces.push(Piece::Digit(c));
+        return fresh(13);
+    }
+    if state == 13 {
+        return exp_step(c, rest, pieces);
+    }
+    space_step(c, rest, pieces)
+}
+
+fn advance(machine: Machine, c: u32, rest: &[u32], pieces: &mut Vec<Piece>) -> Machine
+    ensures state { result ≡ (specs.advance machine c rest.now).0 }
+    ensures pieces { pieces.new ≡ pieces.old ++ (specs.advance machine c rest.now).1 }
+{
+    let (state, kind, back, quote, code, count, url, skip) = machine;
+    if skip > 0 {
+        return (state, kind, back, quote, code, count, url, skip - 1);
+    }
+    step(machine, c, rest, pieces)
+}
+
+fn finish_back(kind: u8, back: u8, pieces: &mut Vec<Piece>)
+    ensures { pieces.new ≡ pieces.old ++ specs.finish_back kind back }
+{
+    if back == 2 {
+        pieces.push(name_end(kind));
+    } else if back == 5 {
+        pieces.push(Piece::StrEnd);
+    } else {
+        pieces.push(Piece::UrlEnd);
+    }
+}
+
+fn finish(machine: Machine, pieces: &mut Vec<Piece>)
+    ensures { pieces.new ≡ pieces.old ++ specs.finish machine }
+{
+    let (state, kind, back, _, code, _, _, _) = machine;
+    if state == 2 {
+        pieces.push(name_end(kind));
+    } else if state == 3 {
+        pieces.push(Piece::Char(fix(code)));
+        finish_back(kind, back, pieces);
+    } else if state == 4 {
+        pieces.push(Piece::Char(REPLACEMENT));
+        finish_back(kind, back, pieces);
+    } else if state == 5 {
+        pieces.push(Piece::StrEnd);
+    } else if state >= 6 && state <= 8 {
+        pieces.push(Piece::UrlEnd);
+    } else if state == 9 {
+        pieces.push(Piece::BadUrlEnd);
+    } else if state >= 10 && state <= 13 {
+        pieces.push(Piece::NumberEnd);
+    }
+}
+
+/// Tokenizes a style sheet's text, which `preprocess` has been given first.
+pub fn tokenize(text: &[u32]) -> Vec<Piece>
+    ensures { result ≡ specs.tokenize text.now }
+{
+    let mut pieces = Vec::new();
+    let mut machine: Machine = (0, 0, 0, 0, 0, 0, 0, 0);
+    let mut left = text;
+    while let Some((&c, rest)) = left.split_first() {
+        machine = advance(machine, c, rest, &mut pieces);
+        left = rest;
+    }
+    finish(machine, &mut pieces);
+    pieces
+}
+
+#[test]
+#[partial]
+fn reads_a_rule() {
+    // `a{b:1px}`: an identifier of 3 pieces, `{`, another, `:`, a dimension of 6 pieces, and `}`.
+    let pieces = tokenize(&[97, 123, 98, 58, 49, 112, 120, 125]);
+    assert!(pieces.len() == 15);
+    assert!(matches!(pieces[1], Piece::Char(97)));
+    assert!(matches!(pieces[3], Piece::OpenCurly));
+    assert!(matches!(pieces[14], Piece::CloseCurly));
+}

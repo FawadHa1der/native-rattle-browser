@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.input.crate.given use normalize-given
+from Rattle.input.specs use normalize as normalized, normalize_from
+from RattleGenerated.Prelude use ◌++◌, ◌≡◌
+
+abbrev pub normalize {𝓁} : normalize-given {𝓁, _}
+normalize = record {
+  loop-c = λ now. now.lines ++ normalize_from now.after now.c-iterator ≡ normalized now.text.now;
+}
