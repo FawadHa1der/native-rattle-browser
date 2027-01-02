@@ -3,9 +3,9 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌, ◌-◌
 from Rattle.paint.crate.given use
-    draw-given, find-given, ink-given, list-given, marks-given, near-given, pixel-given, raster-given, row-given, strip-given
+    draw-given, find-given, ink-given, list-given, marks-given, near-given, pieces-given, pixel-given, raster-given, row-given, strip-given
 from Rattle.paint.specs use
-    draw as drawn, ink as inks, lines, marks as marked, near as nearby, strip as strips, cells, fills, find as found, list as listed, pixel as pixel_of, raster as rastered, rows, shade
+    draw as drawn, ink as inks, lines, marks as marked, near as nearby, pieces as pieced, strip as strips, cells, fills, find as found, list as listed, pixel as pixel_of, raster as rastered, rows, shade
 from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
 
 abbrev pub find {𝓁} : find-given {𝓁, _}
@@ -70,4 +70,12 @@ draw = record {
   loop-y = λ now.
     now.out ++ lines now.args.all.now now.args.marks.now now.args.width now.y (now.args.height - now.y)
       ≡ drawn now.args.width now.args.height now.args.all.now now.args.marks.now;
+}
+
+abbrev pub pieces {𝓁} : pieces-given {𝓁, _}
+pieces = record {
+  loop-left = λ now.
+    now.out ++ pieced now.left.now now.args.backgrounds.now now.args.widths.now now.args.colors.now
+      ≡ pieced now.args.boxes.now now.args.backgrounds.now now.args.widths.now now.args.colors.now;
+  loop-left-measure = λ now. length now.left;
 }

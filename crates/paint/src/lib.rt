@@ -1,11 +1,11 @@
-//! Painting: a display list of the blocks' backgrounds and borders, and the pixels it gives.
+//! Painting: a display list of the backgrounds and borders, and the pixels it gives.
 //!
-//! `list` and `raster` are proved equal to `specs.list` and `specs.raster`, which say what is painted.
+//! `list`, `pieces` and `raster` are proved equal to `specs.list`, `specs.pieces` and `specs.raster`, which say what is painted.
 
 #![targets("x86_64-linux")]
 #![total]
 
-use layout::Rect;
+use layout::{Frag, Rect};
 use tokenizer::Event;
 
 /// (x, y, width, height, rgba): a rectangle to fill, in 64ths of a pixel.
@@ -270,6 +270,61 @@ fn rest_of(colors: &[u32]) -> &[u32]
     }
 }
 
+fn ground(colors: &[u32]) -> u32
+    ensures { result ≡ specs.ground colors.now }
+{
+    match colors.split_first() {
+        Some((&c, _)) => c,
+        None => 0,
+    }
+}
+
+fn colors_from(colors: &[u32], keep: usize) -> &[u32]
+    ensures { result.now ≡ drop keep colors.now }
+{
+    match colors.get(keep..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn fours_from(all: &[Four], keep: usize) -> &[Four]
+    ensures { result.now ≡ drop keep all.now }
+{
+    match all.get(keep..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+fn sides(w: Four, ends: u8) -> Four
+    ensures { result ≡ specs.sides w ends }
+{
+    (w.0, if ends > 1 { w.1 } else { 0 }, w.2, if ends % 2 == 1 { w.3 } else { 0 })
+}
+
+fn piece(f: Frag, backgrounds: &[u32], widths: &[Four], colors: &[Four], out: &mut Vec<Fill>)
+    ensures { out.new ≡ out.old ++ specs.piece f backgrounds.now widths.now colors.now }
+{
+    let at = if f.0 > 0 { f.0 - 1 } else { 0 };
+    block((f.0, f.1, f.2, f.3, f.4), ground(colors_from(backgrounds, at)), sides(first_four(fours_from(widths, at)), f.5),
+          first_four(fours_from(colors, at)), out);
+}
+
+/// The display list of the boxes of the elements that are set in lines, from `layout::inline_boxes` and the lists
+/// that `list` takes: put it after `list`'s.
+pub fn pieces(boxes: &[Frag], backgrounds: &[u32], widths: &[Four], colors: &[Four]) -> Vec<Fill>
+    ensures { result ≡ specs.pieces boxes.now backgrounds.now widths.now colors.now }
+{
+    let mut out: Vec<Fill> = Vec::new();
+    let mut left = boxes;
+    while let Some((&f, rest)) = left.split_first() {
+        piece(f, backgrounds, widths, colors, &mut out);
+        left = rest;
+    }
+    out
+}
+
 /// A mark for each character that layout set.
 pub fn marks(tree: &[Event], rects: &[Rect], colors: &[u32]) -> Vec<Mark>
     ensures { result ≡ specs.marks tree.now rects.now colors.now }
@@ -382,6 +437,18 @@ fn paints_one_over_another() {
     assert!(image[0] == 255 && image[1] == 0 && image[2] == 0);
     assert!(image[3] == 127 && image[4] == 0 && image[5] == 128);
     assert!(image[6] == 255 && image[7] == 255 && image[8] == 255);
+}
+
+#[test]
+#[partial]
+fn paints_the_ends_of_an_element_in_two_lines() {
+    // An element's boxes on two lines, each 2px by 3px, with a border of 1px: the first has no right border, the last no left one.
+    let fills = pieces(&[(1, 0, 0, 128, 192, 1), (1, 0, 192, 128, 192, 2)], &[4278190335], &[(64, 64, 64, 64)], &[(8388863, 8388863, 8388863, 8388863)]);
+    let image = raster(2, 6, fills.as_slice());
+    assert!(fills.len() == 8 && image.len() == 36);
+    // The first box's middle row is green then red; the last box's is red then green.
+    assert!(image[6] == 0 && image[7] == 128 && image[9] == 255 && image[10] == 0);
+    assert!(image[24] == 255 && image[25] == 0 && image[27] == 0 && image[28] == 128);
 }
 
 #[test]

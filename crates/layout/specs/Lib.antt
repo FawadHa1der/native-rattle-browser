@@ -1036,10 +1036,20 @@ step view id e b rest boxes fonts modes size lead mode all tall stack pen g =
 -- After the last event comes one more entry, which ends the line that may still be open.
 -- `fonts`, `leads` and `modes` are the font sizes, line heights and `white-space` from the
 -- event on, and `all` and `tall` the font sizes and line heights of the whole tree.
-abbrev pub run : View → ℕ → List Frame → Pen → Edge → List Event → List Box → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List (Rect × Tell)
-run view id stack pen g [] boxes fonts leads modes all tall = (nothing, shut (parent stack view) (lay pen (extra g))) ∷ []
+-- What `flow` keeps beside an event's rectangle: the innermost open element, the pen and the
+-- edges that wait, all before the event.
+abbrev pub Snap : Type 0
+Snap = Frame × Pen × Edge
+
+abbrev pub Out : Type 0
+Out = (Rect × Tell) × Snap
+
+abbrev pub run : View → ℕ → List Frame → Pen → Edge → List Event → List Box → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List Out
+run view id stack pen g [] boxes fonts leads modes all tall =
+  ((nothing, shut (parent stack view) (lay pen (extra g))), (parent stack view, pen, g)) ∷ []
 run view id stack pen g (e ∷ rest) boxes fonts leads modes all tall =
-  (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (first_size fonts) (first_size leads) (first_size modes) all tall stack pen g).1
+  ((step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (first_size fonts) (first_size leads) (first_size modes) all tall stack pen g).1,
+   (parent stack view, pen, g))
     ∷ run view (id + 1) (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (first_size fonts) (first_size leads) (first_size modes) all tall stack pen g).0.0
         (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (first_size fonts) (first_size leads) (first_size modes) all tall stack pen g).0.1.0
         (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (first_size fonts) (first_size leads) (first_size modes) all tall stack pen g).0.1.1
@@ -1047,7 +1057,7 @@ run view id stack pen g (e ∷ rest) boxes fonts leads modes all tall =
 
 -- The blocks, and the characters at the tops of their lines. `boxes` has each end tag's
 -- element's box, from `mated`.
-abbrev pub flow : ℕ → ℕ → List Event → List Box → List ℕ → List ℕ → List ℕ → List (Rect × Tell)
+abbrev pub flow : ℕ → ℕ → List Event → List Box → List ℕ → List ℕ → List ℕ → List Out
 flow width height tree boxes fonts leads modes =
   run (width, height) 0 [] (0, 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false) no_edge tree boxes fonts leads modes fonts leads
 
@@ -1067,9 +1077,9 @@ mated (e ∷ rest) boxes stack =
 
 -- How far the line that is open after an entry reaches above its baseline, and how far the
 -- line goes right: the next line's end tells them.
-abbrev pub ahead : List (Rect × Tell) → Tell
+abbrev pub ahead : List Out → Tell
 ahead [] = (0, 0)
-ahead (x ∷ rest) = cond (ltb 0 x.1.0) (x.1.0 - 1, x.1.1) (ahead rest)
+ahead (x ∷ rest) = cond (ltb 0 x.0.1.0) (x.0.1.0 - 1, x.0.1.1) (ahead rest)
 
 -- A character's cell on its line's baseline, which is below the line's top by the line's
 -- reach above: the cell's top is the character's own ascent above the baseline, which is
@@ -1079,9 +1089,9 @@ abbrev pub raised : Rect → Tell → ℕ → Rect
 raised r told size =
   cond (cond (eqb r.0 0) (ltb 0 r.3) false) (r.0, plus r.1 told.1, minus (plus r.2 told.0) (ascent size), r.3, r.4) r
 
-abbrev pub align : List (Rect × Tell) → List ℕ → List Rect
+abbrev pub align : List Out → List ℕ → List Rect
 align [] fonts = []
-align (x ∷ rest) fonts = raised x.0 (ahead rest) (first_size fonts) ∷ align rest (drop 1 fonts)
+align (x ∷ rest) fonts = raised x.0.0 (ahead rest) (first_size fonts) ∷ align rest (drop 1 fonts)
 
 -- For each event of a tree, the rectangle of the block that ends there, the cell of the
 -- character that is set there, or zeros. `fonts` are the tree's font sizes, from `style.fonts`,
@@ -1090,3 +1100,314 @@ align (x ∷ rest) fonts = raised x.0 (ahead rest) (first_size fonts) ∷ align 
 abbrev pub layout : View → List Event → List Box → List ℕ → List ℕ → List ℕ → List Rect
 layout view tree boxes fonts leads modes =
   take (length tree) (align (flow view.0 view.1 tree (mated tree boxes []) fonts leads modes) fonts)
+
+-- The boxes of the elements that have none of their own in the block layout: inline boxes.
+--
+-- An inline element has a box on each line that it has something on. The box goes from the
+-- first to the last thing that is the element's on that line: its characters, the spaces
+-- that are kept, the boxes of the elements inside it, and the two places where it starts and
+-- ends, which are after its left margin and before its right one. The box is as high as
+-- the element's font, five quarters of its size, and its paddings and borders above and
+-- below are added to that; they take no room in the line. `inline_boxes` gives, for each such
+-- element in the tree's order and for each of its lines, (id, x, y, width, height, ends):
+-- the element's id, the box in 64ths of a pixel, and 1 for the element's first box, 2 for its
+-- last, and 3 for one that is both, which is where the left and the right edge are. What is
+-- inside a block that is inside the element isn't the element's.
+--
+-- A tag after a space that waits has no place yet: the next word may take the space and the
+-- tag to the next line. `flow` keeps, for each event, the innermost open element, the pen and
+-- the edges that wait before it; from those each tag's place is worked out as `step` decides it.
+
+-- One event with what is known about it: the event, its box, its `white-space`, its font
+-- size, its rectangle and what it tells, what `flow` kept before it, and what it kept after it.
+abbrev pub Cell : Type 0
+Cell = Event × Box × ℕ × ℕ × Rect × Tell × Snap × Snap
+
+abbrev pub no_snap : Snap
+no_snap = ((3, 0, 0, 0, 0, 0, (0, 0, 0, 0), 0, 0, 0, 0, 0), (0, 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false), no_edge)
+
+abbrev pub first_out : List Out → Out
+first_out [] = ((nothing, (0, 0)), no_snap)
+first_out (x ∷ _) = x
+
+abbrev pub cells : List Event → List Box → List ℕ → List ℕ → List Out → List Cell
+cells [] boxes modes fonts outs = []
+cells (e ∷ rest) boxes modes fonts outs =
+  (e, first_box boxes, first_size modes, first_size fonts, (first_out outs).0.0, (first_out outs).0.1, (first_out outs).1,
+   (first_out (drop 1 outs)).1)
+    ∷ cells rest (drop 1 boxes) (drop 1 modes) (drop 1 fonts) (drop 1 outs)
+
+-- Whether a space waits on the pen's line.
+abbrev pub waits : Pen → Bool
+waits pen = ltb 0 (plus pen.2.0 pen.2.1)
+
+-- What an event is to the boxes: 0 for nothing, 1 for the end of a line (a block's start or
+-- end, a `br`, a line break that is kept), 2 and 3 for the start and the end of an element
+-- with no box of its own, 4 for a character or a kept space that is set, 5 for a kept space
+-- that hangs, and 6 for the space at which start tags move to the next line. A `br` is known
+-- by what it opens, which is as an element that gives nothing, and the moving by what the space tells.
+-- It is kept folded: the proofs about the boxes only need that the code and the spec agree on it.
+unfoldable pub role : Cell → ℕ
+role c =
+  cond (is_start c.0)
+    (cond (cond (eqb c.6.0.0 3) true (eqb c.1.0 1)) 0 (cond (eqb c.7.0.0 3) 1 (cond (pass c.1.0) 2 1)))
+    (cond (is_end c.0)
+      (cond (boxless c.6.0) 3 (cond (blocky c.6.0) 1 0))
+      (cond (is_text c.0)
+        (cond (eqb c.6.0.0 3) 0
+          (cond (eqb (sort (char c.0) c.2) 1) 1
+            (cond (eqb (sort (char c.0) c.2) 2) (cond (ltb 0 c.5.0) 6 0)
+              (cond (eqb (sort (char c.0) c.2) 3) 0
+                (cond (cond (eqb (sort (char c.0) c.2) 5) true (eqb (sort (char c.0) c.2) 7)) 5 4)))))
+        0))
+
+-- What a line's end tells, without the one that marks it as told.
+abbrev pub own_tell : Tell → Tell
+own_tell t = cond (ltb 0 t.0) (t.0 - 1, t.1) (0, 0)
+
+-- What the end of the line that is open after these events tells; `fin` is what the entry
+-- after the last event tells.
+abbrev pub told : List Cell → Tell → Tell
+told [] fin = own_tell fin
+told (c ∷ rest) fin = cond (ltb 0 c.5.0) (own_tell c.5) (told rest fin)
+
+-- Whether a space that collapses and waits stays before a kept space that hangs after it, as
+-- Chromium has it: where no line may break at it, where it is still inside the line's width
+-- with the kept spaces before it and the edges after it, and where the text before it is
+-- already past the line's end. It is dropped otherwise.
+abbrev pub fits : Cell → Bool
+fits c =
+  cond c.6.1.3 true
+    (cond (leb (plus (start c.6.1) (extra c.6.2)) (c.6.0.3 * 1000)) true (ltb (c.6.0.3 * 1000) (plus c.6.1.1 c.6.1.2.1)))
+
+-- What becomes of the tags that wait after a space, from the events after them: (0 when the
+-- space that collapses stays before them, which is when a word is set on the same line or a
+-- kept space hangs there and the space fits, 1 when the next word wraps, 2 when the line ends
+-- or the space doesn't fit; the top of the line that they wait on, and the top of the next
+-- word's line; what the ends of those two lines tell).
+abbrev pub Spot : Type 0
+Spot = ℕ × ℕ × ℕ × Tell × Tell
+
+abbrev pub resolve : List Cell → Tell → Spot
+resolve [] fin = (2, 0, 0, (0, 0), (0, 0))
+resolve (c ∷ rest) fin =
+  cond (eqb (role c) 1) (2, c.6.1.0, c.6.1.0, own_tell c.5, own_tell c.5)
+    (cond (cond (eqb (role c) 4) (ltb 0 c.5.0) false) (1, c.6.1.0, c.7.1.0, own_tell c.5, told rest fin)
+      (cond (eqb (role c) 4) (0, c.6.1.0, c.6.1.0, told rest fin, told rest fin)
+        (cond (eqb (role c) 5) (cond (fits c) 0 2, c.6.1.0, c.6.1.0, told rest fin, told rest fin)
+          (resolve rest fin))))
+
+-- Whether the start tags before these events move to the next line, and then: where the ones
+-- that move started, the top of the next line, and what that line's end tells. Only start
+-- tags and what gives nothing may come before the space where they move.
+abbrev pub shifted : List Cell → Tell → Bool × ℕ × ℕ × Tell
+shifted [] fin = (false, 0, 0, (0, 0))
+shifted (c ∷ rest) fin =
+  cond (eqb (role c) 6) (true, minus c.6.1.1 (minus c.6.2.2 1), plus c.6.1.0 (deep c.6.2.3), told rest fin)
+    (cond (cond (eqb (role c) 2) true (cond (eqb (role c) 0) (cond (is_text c.0) (eqb c.6.0.0 3) true) false))
+      (shifted rest fin)
+      (false, 0, 0, (0, 0)))
+
+-- A thing on a line: (1 for something that is set, 2 for the start of an element and 3 for
+-- its end, or 0 for nothing; where it starts and where it ends, in 64ths of a pixel from the
+-- page's left; its line's baseline, from the page's top; and the number of its line, counted
+-- from the page's first; and for a tag, where its margin ends, which is outside its own box
+-- and inside the boxes around it).
+abbrev pub Item : Type 0
+Item = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- A place `x` on the line of an element in the block of `p`, in 64ths from the page's left.
+abbrev pub spot : Frame → ℕ → Tell → ℕ
+spot p x t = plus (plus p.2 (x / 1000)) t.1
+
+-- A tag's place with its own edge: a start tag at `x` with its left border and padding after
+-- it, `wide`, and an end tag at `x` with its right ones before it.
+abbrev pub marked : ℕ → Frame → ℕ → ℕ → ℕ → ℕ → Tell → ℕ → Item
+marked kind p x wide margin top t n =
+  (kind, spot p (cond (eqb kind 3) (minus x wide) x) t, spot p (cond (eqb kind 3) x (plus x wide)) t, plus top t.0, n,
+   spot p (cond (eqb kind 3) (plus x margin) (minus x margin)) t)
+
+-- A tag that waits after a space is after the spaces that are kept, and after the edges that
+-- wait before it: `cum`, and for one that goes with the next word also `stays`, the edges
+-- that stay. A space that collapses is before it only when something is set on the same line
+-- afterwards. A tag that goes with a word that wraps is at the start of the word's line.
+abbrev pub pended : ℕ → Cell → Spot → ℕ → ℕ → ℕ → ℕ → Bool → ℕ → ℕ → Item
+pended kind c s cum wide margin n goes stays fold =
+  cond (cond goes (eqb s.0 1) false)
+    (marked kind c.6.0 cum wide margin s.2 s.4 (plus n 1))
+    (marked kind c.6.0 (plus (minus (plus (plus c.7.1.1 c.7.1.2.1) (cond (eqb s.0 0) c.7.1.2.0 0)) fold) (plus stays cum)) wide margin s.1 s.3 n)
+
+-- A space that collapsed into the kept ones that hang after it, and that Chromium dropped
+-- since it didn't fit: its width, which the places on the rest of its line are less by.
+abbrev pub folded : Cell → ℕ → ℕ
+folded c fold =
+  cond (eqb (role c) 5) (cond (ltb 0 c.6.1.2.0) (cond (fits c) 0 c.6.1.2.0) fold)
+    (cond (cond (eqb (role c) 4) true (eqb (role c) 1)) 0 fold)
+
+-- A tab that hangs goes to its stop all the same, so the places after it are as they were.
+abbrev pub stopped_at : Cell → Bool
+stopped_at c = cond (eqb (role c) 5) (eqb (sort (char c.0) c.2) 7) false
+
+-- The width that the places after an event are less by.
+abbrev pub unfolded : Cell → ℕ → ℕ
+unfolded c fold = cond (stopped_at c) 0 (folded c fold)
+
+-- The line that a `br` or a kept line break ended last, for the end tags that come right
+-- after it and belong to it: (where that line ended, with the edges that waited; the edges of
+-- such end tags so far; the line's top; what its end told; its number).
+abbrev pub Dead : Type 0
+Dead = ℕ × ℕ × ℕ × Tell × ℕ
+
+-- The top of the line that is open on a pen, or that would open there.
+abbrev pub top_of : Pen → ℕ
+top_of pen = cond pen.6 pen.0 (plus pen.0 pen.4)
+
+-- The left margin and the right margin of an element with no box, as `left_edge` counts them.
+abbrev pub margin_before : Box → ℕ → ℕ
+margin_before b cw = cap (1000 * part b.3.3 cw)
+
+abbrev pub margin_after : Box → ℕ → ℕ
+margin_after b cw = cap (1000 * part b.3.1 cw)
+
+-- A start tag's place: after its left margin. Where a space waits, the tag stays with the
+-- line or goes with the next word, and `step` has it go when it leaves an edge that goes.
+abbrev pub opens : Cell → List Cell → ℕ → Tell → ℕ → Item
+opens c rest n fin fold =
+  cond (waits c.7.1)
+    (cond (ltb 0 c.7.2.1)
+      (pended 2 c (resolve rest fin) (plus (minus c.6.2.1 1) (margin_before c.1 c.6.0.3)) (cap (1000 * left_in c.1 c.6.0.3))
+        (margin_before c.1 c.6.0.3) n true c.6.2.0 fold)
+      (pended 2 c (resolve rest fin) (plus c.6.2.0 (margin_before c.1 c.6.0.3)) (cap (1000 * left_in c.1 c.6.0.3))
+        (margin_before c.1 c.6.0.3) n false 0 fold))
+    (cond (shifted rest fin).0
+      (marked 2 c.6.0 (minus (plus (minus c.7.1.1 (left_edge c.1 c.6.0.3)) (margin_before c.1 c.6.0.3)) (shifted rest fin).1)
+        (cap (1000 * left_in c.1 c.6.0.3)) (margin_before c.1 c.6.0.3) (shifted rest fin).2 (shifted rest fin).3 (plus n 1))
+      (marked 2 c.6.0 (plus (minus c.7.1.1 (left_edge c.1 c.6.0.3)) (margin_before c.1 c.6.0.3)) (cap (1000 * left_in c.1 c.6.0.3))
+        (margin_before c.1 c.6.0.3) (top_of c.7.1) (told rest fin) n))
+
+-- An end tag's place: before its right margin. One that comes right after a `br` or a kept
+-- line break is on the line that ended there.
+abbrev pub shuts : Cell → List Cell → ℕ → Dead → Tell → ℕ → Item
+shuts c rest n d fin fold =
+  cond c.6.2.5
+    (marked 3 c.6.0 (minus (plus (plus d.0 d.1) (right_edge c.1 c.6.0.3)) (margin_after c.1 c.6.0.3)) (cap (1000 * right_in c.1 c.6.0.3))
+      (margin_after c.1 c.6.0.3) d.2 d.3 d.4)
+    (cond (waits c.7.1)
+      (cond (ltb 0 c.6.2.1)
+        (pended 3 c (resolve rest fin) (minus (plus (minus c.6.2.1 1) (right_edge c.1 c.6.0.3)) (margin_after c.1 c.6.0.3))
+          (cap (1000 * right_in c.1 c.6.0.3)) (margin_after c.1 c.6.0.3) n true c.6.2.0 fold)
+        (pended 3 c (resolve rest fin) (minus (plus c.6.2.0 (right_edge c.1 c.6.0.3)) (margin_after c.1 c.6.0.3))
+          (cap (1000 * right_in c.1 c.6.0.3)) (margin_after c.1 c.6.0.3) n false 0 fold))
+      (marked 3 c.6.0 (minus c.7.1.1 (margin_after c.1 c.6.0.3)) (cap (1000 * right_in c.1 c.6.0.3)) (margin_after c.1 c.6.0.3)
+        (top_of c.7.1) (told rest fin) n))
+
+-- The number of the line after an event: one more when the event told the end of a line.
+abbrev pub counted : Cell → ℕ → ℕ
+counted c n = cond (ltb 0 c.5.0) (plus n 1) n
+
+-- What is set: a character has its cell, a kept space or a tab goes from where it was set to
+-- the pen, and a kept space that hangs is the last of those that wait.
+abbrev pub sets : Cell → List Cell → ℕ → Tell → ℕ → Item
+sets c rest n fin fold =
+  cond (eqb (role c) 5)
+    (1, spot c.6.0 (minus (plus (start c.6.1) (extra c.6.2)) (folded c fold)) (told rest fin),
+     spot c.6.0 (minus (plus c.7.1.1 c.7.1.2.1) (unfolded c fold)) (told rest fin),
+     plus c.7.1.0 (told rest fin).0, n, 0)
+    (cond (ltb 0 c.4.3)
+      (1, plus c.4.1 (told rest fin).1, plus (plus c.4.1 c.4.3) (told rest fin).1, plus c.4.2 (told rest fin).0, counted c n, 0)
+      (1, spot c.6.0 (cond (ltb 0 c.5.0) (minus c.6.2.1 1) (plus (start c.6.1) (extra c.6.2))) (told rest fin),
+       spot c.6.0 c.7.1.1 (told rest fin), plus c.7.1.0 (told rest fin).0, counted c n, 0))
+
+-- A `br` and a line break that is kept are things too, at the end of the line that they end.
+abbrev pub item : Cell → List Cell → ℕ → Dead → Tell → ℕ → Item
+item c rest n d fin fold =
+  cond (eqb (role c) 2) (opens c rest n fin fold)
+    (cond (eqb (role c) 3) (shuts c rest n d fin fold)
+      (cond (cond (eqb (role c) 4) true (eqb (role c) 5)) (sets c rest n fin fold)
+        (cond (cond (eqb (role c) 1) c.7.2.5 false)
+          (marked 1 c.6.0 (minus (plus (plus c.6.1.1 c.6.1.2.1) (extra c.6.2)) fold) 0 0 (plus c.6.1.0 c.6.1.4) (own_tell c.5) n)
+          (0, 0, 0, 0, 0, 0))))
+
+-- The line that ended last, after an event.
+abbrev pub deadened : Cell → ℕ → Dead → ℕ → Dead
+deadened c n d fold =
+  cond (cond (eqb (role c) 1) c.7.2.5 false)
+    (minus (plus (plus c.6.1.1 c.6.1.2.1) (extra c.6.2)) fold, 0, plus c.6.1.0 c.6.1.4, own_tell c.5, n)
+    (cond (cond (eqb (role c) 3) c.6.2.5 false) (d.0, plus d.1 (right_edge c.1 c.6.0.3), d.2, d.3, d.4) d)
+
+abbrev pub items : List Cell → ℕ → Dead → Tell → ℕ → List Item
+items [] n d fin fold = []
+items (c ∷ rest) n d fin fold = item c rest n d fin fold ∷ items rest (counted c n) (deadened c n d fold) fin (unfolded c fold)
+
+abbrev pub first_item : List Item → Item
+first_item [] = (0, 0, 0, 0, 0, 0)
+first_item (i ∷ _) = i
+
+-- A tag as the boxes around its element see it: with its margin.
+abbrev pub outer : Item → Item
+outer i = cond (eqb i.0 2) (i.0, i.5, i.2, i.3, i.4, i.5) (cond (eqb i.0 3) (i.0, i.1, i.5, i.3, i.4, i.5) i)
+
+-- An element's box on one line while it is gathered: (whether there is one, its line, its
+-- left, its right, its baseline).
+abbrev pub Part : Type 0
+Part = Bool × ℕ × ℕ × ℕ × ℕ
+
+-- A box with one more thing: the same box made wider when the thing is on its line, and
+-- otherwise a new box.
+abbrev pub widened : Part → Item → Part
+widened cur i =
+  cond (eqb i.0 0) cur
+    (cond (cond cur.0 (eqb cur.1 i.4) false) (true, cur.1, less cur.2 i.1, most cur.3 i.2, cur.4) (true, i.4, i.1, i.2, i.3))
+
+-- Whether a thing ends the box that is gathered, which is then complete.
+abbrev pub parts : Part → Item → Bool
+parts cur i = cond (eqb i.0 0) false (cond cur.0 (cond (eqb cur.1 i.4) false true) false)
+
+-- The boxes of an element from the events after its start tag, line by line: `lvl` counts
+-- the elements that are open inside it, and `skip` those inside a block inside it, which
+-- are not its own.
+abbrev pub gather : List Cell → List Item → ℕ → ℕ → Part → List Part
+gather [] its lvl skip cur = cond cur.0 (cur ∷ []) []
+gather (c ∷ rest) its lvl skip cur =
+  cond (ltb 0 skip)
+    (gather rest (drop 1 its) lvl (cond (is_start c.0) (bump skip) (cond (is_end c.0) (skip - 1) skip)) cur)
+    (cond (cond (is_start c.0) (cond (eqb (role c) 1) (cond (eqb c.7.0.0 3) false true) false) false)
+      (gather rest (drop 1 its) lvl 1 cur)
+      (cond (cond (is_end c.0) (eqb lvl 0) false)
+        (cond (parts cur (first_item its)) (cur ∷ widened cur (first_item its) ∷ []) (widened cur (first_item its) ∷ []))
+        (cond (parts cur (outer (first_item its)))
+          (cur ∷ gather rest (drop 1 its) (cond (is_start c.0) (bump lvl) (cond (is_end c.0) (lvl - 1) lvl)) 0 (widened cur (outer (first_item its))))
+          (gather rest (drop 1 its) (cond (is_start c.0) (bump lvl) (cond (is_end c.0) (lvl - 1) lvl)) 0 (widened cur (outer (first_item its)))))))
+
+-- An inline box: (the element's id, x, y, width, height, and 1 for its first box plus 2 for its last).
+abbrev pub Frag : Type 0
+Frag = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- The boxes as rectangles: the font's height on the baseline, with the paddings and borders
+-- above and below. The page's top cuts a box off.
+abbrev pub boxed : ℕ → Box → ℕ → ℕ → Bool → List Part → List Frag
+boxed id b cw size first [] = []
+boxed id b cw size first (f ∷ rest) =
+  (id, f.2, minus f.4 (plus (ascent size) (top_in b cw)), minus f.3 f.2,
+   minus (plus (minus (plus f.4 (line size)) (ascent size)) (bottom_in b cw)) (minus f.4 (plus (ascent size) (top_in b cw))),
+   cond first (cond (eqb (length rest) 0) 3 1) (cond (eqb (length rest) 0) 2 0))
+    ∷ boxed id b cw size false rest
+
+-- The boxes of the element that `c` starts, when it is an inline element; `id` is the element's.
+abbrev pub own_boxes : Cell → List Cell → List Item → ℕ → List Frag
+own_boxes c rest its id =
+  cond (eqb (role c) 2)
+    (boxed id c.1 c.6.0.3 c.3 true (gather rest (drop 1 its) 0 0 (widened (false, 0, 0, 0, 0) (first_item its))))
+    []
+
+abbrev pub inlines : List Cell → List Item → ℕ → List Frag
+inlines [] its id = []
+inlines (c ∷ rest) its id = own_boxes c rest its (id + 1) ++ inlines rest (drop 1 its) (id + 1)
+
+abbrev pub inline_boxes : View → List Event → List Box → List ℕ → List ℕ → List ℕ → List Frag
+inline_boxes view tree boxes fonts leads modes =
+  inlines (cells tree (mated tree boxes []) modes fonts (flow view.0 view.1 tree (mated tree boxes []) fonts leads modes))
+    (items (cells tree (mated tree boxes []) modes fonts (flow view.0 view.1 tree (mated tree boxes []) fonts leads modes)) 0
+      (0, 0, 0, (0, 0), 0)
+      (first_out (drop (length tree) (flow view.0 view.1 tree (mated tree boxes []) fonts leads modes))).0.1 0)
+    0

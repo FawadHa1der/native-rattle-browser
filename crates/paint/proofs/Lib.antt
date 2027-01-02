@@ -2,6 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.paint.crate.needs use pieces-returns-goal
 from std.List use append-nil, append_assoc
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- At the boxes' end, what is written so far is the whole.
+pub pieces-returns {𝓁} : pieces-returns-goal {𝓁}
+pieces-returns known = grind (known.loop-left.invariant, append-nil)

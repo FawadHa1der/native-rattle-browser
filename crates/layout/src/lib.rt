@@ -1589,10 +1589,15 @@ fn step(view: View, id: usize, e: Event, b: Box, rest: &[Event], boxes: &[Box], 
     (pen, g, (0, 0, 0, 0, 0), (0, 0))
 }
 
-fn flow(width: u32, height: u32, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &[u32], modes: &[u8]) -> Vec<(Rect, Tell)>
+/// What `flow` keeps beside an event's rectangle, as `specs.Snap` says.
+pub type Snap = (Frame, Pen, Edge);
+
+pub type Out = ((Rect, Tell), Snap);
+
+fn flow(width: u32, height: u32, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &[u32], modes: &[u8]) -> Vec<Out>
     ensures { result ≡ specs.flow width height tree.now boxes.now fonts.now leads.now modes.now }
 {
-    let mut out: Vec<(Rect, Tell)> = Vec::new();
+    let mut out: Vec<Out> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
     let mut pen: Pen = (0, 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false);
     let mut edge: Edge = (0, 0, 0, (0, 0), false, false, 0);
@@ -1607,17 +1612,18 @@ fn flow(width: u32, height: u32, tree: &[Event], boxes: &[Box], fonts: &[u32], l
         let next = later(styles);
         let smaller = sizes_from(sizes, 1);
         let later_folds = modes_from(folds, 1);
+        let snap: Snap = (parent(stack.as_slice(), (width, height)), pen, edge);
         let moved = step((width, height), id, e, first_box(styles), rest, next, smaller, later_folds, first_size(sizes), first_size(heights), first_mode(folds), fonts, leads, &mut stack, pen, edge);
         pen = moved.0;
         edge = moved.1;
-        out.push((moved.2, moved.3));
+        out.push(((moved.2, moved.3), snap));
         styles = next;
         sizes = smaller;
         heights = sizes_from(heights, 1);
         folds = later_folds;
         left = rest;
     }
-    out.push(((0, 0, 0, 0, 0), shut(parent(stack.as_slice(), (width, height)), lay(pen, extra(edge)))));
+    out.push((((0, 0, 0, 0, 0), shut(parent(stack.as_slice(), (width, height)), lay(pen, extra(edge)))), (parent(stack.as_slice(), (width, height)), pen, edge)));
     out
 }
 
@@ -1662,14 +1668,14 @@ fn mated(tree: &[Event], boxes: &[Box]) -> Vec<Box>
     out
 }
 
-fn ahead(rest: &[(Rect, Tell)]) -> Tell
+fn ahead(rest: &[Out]) -> Tell
     ensures { result ≡ specs.ahead rest.now }
 {
     let mut left = rest;
     'scan: loop {
         let Some((&x, others)) = left.split_first() else { return (0, 0) };
-        if x.1.0 > 0 {
-            return (x.1.0 - 1, x.1.1);
+        if x.0.1.0 > 0 {
+            return (x.0.1.0 - 1, x.0.1.1);
         }
         left = others;
     }
@@ -1684,14 +1690,14 @@ fn raised(r: Rect, told: Tell, size: u32) -> Rect
     r
 }
 
-fn align(all: &[(Rect, Tell)], fonts: &[u32]) -> Vec<Rect>
+fn align(all: &[Out], fonts: &[u32]) -> Vec<Rect>
     ensures { result ≡ specs.align all.now fonts.now }
 {
     let mut out: Vec<Rect> = Vec::new();
     let mut left = all;
     let mut sizes = fonts;
     while let Some((&x, rest)) = left.split_first() {
-        out.push(raised(x.0, ahead(rest), first_size(sizes)));
+        out.push(raised(x.0.0, ahead(rest), first_size(sizes)));
         sizes = sizes_from(sizes, 1);
         left = rest;
     }
@@ -1712,6 +1718,499 @@ pub fn layout(view: View, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &
     let mut out = align(flowed.as_slice(), fonts);
     out.truncate(tree.len());
     out
+}
+
+/// One event with what is known about it, as `specs.Cell` says.
+pub type Cell = (Event, Box, u8, u32, Rect, Tell, Snap, Snap);
+
+fn first_out(outs: &[Out]) -> Out
+    ensures { result ≡ specs.first_out outs.now }
+{
+    match outs.split_first() {
+        Some((&x, _)) => x,
+        None => (
+            ((0, 0, 0, 0, 0), (0, 0)),
+            ((3, 0, 0, 0, 0, 0, (0, 0, 0, 0), 0, 0, 0, 0, 0), (0, 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false), (0, 0, 0, (0, 0), false, false, 0)),
+        ),
+    }
+}
+
+fn outs_from(outs: &[Out], keep: usize) -> &[Out]
+    ensures { result.now ≡ drop keep outs.now }
+{
+    match outs.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn cells(tree: &[Event], boxes: &[Box], modes: &[u8], fonts: &[u32], outs: &[Out]) -> Vec<Cell>
+    ensures { result ≡ specs.cells tree.now boxes.now modes.now fonts.now outs.now }
+{
+    let mut out: Vec<Cell> = Vec::new();
+    let mut left = tree;
+    let mut styles = boxes;
+    let mut folds = modes;
+    let mut sizes = fonts;
+    let mut kept = outs;
+    while let Some((&e, rest)) = left.split_first() {
+        let o = first_out(kept);
+        let after = outs_from(kept, 1);
+        out.push((e, first_box(styles), first_mode(folds), first_size(sizes), o.0.0, o.0.1, o.1, first_out(after).1));
+        styles = later(styles);
+        folds = modes_from(folds, 1);
+        sizes = sizes_from(sizes, 1);
+        kept = after;
+        left = rest;
+    }
+    out
+}
+
+fn waits(pen: Pen) -> bool
+    ensures { result ≡ specs.waits pen }
+{
+    plus(pen.2.0, pen.2.1) > 0
+}
+
+fn role(c: Cell) -> u8
+    ensures { result ≡ specs.role c }
+{
+    let a = sort(char(c.0), c.2);
+    if is_start(c.0) {
+        if c.6.0.0 == 3 || c.1.0 == 1 { 0 } else if c.7.0.0 == 3 { 1 } else if pass(c.1.0) { 2 } else { 1 }
+    } else if is_end(c.0) {
+        if boxless(c.6.0) { 3 } else if blocky(c.6.0) { 1 } else { 0 }
+    } else if is_text(c.0) {
+        if c.6.0.0 == 3 { 0 }
+        else if a == 1 { 1 }
+        else if a == 2 { if c.5.0 > 0 { 6 } else { 0 } }
+        else if a == 3 { 0 }
+        else if a == 5 || a == 7 { 5 }
+        else { 4 }
+    } else {
+        0
+    }
+}
+
+fn own_tell(t: Tell) -> Tell
+    ensures { result ≡ specs.own_tell t }
+{
+    if t.0 > 0 { (t.0 - 1, t.1) } else { (0, 0) }
+}
+
+fn told(rest: &[Cell], fin: Tell) -> Tell
+    ensures { result ≡ specs.told rest.now fin }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&c, others)) = left.split_first() else { return own_tell(fin) };
+        if c.5.0 > 0 {
+            return own_tell(c.5);
+        }
+        left = others;
+    }
+}
+
+fn fits(c: Cell) -> bool
+    ensures { result ≡ specs.fits c }
+{
+    if c.6.1.3 {
+        return true;
+    }
+    if plus(start(c.6.1), extra(c.6.2)) as u64 <= c.6.0.3 as u64 * 1000 {
+        return true;
+    }
+    (c.6.0.3 as u64 * 1000) < plus(c.6.1.1, c.6.1.2.1) as u64
+}
+
+/// What becomes of the tags that wait after a space, as `specs.Spot` says.
+pub type Spot = (u8, u32, u32, Tell, Tell);
+
+fn resolve(rest: &[Cell], fin: Tell) -> Spot
+    ensures { result ≡ specs.resolve rest.now fin }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&c, others)) = left.split_first() else { return (2, 0, 0, (0, 0), (0, 0)) };
+        let r = role(c);
+        if r == 1 {
+            return (2, c.6.1.0, c.6.1.0, own_tell(c.5), own_tell(c.5));
+        }
+        if r == 4 {
+            if c.5.0 > 0 {
+                return (1, c.6.1.0, c.7.1.0, own_tell(c.5), told(others, fin));
+            }
+            return (0, c.6.1.0, c.6.1.0, told(others, fin), told(others, fin));
+        }
+        if r == 5 {
+            return (if fits(c) { 0 } else { 2 }, c.6.1.0, c.6.1.0, told(others, fin), told(others, fin));
+        }
+        left = others;
+    }
+}
+
+fn shifted(rest: &[Cell], fin: Tell) -> (bool, u32, u32, Tell)
+    ensures { result ≡ specs.shifted rest.now fin }
+{
+    let mut left = rest;
+    'scan: loop {
+        let Some((&c, others)) = left.split_first() else { return (false, 0, 0, (0, 0)) };
+        let r = role(c);
+        if r == 6 {
+            return (true, minus(c.6.1.1, minus(c.6.2.2, 1)), plus(c.6.1.0, deep(c.6.2.3)), told(others, fin));
+        }
+        let through = if r == 2 { true } else if r == 0 { if is_text(c.0) { c.6.0.0 == 3 } else { true } } else { false };
+        if !through {
+            return (false, 0, 0, (0, 0));
+        }
+        left = others;
+    }
+}
+
+/// A thing on a line, as `specs.Item` says.
+pub type Item = (u8, u32, u32, u32, u32, u32);
+
+fn spot(p: Frame, x: u32, t: Tell) -> u32
+    ensures { result ≡ specs.spot p x t }
+{
+    plus(plus(p.2, x / 1000), t.1)
+}
+
+fn marked(kind: u8, p: Frame, x: u32, wide: u32, margin: u32, top: u32, t: Tell, n: u32) -> Item
+    ensures { result ≡ specs.marked kind p x wide margin top t n }
+{
+    if kind == 3 {
+        return (kind, spot(p, minus(x, wide), t), spot(p, x, t), plus(top, t.0), n, spot(p, plus(x, margin), t));
+    }
+    (kind, spot(p, x, t), spot(p, plus(x, wide), t), plus(top, t.0), n, spot(p, minus(x, margin), t))
+}
+
+fn pended(kind: u8, c: Cell, s: Spot, cum: u32, wide: u32, margin: u32, n: u32, goes: bool, stays: u32, fold: u32) -> Item
+    ensures { result ≡ specs.pended kind c s cum wide margin n goes stays fold }
+{
+    if goes && s.0 == 1 {
+        return marked(kind, c.6.0, cum, wide, margin, s.2, s.4, plus(n, 1));
+    }
+    let space = if s.0 == 0 { c.7.1.2.0 } else { 0 };
+    marked(kind, c.6.0, plus(minus(plus(plus(c.7.1.1, c.7.1.2.1), space), fold), plus(stays, cum)), wide, margin, s.1, s.3, n)
+}
+
+fn folded(c: Cell, fold: u32) -> u32
+    ensures { result ≡ specs.folded c fold }
+{
+    let r = role(c);
+    if r == 5 {
+        if c.6.1.2.0 > 0 {
+            return if fits(c) { 0 } else { c.6.1.2.0 };
+        }
+        return fold;
+    }
+    if r == 4 || r == 1 {
+        return 0;
+    }
+    fold
+}
+
+fn stopped_at(c: Cell) -> bool
+    ensures { result ≡ specs.stopped_at c }
+{
+    if role(c) == 5 { sort(char(c.0), c.2) == 7 } else { false }
+}
+
+fn unfolded(c: Cell, fold: u32) -> u32
+    ensures { result ≡ specs.unfolded c fold }
+{
+    if stopped_at(c) { 0 } else { folded(c, fold) }
+}
+
+/// The line that a `br` or a kept line break ended last, as `specs.Dead` says.
+pub type Dead = (u32, u32, u32, Tell, u32);
+
+fn top_of(pen: Pen) -> u32
+    ensures { result ≡ specs.top_of pen }
+{
+    if pen.6 { pen.0 } else { plus(pen.0, pen.4) }
+}
+
+fn margin_before(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.margin_before b cw }
+{
+    cap(1000 * part(b.3.3, cw) as u64)
+}
+
+fn margin_after(b: Box, cw: u32) -> u32
+    ensures { result ≡ specs.margin_after b cw }
+{
+    cap(1000 * part(b.3.1, cw) as u64)
+}
+
+fn opens(c: Cell, rest: &[Cell], n: u32, fin: Tell, fold: u32) -> Item
+    ensures { result ≡ specs.opens c rest.now n fin fold }
+{
+    let cw = c.6.0.3;
+    let wide = cap(1000 * left_in(c.1, cw) as u64);
+    let margin = margin_before(c.1, cw);
+    if waits(c.7.1) {
+        if c.7.2.1 > 0 {
+            return pended(2, c, resolve(rest, fin), plus(minus(c.6.2.1, 1), margin), wide, margin, n, true, c.6.2.0, fold);
+        }
+        return pended(2, c, resolve(rest, fin), plus(c.6.2.0, margin), wide, margin, n, false, 0, fold);
+    }
+    let at = plus(minus(c.7.1.1, left_edge(c.1, cw)), margin);
+    let moved = shifted(rest, fin);
+    if moved.0 {
+        return marked(2, c.6.0, minus(at, moved.1), wide, margin, moved.2, moved.3, plus(n, 1));
+    }
+    marked(2, c.6.0, at, wide, margin, top_of(c.7.1), told(rest, fin), n)
+}
+
+fn shuts(c: Cell, rest: &[Cell], n: u32, d: Dead, fin: Tell, fold: u32) -> Item
+    ensures { result ≡ specs.shuts c rest.now n d fin fold }
+{
+    let cw = c.6.0.3;
+    let wide = cap(1000 * right_in(c.1, cw) as u64);
+    let margin = margin_after(c.1, cw);
+    let edge = right_edge(c.1, cw);
+    if c.6.2.5 {
+        return marked(3, c.6.0, minus(plus(plus(d.0, d.1), edge), margin), wide, margin, d.2, d.3, d.4);
+    }
+    if waits(c.7.1) {
+        if c.6.2.1 > 0 {
+            return pended(3, c, resolve(rest, fin), minus(plus(minus(c.6.2.1, 1), edge), margin), wide, margin, n, true, c.6.2.0, fold);
+        }
+        return pended(3, c, resolve(rest, fin), minus(plus(c.6.2.0, edge), margin), wide, margin, n, false, 0, fold);
+    }
+    marked(3, c.6.0, minus(c.7.1.1, margin), wide, margin, top_of(c.7.1), told(rest, fin), n)
+}
+
+fn counted(c: Cell, n: u32) -> u32
+    ensures { result ≡ specs.counted c n }
+{
+    if c.5.0 > 0 { plus(n, 1) } else { n }
+}
+
+fn sets(c: Cell, rest: &[Cell], n: u32, fin: Tell, fold: u32) -> Item
+    ensures { result ≡ specs.sets c rest.now n fin fold }
+{
+    let t = told(rest, fin);
+    if role(c) == 5 {
+        let less = folded(c, fold);
+        return (1, spot(c.6.0, minus(plus(start(c.6.1), extra(c.6.2)), less), t), spot(c.6.0, minus(plus(c.7.1.1, c.7.1.2.1), unfolded(c, fold)), t),
+                plus(c.7.1.0, t.0), n, 0);
+    }
+    if c.4.3 > 0 {
+        return (1, plus(c.4.1, t.1), plus(plus(c.4.1, c.4.3), t.1), plus(c.4.2, t.0), counted(c, n), 0);
+    }
+    let from = if c.5.0 > 0 { minus(c.6.2.1, 1) } else { plus(start(c.6.1), extra(c.6.2)) };
+    (1, spot(c.6.0, from, t), spot(c.6.0, c.7.1.1, t), plus(c.7.1.0, t.0), counted(c, n), 0)
+}
+
+fn item(c: Cell, rest: &[Cell], n: u32, d: Dead, fin: Tell, fold: u32) -> Item
+    ensures { result ≡ specs.item c rest.now n d fin fold }
+{
+    let r = role(c);
+    if r == 2 {
+        return opens(c, rest, n, fin, fold);
+    }
+    if r == 3 {
+        return shuts(c, rest, n, d, fin, fold);
+    }
+    if r == 4 || r == 5 {
+        return sets(c, rest, n, fin, fold);
+    }
+    if r == 1 && c.7.2.5 {
+        return marked(1, c.6.0, minus(plus(plus(c.6.1.1, c.6.1.2.1), extra(c.6.2)), fold), 0, 0, plus(c.6.1.0, c.6.1.4), own_tell(c.5), n);
+    }
+    (0, 0, 0, 0, 0, 0)
+}
+
+fn deadened(c: Cell, n: u32, d: Dead, fold: u32) -> Dead
+    ensures { result ≡ specs.deadened c n d fold }
+{
+    let r = role(c);
+    if r == 1 && c.7.2.5 {
+        return (minus(plus(plus(c.6.1.1, c.6.1.2.1), extra(c.6.2)), fold), 0, plus(c.6.1.0, c.6.1.4), own_tell(c.5), n);
+    }
+    if r == 3 && c.6.2.5 {
+        return (d.0, plus(d.1, right_edge(c.1, c.6.0.3)), d.2, d.3, d.4);
+    }
+    d
+}
+
+fn items(all: &[Cell], fin: Tell) -> Vec<Item>
+    ensures { result ≡ specs.items all.now 0 (0, 0, 0, (0, 0), 0) fin 0 }
+{
+    let mut out: Vec<Item> = Vec::new();
+    let mut n: u32 = 0;
+    let mut d: Dead = (0, 0, 0, (0, 0), 0);
+    let mut fold: u32 = 0;
+    let mut left = all;
+    while let Some((&c, rest)) = left.split_first() {
+        out.push(item(c, rest, n, d, fin, fold));
+        let dead = deadened(c, n, d, fold);
+        n = counted(c, n);
+        d = dead;
+        fold = unfolded(c, fold);
+        left = rest;
+    }
+    out
+}
+
+fn first_item(its: &[Item]) -> Item
+    ensures { result ≡ specs.first_item its.now }
+{
+    match its.split_first() {
+        Some((&i, _)) => i,
+        None => (0, 0, 0, 0, 0, 0),
+    }
+}
+
+fn items_from(its: &[Item], keep: usize) -> &[Item]
+    ensures { result.now ≡ drop keep its.now }
+{
+    match its.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn outer(i: Item) -> Item
+    ensures { result ≡ specs.outer i }
+{
+    if i.0 == 2 {
+        return (i.0, i.5, i.2, i.3, i.4, i.5);
+    }
+    if i.0 == 3 {
+        return (i.0, i.1, i.5, i.3, i.4, i.5);
+    }
+    i
+}
+
+/// An element's box on one line while it is gathered, as `specs.Part` says.
+pub type Part = (bool, u32, u32, u32, u32);
+
+fn widened(cur: Part, i: Item) -> Part
+    ensures { result ≡ specs.widened cur i }
+{
+    if i.0 == 0 {
+        return cur;
+    }
+    if cur.0 && cur.1 == i.4 {
+        return (true, cur.1, less(cur.2, i.1), most(cur.3, i.2), cur.4);
+    }
+    (true, i.4, i.1, i.2, i.3)
+}
+
+fn parts(cur: Part, i: Item) -> bool
+    ensures { result ≡ specs.parts cur i }
+{
+    if i.0 == 0 {
+        return false;
+    }
+    if cur.0 {
+        return cur.1 != i.4;
+    }
+    false
+}
+
+fn gather(rest: &[Cell], things: &[Item], first: Part) -> Vec<Part>
+    ensures { result ≡ specs.gather rest.now things.now 0 0 first }
+{
+    let mut out: Vec<Part> = Vec::new();
+    let mut lvl: u32 = 0;
+    let mut skip: u32 = 0;
+    let mut cur = first;
+    let mut left = rest;
+    let mut its = things;
+    'scan: loop {
+        let Some((&c, others)) = left.split_first() else {
+            if cur.0 {
+                out.push(cur);
+            }
+            return out;
+        };
+        if skip > 0 {
+            skip = if is_start(c.0) { bump(skip) } else if is_end(c.0) { skip - 1 } else { skip };
+        } else if is_start(c.0) && role(c) == 1 && c.7.0.0 != 3 {
+            skip = 1;
+        } else {
+            let i = first_item(its);
+            if is_end(c.0) && lvl == 0 {
+                if parts(cur, i) {
+                    out.push(cur);
+                }
+                out.push(widened(cur, i));
+                return out;
+            }
+            let o = outer(i);
+            if parts(cur, o) {
+                out.push(cur);
+            }
+            cur = widened(cur, o);
+            lvl = if is_start(c.0) { bump(lvl) } else if is_end(c.0) { lvl - 1 } else { lvl };
+        }
+        its = items_from(its, 1);
+        left = others;
+    }
+}
+
+/// An inline box: (the element's id, x, y, width, height, and 1 for its first box plus 2 for its last), in 64ths of a pixel.
+pub type Frag = (usize, u32, u32, u32, u32, u8);
+
+fn boxed(id: usize, b: Box, cw: u32, size: u32, all: &[Part], out: &mut Vec<Frag>)
+    ensures { out.new ≡ out.old ++ specs.boxed id b cw size true all.now }
+{
+    let mut first = true;
+    let mut left = all;
+    while let Some((&f, rest)) = left.split_first() {
+        let top = minus(f.4, plus(ascent(size), top_in(b, cw)));
+        let bottom = plus(minus(plus(f.4, line(size)), ascent(size)), bottom_in(b, cw));
+        let last = rest.is_empty();
+        let ends: u8 = if first { if last { 3 } else { 1 } } else if last { 2 } else { 0 };
+        out.push((id, f.2, top, minus(f.3, f.2), minus(bottom, top), ends));
+        first = false;
+        left = rest;
+    }
+}
+
+fn own_boxes(c: Cell, rest: &[Cell], its: &[Item], id: usize, out: &mut Vec<Frag>)
+    ensures { out.new ≡ out.old ++ specs.own_boxes c rest.now its.now id }
+{
+    if role(c) == 2 {
+        let found = gather(rest, items_from(its, 1), widened((false, 0, 0, 0, 0), first_item(its)));
+        boxed(id, c.1, c.6.0.3, c.3, found.as_slice(), out);
+    }
+}
+
+fn inlines(all: &[Cell], things: &[Item]) -> Vec<Frag>
+    ensures { result ≡ specs.inlines all.now things.now 0 }
+{
+    let mut out: Vec<Frag> = Vec::new();
+    let mut id: usize = 0;
+    let mut left = all;
+    let mut its = things;
+    while let Some((&c, rest)) = left.split_first() {
+        id += 1;
+        own_boxes(c, rest, its, id, &mut out);
+        its = items_from(its, 1);
+        left = rest;
+    }
+    out
+}
+
+/// The boxes of the elements that have no box in `layout`, line by line: for each, (the element's id, x, y, width,
+/// height, ends) in 64ths of a pixel, where `ends` is 1 for the element's first box, 2 for its last and 3 for both.
+///
+/// The arguments are `layout`'s.
+pub fn inline_boxes(view: View, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &[u32], modes: &[u8]) -> Vec<Frag>
+    ensures { result ≡ specs.inline_boxes view tree.now boxes.now fonts.now leads.now modes.now }
+{
+    let mates = mated(tree, boxes);
+    let flowed = flow(view.0, view.1, tree, mates.as_slice(), fonts, leads, modes);
+    let all = cells(tree, mates.as_slice(), modes, fonts, flowed.as_slice());
+    let fin = first_out(outs_from(flowed.as_slice(), tree.len())).0.1;
+    let things = items(all.as_slice(), fin);
+    inlines(all.as_slice(), things.as_slice())
 }
 
 #[cfg(test)]
@@ -1898,4 +2397,23 @@ fn gives_an_inline_elements_edges_their_room() {
     assert!(rects[5].1 == 0 && rects[5].3 == 768);
     assert!(rects[9].1 == 1024 && rects[9].3 == 768);
     assert!(rects[11].1 == 1920 && rects[11].3 == 768);
+}
+
+#[test]
+#[partial]
+fn finds_an_inline_elements_box() {
+    // The page of the test above: the box of `b` starts where its padding does, 12px in, and ends with `c`, before its margin.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 60, 98, 62, 99, 60, 47, 98, 62, 100, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[98, 123, 112, 97, 100, 100, 105, 110, 103, 45, 108, 101, 102, 116, 58, 52, 112, 120, 59, 109, 97, 114, 103, 105, 110, 45, 114, 105, 103, 104, 116, 58, 50, 112, 120, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let found = inline_boxes((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // The start tag of `b` is event 6, so its id is 7; the box is its only one, so it is both the first and the last.
+    assert!(found.len() == 1);
+    assert!(found[0].0 == 7 && found[0].1 == 768 && found[0].3 == 1024 && found[0].5 == 3);
+    assert!(found[0].2 == 0 && found[0].4 == 1280);
 }

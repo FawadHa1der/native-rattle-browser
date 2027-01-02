@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.layout.crate.needs use flow-loop-left-preserved-goal, flow-returns-goal, mated-returns-goal, shut-returns-goal, stop-returns-goal, tabbed-returns-goal, sort-returns-goal
+from Rattle.layout.crate.needs use flow-loop-left-preserved-goal, flow-returns-goal, inlines-loop-left-preserved-goal, role-returns-goal, mated-returns-goal, shut-returns-goal, stop-returns-goal, tabbed-returns-goal, sort-returns-goal
 from std.List use append-nil, append_assoc
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
@@ -36,3 +36,12 @@ tabbed-returns known = grind (auto)
 pub sort-returns {𝓁} : sort-returns-goal {𝓁}
 unfolding Rattle.layout.specs.sort
 sort-returns known = grind (auto)
+
+-- An element's boxes, when it has any, are the next entries; either way the rest is the rest.
+pub inlines-loop-left-preserved {𝓁} : inlines-loop-left-preserved-goal {𝓁}
+inlines-loop-left-preserved known = grind (known.loop-left.invariant, auto, append-nil, append_assoc) steps 12800000
+
+-- `role` is kept folded, so that the proofs about the boxes don't look inside it.
+pub role-returns {𝓁} : role-returns-goal {𝓁}
+unfolding Rattle.layout.specs.role
+role-returns known = grind (auto)

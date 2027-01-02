@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs the picture program on tests/picture/sample.html and borders.html and checks the images that it writes.
+"""Runs the picture program on tests/picture/sample.html, borders.html and inline.html and checks the images that it writes.
 
 Usage: picture_paints.py PICTURE_BINARY, such as bazel-bin/crates/picture/picture.
 
@@ -70,8 +70,24 @@ BORDERS = {
     (30, 199): PAPER, (21, 201): BLACK, (30, 205): TEAL, (71, 205): TEAL, (73, 205): BLACK, (74, 205): PAPER, (30, 213): BLACK,
     (30, 214): PAPER, (400, 205): PAPER,
 }
+# inline.html: the body has 20 of padding, and its blocks are 240 wide at x 20, with lines of 20 and characters of 12.
+# The first line is at y 20: `two three` is 108 wide from 68, and the gold behind it is as high as the line. The next
+# block is at y 60. Its `span` starts after `a box `, at 92, with a border of 2 and 6 of padding, and `that is split`
+# ends at 256, where the line does: that box has no right border, and its top and bottom borders are outside the
+# line, at 58 and 80. The rest of the `span` starts the next line with no left border: `over two lines` ends at 188,
+# then 6 of padding and the right border. Its top border, at 78, is over the first box's bottom one, at 80. That
+# block has three lines, so the last block is at y 140: its `i` has 12 of margin, so it starts at 80 and is 144 wide,
+# with a border of 2 under the line, at 160.
+INLINE = {
+    (67, 21): PAPER, (68, 21): GOLD, (175, 39): GOLD, (176, 39): PAPER, (68, 40): PAPER, (100, 19): PAPER,
+    (91, 70): PAPER, (92, 58): ORANGE, (93, 70): ORANGE, (94, 70): SAND, (255, 70): SAND, (256, 70): PAPER, (255, 58): ORANGE,
+    (150, 57): PAPER, (255, 81): ORANGE, (200, 81): ORANGE, (200, 82): PAPER,
+    (20, 78): ORANGE, (20, 90): SAND, (19, 90): PAPER, (193, 90): SAND, (194, 90): ORANGE, (195, 90): ORANGE, (196, 90): PAPER,
+    (100, 101): ORANGE, (100, 102): PAPER,
+    (79, 160): PAPER, (80, 160): TEAL, (223, 161): TEAL, (224, 160): PAPER, (100, 162): PAPER, (81, 141): PAPER,
+}
 wrong = 0
-for name, want in (("sample.html", WANT), ("borders.html", BORDERS)):
+for name, want in (("sample.html", WANT), ("borders.html", BORDERS), ("inline.html", INLINE)):
     pixels = picture(name)
     for (x, y), color in want.items():
         found = tuple(pixels[(y * 800 + x) * 3 : (y * 800 + x) * 3 + 3])
@@ -79,4 +95,4 @@ for name, want in (("sample.html", WANT), ("borders.html", BORDERS)):
             wrong += 1
             print(f"{name}: the pixel at {x},{y} is {found}, not {color}")
 sys.exit(f"{wrong} pixels are wrong") if wrong else print(
-    f"the pictures are as expected at {len(WANT)} pixels of the sample and {len(BORDERS)} of the borders")
+    f"the pictures are as expected at {len(WANT)} pixels of the sample, {len(BORDERS)} of the borders and {len(INLINE)} of the inline boxes")

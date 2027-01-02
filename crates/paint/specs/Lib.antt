@@ -1,4 +1,4 @@
--- Painting: a display list of the blocks' backgrounds, and the pixels it gives.
+-- Painting: a display list of the backgrounds and borders, and the pixels it gives.
 --
 -- `list` takes the rectangles from `layout::layout`, each event's background color from
 -- `style::backgrounds`, and the widths and colors of each event's four borders from
@@ -33,7 +33,7 @@ from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from native.List use drop
-from Rattle.layout.specs use Rect
+from Rattle.layout.specs use Frag, Rect
 from Rattle.tokenizer.types use Text, Event
 from Rattle.glyphs.specs use lit, shape
 
@@ -172,6 +172,34 @@ mark e r color = (r.1 / 64, r.2 / 64, shape (char e), color, r.3)
 abbrev pub top : List ℕ → ℕ
 top [] = 255
 top (c ∷ _) = c
+
+-- The boxes of the elements that are set in lines, from `layout::inline_boxes`. Such an
+-- element has a box on each line that it is on, and each is painted as a block's is, its
+-- background and then its borders, but the left border is only on the element's first box
+-- and the right border only on its last, as CSS 2.1 section 8.6 says for an inline box that
+-- is split. They come after every block's fills, since appendix E paints what is in the
+-- lines after the backgrounds and borders of the blocks.
+
+-- A background color at a place in the list: none where there is no entry.
+abbrev pub ground : List ℕ → ℕ
+ground [] = 0
+ground (c ∷ _) = c
+
+-- The widths of the borders that one box of an element has; `ends` is 1 for the element's
+-- first box plus 2 for its last.
+abbrev pub sides : Four → ℕ → Four
+sides w ends = (w.0, cond (ltb 1 ends) w.1 0, w.2, cond (eqb (ends % 2) 1) w.3 0)
+
+-- One box's fills, from the lists of every event's background, border widths and border colors.
+abbrev pub piece : Frag → List ℕ → List Four → List Four → List Fill
+piece f backgrounds widths colors =
+  block (f.0, f.1, f.2, f.3, f.4) (ground (drop (f.0 - 1) backgrounds)) (sides (first_four (drop (f.0 - 1) widths)) f.5)
+    (first_four (drop (f.0 - 1) colors))
+
+-- The display list of the boxes of the elements in lines.
+abbrev pub pieces : List Frag → List ℕ → List Four → List Four → List Fill
+pieces [] backgrounds widths colors = []
+pieces (f ∷ rest) backgrounds widths colors = piece f backgrounds widths colors ++ pieces rest backgrounds widths colors
 
 abbrev pub marks : List Event → List Rect → List ℕ → List Mark
 marks [] rects colors = []

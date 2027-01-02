@@ -121,6 +121,9 @@ fn picture(bytes: &[u8]) -> Vec<u8> {
     let mut fills = Vec::new();
     fills.push((0, 0, WIDTH * 64, HEIGHT * 64, behind));
     fills.extend_from_slice(paint::list(rects.as_slice(), grounds.as_slice(), widths.as_slice(), dyes.as_slice()).as_slice());
+    // The boxes of the elements in the lines come after every block's.
+    let inline = layout::inline_boxes((WIDTH * 64, HEIGHT * 64), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    fills.extend_from_slice(paint::pieces(inline.as_slice(), grounds.as_slice(), widths.as_slice(), dyes.as_slice()).as_slice());
     let marks = paint::marks(tree.as_slice(), rects.as_slice(), colors.as_slice());
     let pixels = paint::draw(WIDTH, HEIGHT, fills.as_slice(), marks.as_slice());
     let mut out = Vec::new();
