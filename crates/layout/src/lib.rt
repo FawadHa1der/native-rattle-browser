@@ -405,6 +405,12 @@ fn chain(all: &[u32], tall: &[u32], p: Frame) -> Rise
     if boxless(p) { (p.7, p.8) } else { rise(size_of(all, p.1), lead_of(tall, p.1)) }
 }
 
+fn stride(all: &[u32], p: Frame) -> u32
+    ensures { result ≡ specs.stride all.now p }
+{
+    cap(8 * wide(size_of(all, p.1)) as u64)
+}
+
 fn lands(pen: Pen) -> bool
     ensures { result ≡ specs.lands pen }
 {
@@ -763,95 +769,125 @@ fn sort(c: u32, m: u8) -> u8
     ensures { result ≡ specs.sort c m }
 {
     if !space(c) {
-        return 0;
+        0
+    } else if c == 10 && m >= 3 && m <= 5 {
+        1
+    } else if m == 2 {
+        3
+    } else if m == 3 {
+        if c == 9 { 6 } else { 4 }
+    } else if m == 4 {
+        if c == 9 { 7 } else { 5 }
+    } else {
+        2
     }
-    if c == 10 && m >= 3 && m <= 5 {
-        return 1;
-    }
-    if m == 2 {
-        return 3;
-    }
-    if m == 3 {
-        return 4;
-    }
-    if m == 4 {
-        return 5;
-    }
-    2
 }
 
-fn reach(rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], depth: u32) -> u32
-    ensures { result ≡ specs.reach rest.now boxes.now fonts.now modes.now depth 0 0 0 0 }
+fn stop(x: u32, t: u32) -> u32
+    ensures { result ≡ specs.stop x t }
 {
-    let mut n: u32 = 0;
-    let mut gap: u32 = 0;
-    let mut depth = depth;
-    let mut skip: u32 = 0;
-    let mut loose: u32 = 0;
+    if t == 0 {
+        x
+    } else {
+        let d = t - x % t;
+        if d < t / 16 { plus(x, cap(d as u64 + t as u64)) } else { plus(x, d) }
+    }
+}
+
+fn tabbed(n: u32, from: u32, t: u32) -> u32
+    ensures { result ≡ specs.tabbed n from t }
+{
+    minus(stop(plus(from, n), t), from)
+}
+
+/// (depth, skip, loose, gap, n), as `specs.Span` says.
+pub type Span = (u32, u32, u32, u32, u32);
+
+fn lettered(a: u8, size: u32, s: Span, from: u32, t: u32) -> (Span, bool)
+    ensures { result ≡ specs.lettered a size s from t }
+{
+    if a == 0 {
+        return ((s.0, 0, 0, 0, plus(plus(s.4, s.3), wide(size))), false);
+    }
+    if a == 4 {
+        if s.2 > 0 {
+            return (s, true);
+        }
+        return ((s.0, 0, 0, 0, plus(plus(s.4, s.3), wide(size))), false);
+    }
+    if a == 6 {
+        if s.2 > 0 {
+            return (s, true);
+        }
+        return ((s.0, 0, 0, 0, tabbed(plus(s.4, s.3), from, t)), false);
+    }
+    if a == 3 {
+        if s.3 > 0 {
+            return ((s.0, 0, s.2, s.3, s.4), false);
+        }
+        if s.2 > 0 {
+            return (s, true);
+        }
+        return ((s.0, 0, 0, wide(size), s.4), false);
+    }
+    (s, true)
+}
+
+fn tagged(e: Event, rest: &[Event], b: Box, m: u8, s: Span) -> (Span, bool)
+    ensures { result ≡ specs.tagged e rest.now b m s }
+{
+    let k = kind(e);
+    if k == 1 {
+        if b.0 == 1 {
+            return ((s.0, 1, s.2, s.3, s.4), false);
+        }
+        if !pass(b.0) {
+            return (s, true);
+        }
+        if breaks(rest) {
+            return (s, true);
+        }
+        return ((bump(s.0), 0, if s.2 == 1 { 0 } else { s.2 }, s.3, s.4), false);
+    }
+    if k == 2 {
+        if s.0 == 0 {
+            return (s, true);
+        }
+        let loose = if s.2 > 0 { 2 } else if wrapping(m) { 1 } else { 0 };
+        return ((s.0 - 1, 0, loose, s.3, s.4), false);
+    }
+    ((s.0, 0, s.2, s.3, s.4), false)
+}
+
+fn hop(e: Event, rest: &[Event], b: Box, size: u32, m: u8, s: Span, from: u32, t: u32) -> (Span, bool)
+    ensures { result ≡ specs.hop e rest.now b size m s from t }
+{
+    if s.1 > 0 {
+        let k = kind(e);
+        let skip = if k == 1 { bump(s.1) } else if k == 2 { s.1 - 1 } else { s.1 };
+        return ((s.0, skip, s.2, s.3, s.4), false);
+    }
+    if is_text(e) {
+        return lettered(sort(char(e), m), size, s, from, t);
+    }
+    tagged(e, rest, b, m, s)
+}
+
+fn reach(rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], s: Span, from: u32, t: u32) -> u32
+    ensures { result ≡ specs.reach rest.now boxes.now fonts.now modes.now s from t }
+{
+    let mut at = s;
     let mut left = rest;
     let mut styles = boxes;
     let mut sizes = fonts;
     let mut folds = modes;
     'scan: loop {
-        let Some((&e, others)) = left.split_first() else { return n };
-        if skip > 0 {
-            let k = kind(e);
-            if k == 1 {
-                skip = bump(skip);
-            } else if k == 2 {
-                skip -= 1;
-            }
-        } else if is_text(e) {
-            let a = sort(char(e), first_mode(folds));
-            if a == 0 {
-                n = plus(plus(n, gap), wide(first_size(sizes)));
-                gap = 0;
-                loose = 0;
-            } else if a == 4 {
-                if loose > 0 {
-                    return n;
-                }
-                n = plus(plus(n, gap), wide(first_size(sizes)));
-                gap = 0;
-            } else if a == 3 {
-                if gap == 0 {
-                    if loose > 0 {
-                        return n;
-                    }
-                    gap = wide(first_size(sizes));
-                }
-            } else {
-                return n;
-            }
-        } else {
-            let k = kind(e);
-            if k == 1 {
-                if first_box(styles).0 == 1 {
-                    skip = 1;
-                } else {
-                    if !pass(first_box(styles).0) {
-                        return n;
-                    }
-                    if breaks(others) {
-                        return n;
-                    }
-                    depth = bump(depth);
-                    if loose == 1 {
-                        loose = 0;
-                    }
-                }
-            } else if k == 2 {
-                if depth == 0 {
-                    return n;
-                }
-                depth -= 1;
-                if loose > 0 {
-                    loose = 2;
-                } else if wrapping(first_mode(folds)) {
-                    loose = 1;
-                }
-            }
+        let Some((&e, others)) = left.split_first() else { return at.4 };
+        let next = hop(e, others, first_box(styles), first_size(sizes), first_mode(folds), at, from, t);
+        if next.1 {
+            return at.4;
         }
+        at = next.0;
         left = others;
         styles = later(styles);
         sizes = sizes_from(sizes, 1);
@@ -920,12 +956,13 @@ fn ready(pen: Pen, w: u32, width: u32) -> Pen
     pen
 }
 
-fn put(p: Frame, pen: Pen, w: u32, size: u32, own: Rise, strut: Rise) -> (Pen, Rect)
-    ensures { result ≡ specs.put p pen w size own strut }
+fn put(p: Frame, pen: Pen, w: u32, size: u32, own: Rise, strut: Rise, tab: bool, t: u32) -> (Pen, Rect)
+    ensures { result ≡ specs.put p pen w size own strut tab t }
 {
     let at = ready(based(pen), w, p.3);
     let tall = both(both(both(at.5, strut), own), pen.2.2);
-    ((at.0, plus(at.1, wide(size)), (0, 0, (0, 0), 0), true, 0, tall, true), (0, plus(p.2, at.1 / 1000), at.0, advance(size), line(size)))
+    let next = if tab { stop(at.1, t) } else { plus(at.1, wide(size)) };
+    ((at.0, next, (0, 0, (0, 0), 0), true, 0, tall, true), (0, plus(p.2, at.1 / 1000), at.0, advance(size), line(size)))
 }
 
 fn turned(p: Frame, pen: Pen, w: u32) -> Tell
@@ -937,13 +974,28 @@ fn turned(p: Frame, pen: Pen, w: u32) -> Tell
     if wraps(pen, w, p.3) { soft(p, pen) } else { (0, 0) }
 }
 
-fn word(p: Frame, pen: Pen, size: u32, rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8]) -> u32
-    ensures { result ≡ specs.word p pen size rest.now boxes.now fonts.now modes.now }
+fn start(pen: Pen) -> u32
+    ensures { result ≡ specs.start pen }
+{
+    plus(pen.1, plus(pen.2.0, pen.2.1))
+}
+
+fn spread(pen: Pen, size: u32, tab: bool, t: u32) -> u32
+    ensures { result ≡ specs.spread pen size tab t }
+{
+    if tab {
+        return minus(stop(start(pen), t), start(pen));
+    }
+    wide(size)
+}
+
+fn word(p: Frame, pen: Pen, first: u32, rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], t: u32) -> u32
+    ensures { result ≡ specs.word p pen first rest.now boxes.now fonts.now modes.now t }
 {
     if pen.3 {
         return 0;
     }
-    plus(wide(size), reach(rest, boxes, fonts, modes, inl(p)))
+    reach(rest, boxes, fonts, modes, (inl(p), 0, 0, 0, first), start(pen), t)
 }
 
 fn fresh(pen: Pen) -> bool
@@ -963,11 +1015,11 @@ fn blank(pen: Pen, size: u32, held: bool) -> Pen
     (pen.0, pen.1, (gap, pen.2.1, pen.2.2, loose), held, pen.4, pen.5, pen.6)
 }
 
-fn hung(pen: Pen, size: u32, own: Rise, strut: Rise) -> Pen
-    ensures { result ≡ specs.hung pen size own strut }
+fn hung(pen: Pen, w: u32, own: Rise, strut: Rise) -> Pen
+    ensures { result ≡ specs.hung pen w own strut }
 {
     let at = based(pen);
-    (at.0, at.1, (0, plus(plus(at.2.0, at.2.1), wide(size)), (0, 0), 0), false, 0, both(both(both(at.5, strut), own), pen.2.2), true)
+    (at.0, at.1, (0, plus(plus(at.2.0, at.2.1), w), (0, 0), 0), false, 0, both(both(both(at.5, strut), own), pen.2.2), true)
 }
 
 fn lined(pen: Pen, strut: Rise) -> Pen
@@ -977,8 +1029,8 @@ fn lined(pen: Pen, strut: Rise) -> Pen
     (at.0, at.1, (pen.2.0, pen.2.1, (0, 0), 0), at.3, 0, both(both(at.5, strut), pen.2.2), true)
 }
 
-fn write(p: Frame, pen: Pen, c: u32, mode: u8, rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], size: u32, own: Rise, strut: Rise) -> (((Pen, Rect), bool), Tell)
-    ensures { result ≡ specs.write p pen c mode rest.now boxes.now fonts.now modes.now size own strut }
+fn write(p: Frame, pen: Pen, c: u32, mode: u8, rest: &[Event], boxes: &[Box], fonts: &[u32], modes: &[u8], size: u32, own: Rise, strut: Rise, t: u32) -> (((Pen, Rect), bool), Tell)
+    ensures { result ≡ specs.write p pen c mode rest.now boxes.now fonts.now modes.now size own strut t }
 {
     if p.0 == 3 {
         return (((pen, (0, 0, 0, 0, 0)), false), (0, 0));
@@ -995,16 +1047,16 @@ fn write(p: Frame, pen: Pen, c: u32, mode: u8, rest: &[Event], boxes: &[Box], fo
         let held = if fresh(pen) { eased(pen).3 } else { pen.3 };
         return (((blank(pen, size, held), (0, 0, 0, 0, 0)), false), (0, 0));
     }
-    if a == 5 {
-        return (((hung(pen, size, own, strut), (0, 0, 0, 0, 0)), true), (0, 0));
+    if a == 5 || a == 7 {
+        return (((hung(pen, spread(pen, size, a == 7, t), own, strut), (0, 0, 0, 0, 0)), true), (0, 0));
     }
-    if a == 4 {
+    if a == 4 || a == 6 {
         let easy = eased(pen);
-        let w = word(p, easy, size, rest, boxes, fonts, modes);
-        return (((put(p, easy, w, size, own, strut).0, (0, 0, 0, 0, 0)), true), turned(p, easy, w));
+        let w = word(p, easy, spread(easy, size, a == 6, t), rest, boxes, fonts, modes, t);
+        return (((put(p, easy, w, size, own, strut, a == 6, t).0, (0, 0, 0, 0, 0)), true), turned(p, easy, w));
     }
-    let w = word(p, pen, size, rest, boxes, fonts, modes);
-    ((put(p, pen, w, size, own, strut), true), turned(p, pen, w))
+    let w = word(p, pen, wide(size), rest, boxes, fonts, modes, t);
+    ((put(p, pen, w, size, own, strut, false, t), true), turned(p, pen, w))
 }
 
 fn before(p: Frame, b: Box, pen: Pen) -> Pen
@@ -1087,7 +1139,7 @@ fn step(view: View, id: usize, e: Event, b: Box, rest: &[Event], boxes: &[Box], 
         return (c.0.1, c.0.0, ended(p, pen));
     }
     if is_text(e) {
-        let w = write(p, pen, char(e), mode, rest, boxes, fonts, modes, size, rise(size, lead), chain(all, tall, p));
+        let w = write(p, pen, char(e), mode, rest, boxes, fonts, modes, size, rise(size, lead), chain(all, tall, p), stride(all, p));
         relay(stack, view, w.0.1, plus(pen.0, pen.4));
         return (w.0.0.0, w.0.0.1, w.1);
     }
@@ -1311,11 +1363,32 @@ fn keeps_spaces_and_stops_wrapping() {
     let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
     let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
     // The first `b` is event 10.
+    assert!(rects.len() == 15);
     assert!(rects[10].1 == 3840 && rects[10].2 == 0);
 
     // Without it, the second word goes to the next line.
     let author = sheet::parse(css::tokenize(&[]).as_slice());
     let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
     let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    assert!(rects.len() == 15);
     assert!(rects[10].1 == 0 && rects[10].2 == 1280);
+}
+
+#[test]
+#[partial]
+fn sets_a_tab_at_the_next_stop() {
+    // `<div>a<tab>b</div>` with `white-space: pre`: the stops are eight characters apart, so `b` is at 96px.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 9, 98, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 119, 104, 105, 116, 101, 45, 115, 112, 97, 99, 101, 58, 112, 114, 101, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let modes = style::whites(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice(), modes.as_slice());
+    // `a` is event 5, the tab is 6, and `b` is event 7.
+    assert!(rects.len() == 9);
+    assert!(rects[5].1 == 0 && rects[5].2 == 0);
+    assert!(rects[7].1 == 6144 && rects[7].2 == 0);
 }

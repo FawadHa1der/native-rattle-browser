@@ -47,7 +47,7 @@
 
 pub mod Lemmas
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from native.Bool use eqb, leb, ltb
 from native.List use drop, length, take
 from std.Bool use Bool, cond, false, true
@@ -302,6 +302,11 @@ lead_of all id = cond (eqb id 0) 1280 (first_size (drop (id - 1) all))
 abbrev pub chain : List ℕ → List ℕ → Frame → Rise
 chain all tall p = cond (boxless p) (p.7, p.8) (rise (size_of all p.1) (lead_of tall p.1))
 
+-- How far apart the tab stops are in an open element's block, in 64000ths of a pixel: eight
+-- spaces of the block's font, whatever the font of the element that the tab is in.
+abbrev pub stride : List ℕ → Frame → ℕ
+stride all p = cap (8 * wide (size_of all p.1))
+
 -- Whether an element with no box starts on the line that is open: with no space waiting, and
 -- not after a place where the line may still break (see `loosed`).
 abbrev pub lands : Pen → Bool
@@ -500,47 +505,76 @@ char _ = 0
 -- 3 `pre`, 4 `pre-wrap`, 5 `pre-line`, and `normal` otherwise: 0 a character of a word, 1 a
 -- line break that is kept, 2 a space that collapses and where a line may break, 3 one that
 -- collapses and where it may not, 4 a space that is kept and where a line may not break,
--- 5 one that is kept and where it may. A tab that is kept counts as one space.
-abbrev pub sort : ℕ → ℕ → ℕ
+-- 5 one that is kept and where it may, and 6 and 7 a tab that is kept, where a line may not
+-- break and where it may.
+unfoldable pub sort : ℕ → ℕ → ℕ
 sort c m =
   cond (space c)
     (cond (cond (eqb c 10) (cond (leb 3 m) (leb m 5) false) false) 1
-      (cond (eqb m 2) 3 (cond (eqb m 3) 4 (cond (eqb m 4) 5 2))))
+      (cond (eqb m 2) 3 (cond (eqb m 3) (cond (eqb c 9) 6 4) (cond (eqb m 4) (cond (eqb c 9) 7 5) 2))))
     0
+
+-- Where a tab that is kept goes from `x` on its line, in 64000ths of a pixel: to the next of
+-- the stops that are `t` apart, which is eight spaces of the block's font, or to the one after
+-- when that is less than half a space away, as browsers have it.
+unfoldable pub stop : ℕ → ℕ → ℕ
+stop x t =
+  cond (eqb t 0) x
+    (cond (ltb (t - x % t) (t / 16)) (plus x (t - x % t + t)) (plus x (t - x % t)))
+
+-- How wide what starts at `from` on its line is once a tab follows its first `n`.
+unfoldable pub tabbed : ℕ → ℕ → ℕ → ℕ
+tabbed n from t = minus (stop (plus from n) t) from
 
 -- How wide the rest of what can't be broken is, in 64000ths of a pixel, from the events after
 -- one of its characters, their boxes, font sizes and `white-space`: up to a place where a
 -- line may break or does, a block's start or end, a `br`, or an element that gives nothing.
--- `depth` is how many elements with no box of their own are open inside the block, and
--- `gap` the width of a space that collapses and waits, which counts only when a character follows.
-abbrev pub reach : List Event → List Box → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
-reach [] boxes fonts modes depth skip loose gap n = n
-reach (e ∷ rest) boxes fonts modes depth skip loose gap n =
-  cond (ltb 0 skip)
-    (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth
-      (cond (eqb (kind e) 1) (bump skip) (cond (eqb (kind e) 2) (skip - 1) skip)) loose gap n)
-    (cond (is_text e)
-      (cond (eqb (sort (char e) (first_size modes)) 0)
-        (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 0 0 (plus (plus n gap) (wide (first_size fonts))))
-        (cond (eqb (sort (char e) (first_size modes)) 4)
-          (cond (ltb 0 loose) n
-            (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 0 0 (plus (plus n gap) (wide (first_size fonts)))))
-          (cond (eqb (sort (char e) (first_size modes)) 3)
-            (cond (ltb 0 gap) (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 loose gap n)
-              (cond (ltb 0 loose) n
-                (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 0 (wide (first_size fonts)) n)))
-            n)))
-      (cond (eqb (kind e) 1)
-        (cond (eqb (first_box boxes).0 1) (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 1 loose gap n)
-          (cond (pass (first_box boxes).0)
-            (cond (breaks rest) n
-              (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (bump depth) 0 (cond (eqb loose 1) 0 loose) gap n))
-            n))
-        (cond (eqb (kind e) 2)
-          (cond (eqb depth 0) n
-            (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (depth - 1) 0
-              (cond (ltb 0 loose) 2 (cond (wrapping (first_size modes)) 1 0)) gap n))
-          (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 loose gap n))))
+-- On the way it keeps (depth, skip, loose, gap, n): how many elements with no box of their own
+-- are open inside the block; how many elements that give nothing are open, whose insides are
+-- skipped; whether a line may break before a space that comes next, as `loosed` has it; the
+-- width of a space that collapses and waits, which counts only when a character follows; and
+-- the width so far, of what starts at `from` on its line, which a tab's width goes by, with
+-- stops `t` apart.
+abbrev pub Span : Type 0
+Span = ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- A character of text of sort `a`: what is kept after it, and whether the width ends before it.
+abbrev pub lettered : ℕ → ℕ → Span → ℕ → ℕ → Span × Bool
+lettered a size s from t =
+  cond (eqb a 0) ((s.0, 0, 0, 0, plus (plus s.4 s.3) (wide size)), false)
+    (cond (eqb a 4) (cond (ltb 0 s.2) (s, true) ((s.0, 0, 0, 0, plus (plus s.4 s.3) (wide size)), false))
+      (cond (eqb a 6) (cond (ltb 0 s.2) (s, true) ((s.0, 0, 0, 0, tabbed (plus s.4 s.3) from t), false))
+        (cond (eqb a 3)
+          (cond (ltb 0 s.3) ((s.0, 0, s.2, s.3, s.4), false)
+            (cond (ltb 0 s.2) (s, true) ((s.0, 0, 0, wide size, s.4), false)))
+          (s, true))))
+
+-- A tag, or anything else that isn't text, with its box and its `white-space`.
+abbrev pub tagged : Event → List Event → Box → ℕ → Span → Span × Bool
+tagged e rest b m s =
+  cond (eqb (kind e) 1)
+    (cond (eqb b.0 1) ((s.0, 1, s.2, s.3, s.4), false)
+      (cond (pass b.0)
+        (cond (breaks rest) (s, true) ((bump s.0, 0, cond (eqb s.2 1) 0 s.2, s.3, s.4), false))
+        (s, true)))
+    (cond (eqb (kind e) 2)
+      (cond (eqb s.0 0) (s, true)
+        ((s.0 - 1, 0, cond (ltb 0 s.2) 2 (cond (wrapping m) 1 0), s.3, s.4), false))
+      ((s.0, 0, s.2, s.3, s.4), false))
+
+-- One event: inside an element that gives nothing, only the tags count.
+abbrev pub hop : Event → List Event → Box → ℕ → ℕ → Span → ℕ → ℕ → Span × Bool
+hop e rest b size m s from t =
+  cond (ltb 0 s.1)
+    ((s.0, cond (eqb (kind e) 1) (bump s.1) (cond (eqb (kind e) 2) (s.1 - 1) s.1), s.2, s.3, s.4), false)
+    (cond (is_text e) (lettered (sort (char e) m) size s from t) (tagged e rest b m s))
+
+abbrev pub reach : List Event → List Box → List ℕ → List ℕ → Span → ℕ → ℕ → ℕ
+reach [] boxes fonts modes s from t = s.4
+reach (e ∷ rest) boxes fonts modes s from t =
+  cond (hop e rest (first_box boxes) (first_size fonts) (first_size modes) s from t).1 s.4
+    (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes)
+      (hop e rest (first_box boxes) (first_size fonts) (first_size modes) s from t).0 from t)
 
 -- What the end of a line tells: one more than its reach above the baseline, or 0 when no
 -- line is open,
@@ -584,10 +618,12 @@ ready pen w width =
 
 -- A character of a word: the pen after it, and its cell at the top of its line. `size` is
 -- its font size, `own` its element's reach and `strut` that of its chain, which its line
--- always takes in, whether the character starts the line or comes after others.
-abbrev pub put : Frame → Pen → ℕ → ℕ → Rise → Rise → Pen × Rect
-put p pen w size own strut =
-  (((ready (based pen) w p.3).0, plus (ready (based pen) w p.3).1 (wide size), (0, 0, (0, 0), 0), true, 0,
+-- always takes in, whether the character starts the line or comes after others. A tab goes to
+-- its stop, which are `t` apart.
+abbrev pub put : Frame → Pen → ℕ → ℕ → Rise → Rise → Bool → ℕ → Pen × Rect
+put p pen w size own strut tab t =
+  (((ready (based pen) w p.3).0,
+    cond tab (stop (ready (based pen) w p.3).1 t) (plus (ready (based pen) w p.3).1 (wide size)), (0, 0, (0, 0), 0), true, 0,
     both (both (both (ready (based pen) w p.3).5 strut) own) pen.2.2, true),
    (0, plus p.2 ((ready (based pen) w p.3).1 / 1000), (ready (based pen) w p.3).0, advance size, line size))
 
@@ -596,10 +632,18 @@ put p pen w size own strut =
 abbrev pub turned : Frame → Pen → ℕ → Tell
 turned p pen w = cond pen.3 (0, 0) (cond (wraps pen w p.3) (soft p pen) (0, 0))
 
+-- Where the next character goes on the pen's line, in 64000ths of a pixel, after the spaces that wait.
+abbrev pub start : Pen → ℕ
+start pen = plus pen.1 (plus pen.2.0 pen.2.1)
+
+-- How wide a character is there: a tab reaches its stop.
+abbrev pub spread : Pen → ℕ → Bool → ℕ → ℕ
+spread pen size tab t = cond tab (minus (stop (start pen) t) (start pen)) (wide size)
+
 -- How wide what a character starts is, up to where a line may break next, or 0 where no line
--- may break before the character.
-abbrev pub word : Frame → Pen → ℕ → List Event → List Box → List ℕ → List ℕ → ℕ
-word p pen size rest boxes fonts modes = cond pen.3 0 (plus (wide size) (reach rest boxes fonts modes (inl p) 0 0 0 0))
+-- may break before the character. `first` is the character's own width.
+abbrev pub word : Frame → Pen → ℕ → List Event → List Box → List ℕ → List ℕ → ℕ → ℕ
+word p pen first rest boxes fonts modes t = cond pen.3 0 (reach rest boxes fonts modes (inl p, 0, 0, 0, first) (start pen) t)
 
 -- A character of text, with the events after it, their boxes and font sizes: the pen, its
 -- cell, whether it made or kept a line, and what it tells of the line before.
@@ -616,11 +660,11 @@ abbrev pub blank : Pen → ℕ → Bool → Pen
 blank pen size held =
   (pen.0, pen.1, (cond pen.6 (cond (ltb 0 pen.2.0) pen.2.0 (wide size)) 0, pen.2.1, pen.2.2, cond (fresh pen) 0 pen.2.3), held, pen.4, pen.5, pen.6)
 
--- A space that is kept and hangs: it waits with the others, on a line that it opens if none
--- is, and a line may break after it.
+-- A space that is kept and hangs, `w` wide: it waits with the others, on a line that it opens
+-- if none is, and a line may break after it.
 abbrev pub hung : Pen → ℕ → Rise → Rise → Pen
-hung pen size own strut =
-  ((based pen).0, (based pen).1, (0, plus (plus (based pen).2.0 (based pen).2.1) (wide size), (0, 0), 0), false, 0,
+hung pen w own strut =
+  ((based pen).0, (based pen).1, (0, plus (plus (based pen).2.0 (based pen).2.1) w, (0, 0), 0), false, 0,
    both (both (both (based pen).5 strut) own) pen.2.2, true)
 
 -- The line that a `br` or a line break that is kept ends, as an open one: below the margin
@@ -629,19 +673,22 @@ abbrev pub lined : Pen → Rise → Pen
 lined pen strut =
   ((based pen).0, (based pen).1, (pen.2.0, pen.2.1, (0, 0), 0), (based pen).3, 0, both (both (based pen).5 strut) pen.2.2, true)
 
--- `mode` is the character's `white-space` and `modes` those of the events after it.
-abbrev pub write : Frame → Pen → ℕ → ℕ → List Event → List Box → List ℕ → List ℕ → ℕ → Rise → Rise → Written
-write p pen c mode rest boxes fonts modes size own strut =
+-- `mode` is the character's `white-space` and `modes` those of the events after it, and `t` is
+-- how far apart the block's tab stops are.
+abbrev pub write : Frame → Pen → ℕ → ℕ → List Event → List Box → List ℕ → List ℕ → ℕ → Rise → Rise → ℕ → Written
+write p pen c mode rest boxes fonts modes size own strut t =
   cond (eqb p.0 3) (((pen, nothing), false), (0, 0))
     (cond (eqb (sort c mode) 1) (((flush (lined pen strut), nothing), true), shut p (lined pen strut))
       (cond (eqb (sort c mode) 2) (((blank pen size false, nothing), false), (0, 0))
         (cond (eqb (sort c mode) 3) (((blank pen size (cond (fresh pen) (eased pen).3 pen.3), nothing), false), (0, 0))
-          (cond (eqb (sort c mode) 5) (((hung pen size own strut, nothing), true), (0, 0))
-            (cond (eqb (sort c mode) 4)
-              ((((put p (eased pen) (word p (eased pen) size rest boxes fonts modes) size own strut).0, nothing), true),
-               turned p (eased pen) (word p (eased pen) size rest boxes fonts modes))
-              ((put p pen (word p pen size rest boxes fonts modes) size own strut, true),
-               turned p pen (word p pen size rest boxes fonts modes)))))))
+          (cond (cond (eqb (sort c mode) 5) true (eqb (sort c mode) 7))
+            (((hung pen (spread pen size (eqb (sort c mode) 7) t) own strut, nothing), true), (0, 0))
+            (cond (cond (eqb (sort c mode) 4) true (eqb (sort c mode) 6))
+              ((((put p (eased pen) (word p (eased pen) (spread (eased pen) size (eqb (sort c mode) 6) t) rest boxes fonts modes t)
+                    size own strut (eqb (sort c mode) 6) t).0, nothing), true),
+               turned p (eased pen) (word p (eased pen) (spread (eased pen) size (eqb (sort c mode) 6) t) rest boxes fonts modes t))
+              ((put p pen (word p pen (wide size) rest boxes fonts modes t) size own strut false t, true),
+               turned p pen (word p pen (wide size) rest boxes fonts modes t)))))))
 
 -- The pen before a start tag: a block ends the line, and an element that gives nothing ends the word.
 abbrev pub before : Frame → Box → Pen → Pen
@@ -688,11 +735,11 @@ step view id e b rest boxes fonts modes size lead mode all tall stack pen =
         (closed (parent stack view) (after (parent stack view) mode pen)).0.1),
        ((closed (parent stack view) (after (parent stack view) mode pen)).0.0, ended (parent stack view) pen))
       (cond (is_text e)
-        ((relay stack view (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view))).0.1
+        ((relay stack view (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view)) (stride all (parent stack view))).0.1
             (plus pen.0 pen.4),
-          (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view))).0.0.0),
-         ((write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view))).0.0.1,
-          (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view))).1))
+          (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view)) (stride all (parent stack view))).0.0.0),
+         ((write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view)) (stride all (parent stack view))).0.0.1,
+          (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view)) (stride all (parent stack view))).1))
         ((stack, pen), (nothing, (0, 0))))))
 
 -- After the last event comes one more entry, which ends the line that may still be open.

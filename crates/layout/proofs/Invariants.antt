@@ -9,8 +9,8 @@ from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
 abbrev pub reach {𝓁} : reach-given {𝓁, _}
 reach = record {
   scan = λ now.
-    reaches now.left.now now.styles.now now.sizes.now now.folds.now now.depth now.skip now.loose now.gap now.n
-      ≡ reaches now.args.rest.now now.args.boxes.now now.args.fonts.now now.args.modes.now now.args.depth 0 0 0 0;
+    reaches now.left.now now.styles.now now.sizes.now now.folds.now now.at now.args.from now.args.t
+      ≡ reaches now.args.rest.now now.args.boxes.now now.args.fonts.now now.args.modes.now now.args.s now.args.from now.args.t;
   scan-measure = λ now. length now.left;
 }
 

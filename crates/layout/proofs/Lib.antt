@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.layout.crate.needs use flow-returns-goal, shut-returns-goal
+from Rattle.layout.crate.needs use flow-returns-goal, shut-returns-goal, stop-returns-goal, tabbed-returns-goal, sort-returns-goal
 from std.List use append-nil, append_assoc
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
@@ -15,3 +15,17 @@ flow-returns known = grind (known.loop-left.invariant, append-nil)
 pub shut-returns {𝓁} : shut-returns-goal {𝓁}
 unfolding Rattle.layout.specs.shut
 shut-returns known = grind (auto)
+
+-- `stop` is kept folded too: its division would slow every proof that meets a tab.
+pub stop-returns {𝓁} : stop-returns-goal {𝓁}
+unfolding Rattle.layout.specs.stop
+stop-returns known = grind (auto)
+
+pub tabbed-returns {𝓁} : tabbed-returns-goal {𝓁}
+unfolding Rattle.layout.specs.tabbed
+tabbed-returns known = grind (auto)
+
+-- `sort` is kept folded: the proofs about text only need that the code and the spec sort alike.
+pub sort-returns {𝓁} : sort-returns-goal {𝓁}
+unfolding Rattle.layout.specs.sort
+sort-returns known = grind (auto)

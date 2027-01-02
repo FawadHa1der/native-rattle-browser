@@ -256,11 +256,12 @@ def expected(node, css, face):
 # WeasyPrint counts a space before a `br` in its line's width, which browsers don't, so with it a page with a `br`
 # has no `text-align`.
 def untabbed(node):
+    """The element with more spaces that some values keep, and with tabs, which go to tab stops where they are kept."""
     if isinstance(node, str):
         if random.random() < 0.12:
-            # Nothing but spaces, which some values keep.
-            return random.choice([" ", " ", "  ", "\n", " \n", "\n ", "   "])
-        return node.replace("\t", " ")
+            # Nothing but spaces.
+            return random.choice([" ", " ", "  ", "\n", " \n", "\n ", "   ", "\t", "\t", " \t", "\t\t", "\t "])
+        return "".join("\t" if c == " " and random.random() < 0.2 else c for c in node)
     return (node[0], node[1], [untabbed(child) for child in node[2]])
 
 
@@ -316,14 +317,37 @@ def unled(node):
     return (node[0], node[1], children)
 
 
+def mixed(node):
+    """Whether spaces that may be kept come in more than one run with no character between: a tab beside a space, or
+    spaces with a tag between them.
+
+    Where such runs end a line that a break ends, in an element with `pre-wrap`, and are too long for the line,
+    Chromium lets all of them hang, and the spec counts them up to the line's width, which shows where the line is
+    set right or in the middle: see the README.
+    """
+    pieces = []
+
+    def walk(node):
+        for child in node[2]:
+            if isinstance(child, str):
+                pieces.append(child)
+            else:
+                pieces.append("<")
+                walk(child)
+                pieces.append("<")
+    walk(node)
+    return bool(re.search(r"\t[< \n]*[ \n]|[ \n][< \n]*\t|[ \t\n]<+[< ]*[ \t\n]", "".join(pieces)))
+
+
 inputs = []
 for _ in range(count):
     node = tree([0])
-    # Half of Chromium's pages set `white-space`. Those have no tabs: a tab that is kept goes to a tab stop, and the
-    # spec sets it as one space.
+    # Half of Chromium's pages set `white-space`, and have tabs, which go to tab stops where they are kept.
     spaced = chromium and random.random() < 0.5
     node = calm(unsplit(untabbed(node)), [False]) if spaced else node
     css = sheet(chromium or "<br>" not in html(node), spaced)
+    if re.search("pre-wrap", css, re.I) and mixed(node):
+        css = "".join(line + "\n" for line in css.splitlines() if "text-align" not in line)
     if re.search(r"white-space: (nowrap|pre)\b(?!-)", css, re.I):
         node = unled(node)
     inputs.append((node, css))
@@ -400,7 +424,8 @@ def fixed_pages():
     """Pages that once showed a fault in the spec, or that a wrong spec got past the generated ones."""
     css = ("div { width: 60px; line-height: 20px }\n.hid { display: none }\n.big { font-size: 32px }\n"
            ".w { white-space: normal }\n.n { white-space: nowrap }\n.p { white-space: pre }\n.l { white-space: pre-line }\n"
-           ".k { white-space: pre-wrap }\n")
+           ".k { white-space: pre-wrap }\n.wide { width: 400px }\n.nar { width: 120px }\n.sm { font-size: 8px }\n"
+           ".f12 { font-size: 12px }\n.r { text-align: right }\n")
     number = [1]
 
     def el(kind, inside):
@@ -430,6 +455,24 @@ def fixed_pages():
         ("n", [el("w", ["aaaa"]), " bbbb"]),
         ("n", [el("w", ["aaaa"]), el("n", [" bbbb"])]),
         ("w", [el("w", [el("w", ["aaaa"])]), el("n", [" bbbb"])]),
+        # A tab that is kept goes to the next stop, eight spaces apart, and past a stop that it stands on.
+        ("p wide", ["a\tb"]), ("p wide", ["abcdefgh\tb"]), ("p wide", ["a\t\tb"]), ("p wide", ["a \tb\nc\t d"]),
+        # The stops go by the block's font, not by the font of the element that the tab is in.
+        ("p wide", ["a", el("big", ["\tb"])]), ("p wide", [el("big", ["a"]), el("sm", ["\tb"])]), ("p wide sm", ["a\tb\tc"]),
+        # A stop less than half a space away is passed over, and one that is just half a space away isn't.
+        ("p wide", ["abcdefg", el("f12", ["h"]), "\tb"]), ("p wide", ["abcdefg", el("sm", ["h"]), "\tb"]),
+        # Stops are counted from the line's start, before the line is set right.
+        ("p wide r", ["a\tb"]), ("k nar r", ["abc\tb"]),
+        # Where lines wrap, a tab hangs as a space does, and a line may break after it.
+        ("k nar", ["abcdefgh\tb"]), ("k nar", ["abcdefg\tb"]), ("k nar", ["abc\tdef\tghi\tjkl"]), ("k nar", ["\t\t\tb"]),
+        ("k nar", ["abcde\tfghijk"]),
+        # What can't be broken is measured with its tabs from where it would start on this line.
+        ("w nar", ["abcdefg ", el("p", ["h\tb"])]), ("w nar", ["abc ", el("p", ["d\tb"])]), ("w nar", ["abcde ", el("p", ["f\tghij"])]),
+        ("w wide", ["a ", el("p", ["\tb"])]), ("w wide", ["a", el("p", ["\t"]), "b"]),
+        ("w nar", ["abcd ", el("p", ["e\tfg"])]), ("w nar", ["ab ", el("p", ["c\tdefg"])]), ("w nar", ["abc ", el("p", ["\tdefgh"])]),
+        ("w nar r", ["abc ", el("p", ["\tdefgh"])]), ("w nar r", ["ab ", el("p", ["c\tdefg"])]),
+        # A tab that isn't kept is a space.
+        ("w wide", ["a\tb"]), ("l wide", ["a\t\tb"]), ("n wide", ["a \t b"]),
     ]
     return [(("div", {"data-n": "1", "class": kind}, children), css) for kind, children in pages]
 
