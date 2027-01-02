@@ -369,6 +369,43 @@ pub fn length(value: &[Node]) -> Length
     read(unspace(value))
 }
 
+/// (1, thousandths) for a number with no unit that isn't negative, and (0, 0) otherwise.
+pub type Factor = (u8, u32);
+
+fn bare(c: (bool, bool, u32), tail: &[Node]) -> Factor
+    ensures { result ≡ specs.bare c tail.now }
+{
+    let Some((&n, rest)) = tail.split_first() else { return (0, 0) };
+    if c.0 {
+        return (0, 0);
+    }
+    if kind(n) == 7 && closes(rest) {
+        if c.1 && c.2 > 0 {
+            return (0, 0);
+        }
+        return (1, c.2);
+    }
+    (0, 0)
+}
+
+fn lone(value: &[Node]) -> Factor
+    ensures { result ≡ specs.lone value.now }
+{
+    let Some((&n, rest)) = value.split_first() else { return (0, 0) };
+    if kind(n) == 5 {
+        return bare(number(rest), past(rest));
+    }
+    (0, 0)
+}
+
+/// A declaration's value as a number with no unit, as `specs.factor` says. `value` is the declaration's nodes
+/// after its name's letters.
+pub fn factor(value: &[Node]) -> Factor
+    ensures { result ≡ specs.factor value.now }
+{
+    lone(unspace(value))
+}
+
 /// (kind, rgba), as `specs.color` says.
 pub type Color = (u8, u32);
 

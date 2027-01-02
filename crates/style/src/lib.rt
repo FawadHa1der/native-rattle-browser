@@ -585,6 +585,38 @@ fn sound(k: u8) -> bool
     k != 12
 }
 
+fn normal(rest: &[Node]) -> bool
+    ensures { result ≡ specs.normal rest.now }
+{
+    match rest.split_first() {
+        Some((&n, after)) => kind(n) == 2 && spelled(b"normal", after),
+        None => false,
+    }
+}
+
+fn pace(value: &[Node]) -> Length
+    ensures { result ≡ specs.pace value.now }
+{
+    let l = values::length(value);
+    if l.0 >= 2 && l.0 <= 5 {
+        if l.1 {
+            return (0, false, 0);
+        }
+        return l;
+    }
+    if l.0 >= 30 {
+        return l;
+    }
+    let f = values::factor(value);
+    if f.0 == 1 {
+        return (7, false, f.1);
+    }
+    if normal(unspace(value)) {
+        return (8, false, 0);
+    }
+    (0, false, 0)
+}
+
 fn fine(rest: &[Node]) -> bool
     ensures { result ≡ specs.fine rest.now }
 {
@@ -605,6 +637,9 @@ fn fine(rest: &[Node]) -> bool
     }
     if names(b"text-align", rest) {
         return leaning(rest) != 0;
+    }
+    if names(b"line-height", rest) {
+        return pace(past(rest)).0 != 0;
     }
     let g = group(rest);
     if g == 0 {
@@ -1504,6 +1539,143 @@ pub fn aligns(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> V
     let authors = cascade::winners(tree, links, ours.as_slice(), b"text-align");
     let agents = cascade::winners(tree, links, theirs.as_slice(), b"text-align");
     tips(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+fn near_percent(a: u32, n: u32) -> u32
+    ensures { result ≡ specs.near a n 6400000 }
+{
+    most((a as u64 * n as u64 + 3200000) / 6400000)
+}
+
+fn near_em(a: u32, n: u32) -> u32
+    ensures { result ≡ specs.near a n 1000000 }
+{
+    most((a as u64 * n as u64 + 500000) / 1000000)
+}
+
+fn stride(d: Length, font: u32, root: u32) -> Length
+    ensures { result ≡ specs.stride d font root }
+{
+    if d.0 == 8 {
+        return (7, false, 1250);
+    }
+    if d.0 == 3 {
+        return (2, false, near_percent(font, d.2));
+    }
+    if d.0 == 4 {
+        return (2, false, near_em(font, d.2));
+    }
+    if d.0 == 5 {
+        return (2, false, near_em(root, d.2));
+    }
+    d
+}
+
+fn owned(d: Length) -> bool
+    ensures { result ≡ specs.owned d }
+{
+    d.0 >= 2 && d.0 <= 8
+}
+
+fn gait(a: Length, u: Length, parent: Length, font: u32, root: u32) -> Length
+    ensures { result ≡ specs.gait a u parent font root }
+{
+    if owned(a) {
+        return stride(a, font, root);
+    }
+    if a.0 == 31 {
+        return (7, false, 1250);
+    }
+    if a.0 == 30 || a.0 == 32 {
+        return parent;
+    }
+    if owned(u) {
+        return stride(u, font, root);
+    }
+    if u.0 == 31 {
+        return (7, false, 1250);
+    }
+    parent
+}
+
+fn paced(sheet: &[Node], place: usize) -> Length
+    ensures { result ≡ specs.paced sheet.now place }
+{
+    if place == 0 {
+        return (0, false, 0);
+    }
+    pace(past(beyond(sheet, place)))
+}
+
+fn outer(out: &[Length], id: usize) -> Length
+    ensures { result ≡ specs.outer out.now id }
+{
+    if id == 0 {
+        return (7, false, 1250);
+    }
+    first_length(lengths_from(out, id - 1))
+}
+
+fn tread(ua: &[Node], author: &[Node], out: &[Length], e: Event, links: &[Link], ours: &[Best], us: &[Best], font: u32, root: u32) -> Length
+    ensures { result ≡ specs.tread ua.now author.now out.now e links.now ours.now us.now font root }
+{
+    let parent = outer(out, first_link(links).0);
+    if is_start(e) {
+        return gait(paced(author, first_best(ours).2), paced(ua, first_best(us).2), parent, font, root);
+    }
+    parent
+}
+
+fn treads(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best], fonts: &[u32], root: u32) -> Vec<Length>
+    ensures { result ≡ specs.treads ua.now author.now [] tree.now links.now authors.now agents.now fonts.now root }
+{
+    let mut out: Vec<Length> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    let mut faces = fonts;
+    while let Some((&e, rest)) = left.split_first() {
+        let l = tread(ua, author, out.as_slice(), e, joins, ours, theirs, first_number(faces), root);
+        out.push(l);
+        faces = numbers_from(faces, 1);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+fn lead(l: Length, font: u32) -> u32
+    ensures { result ≡ specs.lead l font }
+{
+    if l.0 == 7 { ems(font, l.2) } else { l.2 }
+}
+
+fn led(all: &[Length], fonts: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.led all.now fonts.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut faces = fonts;
+    for &l in all {
+        out.push(lead(l, first_number(faces)));
+        faces = numbers_from(faces, 1);
+    }
+    out
+}
+
+/// For each event of a tree, the `line-height`, in 64ths of a pixel, of the element that starts there or that the
+/// event is inside, as `specs.leads` says. `fonts` are the tree's font sizes from `fonts`.
+pub fn leads(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.leads tree.now links.now ua.now author.now fonts.now }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"line-height");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"line-height");
+    let computed = treads(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice(), fonts, base(tree, fonts));
+    led(computed.as_slice(), fonts)
 }
 
 /// What layout needs of an element: (display, width, height, margin, padding, border, limits).

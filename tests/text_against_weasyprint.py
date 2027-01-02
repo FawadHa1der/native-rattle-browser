@@ -20,6 +20,8 @@ its own, which CSS 2.1, section 9.4.2, says has no height.
 The sheets also set `text-align` to `left`, `right`, `center`, `start` and `end`, to the keywords that every
 property takes and to values that it doesn't take, on blocks and on their ancestors, from which it is inherited.
 
+Run against Chromium, the sheets set `line-height` too: see text_against_chromium.py.
+
 Run as text_against_chromium.py, the other side is Chromium with the same font: see that file.
 """
 import base64, json, pathlib, random, re, subprocess, sys, tempfile
@@ -82,6 +84,11 @@ def tree(counter, depth=0, inline=False):
             children.append(words())
         elif kind < 0.75 and depth < 4:
             children.append(tree(counter, depth + 1, True))
+            if children[:-1] and isinstance(children[-2], str) and children[-2].strip() and random.random() < 0.4:
+                # A word right before an element that starts with a space: the element starts on the word's line
+                # even when its own first word goes to the next.
+                children[-2] = children[-2].rstrip()
+                children[-1][2].insert(0, " ")
         elif kind < 0.93 and depth < 3 and not inline:
             children.append(tree(counter, depth + 1))
         elif not inline:
@@ -124,6 +131,22 @@ def sheet():
         value = random.choice(["right", "right", "center", "center", "left", "start", "end", "inherit", "initial", "unset", "bogus", "RIGHT",
                                "center !important"])
         out += f"{selector} {{ text-align: {value if chromium else value.replace('unset', 'inherit')} }}\n"
+    for _ in range(random.randint(0, 3) if chromium else 0):
+        # Line heights are for Chromium only: it sets the space above a line's text in whole pixels, and WeasyPrint
+        # doesn't. The numbers are ones that a floating-point number holds exactly, or whose lines are nowhere near a
+        # whole pixel at these font sizes, since Chromium multiplies in floating point.
+        selector = random.choice(["div", "div", ".x", ".y", ".z", "div div", "div > div", "span", "span", "b", "span b", "div > span", "div + div"])
+        value = random.choice(["normal", "1", "1.5", "1.5", "2", "2", "0.5", "1.25", "0.75", "3", "1.33", "1.19", "1.07", "1.21", "1.41", "0.93",
+                               "20px", "30px", "30px", "17px", "10px", "23.5px", "50px", "150%", "110%", "80%", "200%", "1.5em", "1.07em", "2rem",
+                               "12pt", "inherit", "initial", "unset", "bogus", "-1", "-5px", "auto", "none", "0", "1.5 !important", "NORMAL",
+                               "40px !important"])
+        out += f"{selector} {{ line-height: {value} }}\n"
+    if chromium and random.random() < 0.4:
+        # A line height, and another that takes its place, goes back to it or is no line height at all.
+        selector = random.choice(["div", "span", "div div", ".x", "b"])
+        out += f"{selector} {{ line-height: {random.choice(['2', '30px', '150%', '1.5em', '0.75', '2.5em'])} }}\n"
+        out += (f"{random.choice([selector, selector, selector + ' span', selector + ' b', 'div div', 'span'])} "
+                f"{{ line-height: {random.choice(['bogus', '-1', '-5px', 'auto', 'initial', 'initial', 'inherit', 'unset', '1.5em', '2em', 'normal', '0.5em'])} }}\n")
     if random.random() < 0.3:
         # An alignment for every block, and inner blocks that take their parent's or go back to the start.
         out += f"div {{ text-align: {random.choice(['right', 'center', 'end'])} }}\n"
@@ -254,7 +277,7 @@ from Spec.Nodes use Node
 from Spec.Dom use links
 from Spec.Css use tokenize as pieces
 from Spec.Sheet use parse
-from Spec.Style use boxes, fonts
+from Spec.Style use boxes, fonts, leads
 from Spec.Layout use layout, Rect
 
 agent : List Node
@@ -267,7 +290,8 @@ listed (r ∷ rest) = r.0 ∷ r.1 ∷ r.2 ∷ r.3 ∷ r.4 ∷ listed rest
 
 case : List Event → List ℕ → List ℕ
 case tree css =
-  listed (layout ({VIEW * 64}, 38400) tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css))))
+  listed (layout ({VIEW * 64}, 38400) tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css)))
+    (leads tree (links tree) agent (parse (pieces css)) (fonts tree (links tree) agent (parse (pieces css)))))
 
 pub cases : List (List ℕ)
 cases = [ {", ".join(terms)} ]
@@ -301,7 +325,8 @@ for index, ((node, css), (ids, events), printed, (blocks, places)) in enumerate(
              # The top of an empty block whose margins collapse through it isn't compared: see layout_against_chromium.py.
              and all(abs(a - b) <= slack for key in blocks for index, (a, b) in enumerate(zip(found_blocks[key], blocks[key]))
                      if index != 1 or blocks[key][3] != 0 or not chromium)
-             and all(a[0] == b[0] and abs(a[1] - b[1]) <= slack and abs(a[2] - b[2]) <= slack for a, b in zip(found_places, places)))
+             # With a small line height, a character's cell starts above its line. The spec keeps it on the page.
+             and all(a[0] == b[0] and abs(a[1] - b[1]) <= slack and abs(a[2] - max(b[2], 0)) <= slack for a, b in zip(found_places, places)))
     set_ += len(places)
     lines |= {(index, place[2]) for place in places}
     if not alike:

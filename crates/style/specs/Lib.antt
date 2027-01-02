@@ -69,7 +69,7 @@ from Rattle.tokenizer.types use StartTag, Event
 from Rattle.selector.specs use Link
 from Rattle.cascade.specs use winners, Best
 from Rattle.shorthand.specs use expand
-from Rattle.values.specs use color as tint, length as measure, Length
+from Rattle.values.specs use color as tint, factor, length as measure, Length
 from Rattle.sheet.types use
     Rule, Tok, Block, Decl, Letter, Important, DeclEnd, RuleEnd, Dropped, AtRule, AtBlock, AtDone, Node
 
@@ -592,6 +592,28 @@ leaned (n ∷ rest) = cond (eqb (kind n) 2) (lean_word rest) 0
 abbrev pub leaning : List Node → ℕ
 leaning rest = leaned (unspace (past rest))
 
+abbrev pub normal_word : List ℕ
+normal_word = (110 ∷ 111 ∷ 114 ∷ 109 ∷ 97 ∷ 108 ∷ [])
+
+abbrev pub line_height_word : List ℕ
+line_height_word = (108 ∷ 105 ∷ 110 ∷ 101 ∷ 45 ∷ 104 ∷ 101 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub normal : List Node → Bool
+normal [] = false
+normal (n ∷ rest) = cond (eqb (kind n) 2) (spelled normal_word rest) false
+
+-- A `line-height` from the nodes after the property's name, as a length whose kind says
+-- what it is: 2 a length in 64ths of a pixel, 3 a percentage, 4 and 5 lengths in em and rem,
+-- 7 a number, in thousandths, 8 `normal`, 30 to 34 the keywords that every property takes,
+-- and 0 for anything else, such as a negative length.
+abbrev pub pace : List Node → Length
+pace value =
+  cond (cond (leb 2 (measure value).0) (leb (measure value).0 5) false)
+    (cond (measure value).1 (0, false, 0) (measure value))
+    (cond (leb 30 (measure value).0) (measure value)
+      (cond (eqb (factor value).0 1) (7, false, (factor value).1)
+        (cond (normal (unspace value)) (8, false, 0) (0, false, 0))))
+
 -- Whether a keyword is one that `border-style` takes.
 abbrev pub sound : ℕ → Bool
 sound k = cond (eqb k 0) false (cond (eqb k 11) false (cond (eqb k 12) false true))
@@ -606,9 +628,10 @@ fine rest =
     (cond (styles rest) (sound (lined rest))
     (cond (names box_sizing_word rest) (leb 11 (lined rest))
     (cond (names text_align_word rest) (cond (eqb (leaning rest) 0) false true)
+    (cond (names line_height_word rest) (cond (eqb (pace (past rest)).0 0) false true)
       (cond (eqb (group rest) 0) true
         (cond (eqb (group rest) 5) (cond (eqb (value rest) 1) true (allowed 3 (measure (past rest))))
-          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest)))))))))))
+          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest))))))))))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
 dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
@@ -840,6 +863,77 @@ abbrev pub sizes : List Event → List Link → List Node → List Node → List
 sizes tree links ua author fonts which =
   sized which (ready ua) (ready author) [] tree links
     (winners tree links (ready author) (name_of which)) (winners tree links (ready ua) (name_of which)) fonts (base tree fonts)
+
+-- `a` times `n` of `unit` parts, to the nearest whole, a half upward.
+abbrev pub near : ℕ → ℕ → ℕ → ℕ
+near a n unit = most ((a * n + unit / 2) / unit)
+
+-- A `line-height` that a declaration gives, as it is computed for an element with a font
+-- size, in 64000ths of a pixel: a number stays a number, in thousandths, and everything
+-- else becomes a length in 64ths of a pixel. A percentage and a length in em go by the
+-- element's font size, and a length in rem by the root's. `normal` is the number 1.25,
+-- which is what the engine's one font asks.
+abbrev pub stride : Length → ℕ → ℕ → Length
+stride d font root =
+  cond (eqb d.0 8) (7, false, 1250)
+    (cond (eqb d.0 3) (2, false, near font d.2 6400000)
+      (cond (eqb d.0 4) (2, false, near font d.2 1000000)
+        (cond (eqb d.0 5) (2, false, near root d.2 1000000) d)))
+
+-- Whether a `line-height` is a value of its own, not a keyword that every property takes.
+abbrev pub owned : Length → Bool
+owned d = cond (leb 2 d.0) (leb d.0 8) false
+
+-- An element's computed `line-height`, from the author's declaration `a`, the user agent's
+-- `u` and the parent's computed one. The property is inherited, so with no declaration,
+-- and for `inherit` and `unset`, the parent's stands: a number as the number, which then
+-- goes by this element's font size, and a length as the length. `initial` is `normal`.
+abbrev pub gait : Length → Length → Length → ℕ → ℕ → Length
+gait a u parent font root =
+  cond (owned a) (stride a font root)
+    (cond (eqb a.0 31) (7, false, 1250)
+      (cond (cond (eqb a.0 30) true (eqb a.0 32)) parent
+        (cond (owned u) (stride u font root) (cond (eqb u.0 31) (7, false, 1250) parent))))
+
+-- The `line-height` of the declaration at a place, or none for no place.
+abbrev pub paced : List Node → ℕ → Length
+paced sheet place = cond (eqb place 0) (0, false, 0) (pace (past (drop place sheet)))
+
+-- The computed `line-height` of the element with an id, or `normal` for none.
+abbrev pub outer : List Length → ℕ → Length
+outer out id = cond (eqb id 0) (7, false, 1250) (first_length (drop (id - 1) out))
+
+-- An event's computed `line-height`: its element's, or that of the element it is inside.
+abbrev pub tread : List Node → List Node → List Length → Event → List Link → List Best → List Best → ℕ → ℕ → Length
+tread ua author out e links ours us font root =
+  cond (is_start e)
+    (gait (paced author (first_best ours).2) (paced ua (first_best us).2) (outer out (first_link links).0) font root)
+    (outer out (first_link links).0)
+
+abbrev pub treads : List Node → List Node → List Length → List Event → List Link → List Best → List Best → List ℕ → ℕ → List Length
+treads ua author out [] links ours us fonts root = []
+treads ua author out (e ∷ rest) links ours us fonts root =
+  tread ua author out e links ours us (first_number fonts) root
+    ∷ treads ua author (out ++ (tread ua author out e links ours us (first_number fonts) root ∷ [])) rest
+        (drop 1 links) (drop 1 ours) (drop 1 us) (drop 1 fonts) root
+
+-- A computed `line-height` as a height in 64ths of a pixel, for a font size: a number is
+-- that many times the font size, cut to a 64th.
+abbrev pub lead : Length → ℕ → ℕ
+lead l font = cond (eqb l.0 7) (ems font l.2) l.2
+
+abbrev pub led : List Length → List ℕ → List ℕ
+led [] fonts = []
+led (l ∷ rest) fonts = lead l (first_number fonts) ∷ led rest (drop 1 fonts)
+
+-- For each event of a tree, the `line-height`, in 64ths of a pixel, of the element that
+-- starts there or that the event is inside. `fonts` are the tree's font sizes, as `fonts`
+-- gives them.
+abbrev pub leads : List Event → List Link → List Node → List Node → List ℕ → List ℕ
+leads tree links ua author fonts =
+  led (treads (ready ua) (ready author) [] tree links
+        (winners tree links (ready author) line_height_word) (winners tree links (ready ua) line_height_word) fonts (base tree fonts))
+      fonts
 
 -- The name of a side's `border-style`: 1 top, 2 right, 3 bottom, 4 left. And 5 is
 -- `box-sizing`, whose keyword goes the same way.

@@ -12,6 +12,8 @@
 -- em and rem, which stay as they are, for a font size to settle. A number without a unit is a
 -- length only when it is zero.
 --
+-- `factor` reads a number with no unit, as `line-height` takes one.
+--
 -- What isn't here: numbers with an exponent, the units that go by a font or the viewport,
 -- such as ex, ch, vw and vh, and functions such as `calc()`. All of these give 0, not a length.
 
@@ -262,6 +264,25 @@ read (n ∷ rest) =
 -- A declaration's value as a length.
 abbrev pub length : List Node → Length
 length value = read (unspace value)
+
+-- A number with no unit that isn't negative, as (1, thousandths), or (0, 0): what
+-- `line-height` takes as a factor of the font size. `-0` is zero.
+abbrev pub Factor : Type 0
+Factor = ℕ × ℕ
+
+abbrev pub bare : Count → List Node → Factor
+bare c [] = (0, 0)
+bare c (n ∷ rest) =
+  cond c.0 (0, 0)
+    (cond (cond (eqb (kind n) 7) (closes rest) false) (cond (cond c.1 (ltb 0 c.2) false) (0, 0) (1, c.2)) (0, 0))
+
+abbrev pub lone : List Node → Factor
+lone [] = (0, 0)
+lone (n ∷ rest) = cond (eqb (kind n) 5) (bare (number rest) (past rest)) (0, 0)
+
+-- A declaration's value as a factor.
+abbrev pub factor : List Node → Factor
+factor value = lone (unspace value)
 
 abbrev pub Color : Type 0
 Color = ℕ × ℕ

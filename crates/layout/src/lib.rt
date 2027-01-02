@@ -212,7 +212,10 @@ fn blockish(d: u8) -> bool
 
 /// Where the page goes on, as `specs.Pen` says: (y, width taken, the space that waits, a word goes on, the margin
 /// that waits, the line's largest font size, a line is open).
-pub type Pen = (u32, u32, u32, bool, u32, u32, bool);
+/// How far a part of a line reaches above its baseline, and 2000000000 more than how far below, in 64ths of a pixel.
+pub type Rise = (u32, u32);
+
+pub type Pen = (u32, u32, u32, bool, u32, Rise, bool);
 
 /// The width of a character, in 64ths of a pixel, for a font size in 64000ths.
 pub fn advance(size: u32) -> u32
@@ -351,22 +354,67 @@ fn size_of(all: &[u32], id: usize) -> u32
     first_size(sizes_from(all, id - 1))
 }
 
-fn chain(all: &[u32], p: Frame) -> u32
-    ensures { result ≡ specs.chain all.now p }
+fn lead_of(all: &[u32], id: usize) -> u32
+    ensures { result ≡ specs.lead_of all.now id }
 {
-    if boxless(p) { p.7 } else { size_of(all, p.1) }
+    if id == 0 {
+        return 1280;
+    }
+    first_size(sizes_from(all, id - 1))
 }
 
-fn joins(pen: Pen, lift: u32) -> Pen
+fn ascent(size: u32) -> u32
+    ensures { result ≡ specs.ascent size }
+{
+    size / 1000
+}
+
+fn lifted(size: u32, lead: u32) -> u32
+    ensures { result ≡ specs.lifted size lead }
+{
+    let own = line(size);
+    if own <= lead {
+        return plus(ascent(size), cap((lead - own) as u64 / 128 * 64));
+    }
+    minus(ascent(size), cap(((own - lead) as u64 + 127) / 128 * 64))
+}
+
+fn rise(size: u32, lead: u32) -> Rise
+    ensures { result ≡ specs.rise size lead }
+{
+    let l = less(lead, 1000000000);
+    let above = lifted(size, l);
+    (above, minus(plus(2000000000, l), above))
+}
+
+fn both(a: Rise, b: Rise) -> Rise
+    ensures { result ≡ specs.both a b }
+{
+    (most(a.0, b.0), most(a.1, b.1))
+}
+
+fn deep(r: Rise) -> u32
+    ensures { result ≡ specs.deep r }
+{
+    minus(plus(r.0, r.1), 2000000000)
+}
+
+fn chain(all: &[u32], tall: &[u32], p: Frame) -> Rise
+    ensures { result ≡ specs.chain all.now tall.now p }
+{
+    if boxless(p) { (p.7, p.8) } else { rise(size_of(all, p.1), lead_of(tall, p.1)) }
+}
+
+fn joins(pen: Pen, lift: Rise) -> Pen
     ensures { result ≡ specs.joins pen lift }
 {
     if pen.6 && pen.2 == 0 {
-        return (pen.0, pen.1, pen.2, pen.3, pen.4, most(pen.5, lift), pen.6);
+        return (pen.0, pen.1, pen.2, pen.3, pen.4, both(pen.5, lift), pen.6);
     }
     pen
 }
 
-fn opened(id: usize, b: Box, p: Frame, pen: Pen, lift: u32) -> (Frame, Pen)
+fn opened(id: usize, b: Box, p: Frame, pen: Pen, lift: Rise) -> (Frame, Pen)
     ensures { result ≡ specs.opened id b p pen lift }
 {
     if p.0 == 3 || b.0 == 1 {
@@ -384,7 +432,7 @@ fn opened(id: usize, b: Box, p: Frame, pen: Pen, lift: u32) -> (Frame, Pen)
     }
     let sort: u8 = if waiting(p) { 5 } else { 2 };
     let known: u8 = if definite(p) { 1 } else { 0 };
-    ((sort, p.1, p.2, p.3, plus(inl(p), 1), 0, (known, extent(p), 4000000000, p.6.3), lift, 0, 0, 0, 0), joins(pen, lift))
+    ((sort, p.1, p.2, p.3, plus(inl(p), 1), 0, (known, extent(p), 4000000000, p.6.3), lift.0, lift.1, 0, 0, 0), joins(pen, lift))
 }
 
 fn settle(f: Frame, t: u32) -> Frame
@@ -628,14 +676,14 @@ fn shift(p: Frame, pen: Pen) -> u32
 fn shut(p: Frame, pen: Pen) -> Tell
     ensures { result ≡ specs.shut p pen }
 {
-    if pen.6 { (bump(pen.5), shift(p, pen)) } else { (0, 0) }
+    if pen.6 { (bump(pen.5.0), shift(p, pen)) } else { (0, 0) }
 }
 
 fn flush(pen: Pen) -> Pen
     ensures { result ≡ specs.flush pen }
 {
-    let y = if pen.6 { plus(pen.0, line(pen.5)) } else { pen.0 };
-    (y, 0, 0, false, pen.4, 0, false)
+    let y = if pen.6 { plus(pen.0, deep(pen.5)) } else { pen.0 };
+    (y, 0, 0, false, pen.4, (0, 0), false)
 }
 
 fn wraps(pen: Pen, w: u32, width: u32) -> bool
@@ -660,7 +708,7 @@ fn ready(pen: Pen, w: u32, width: u32) -> Pen
         return pen;
     }
     if wraps(pen, w, width) {
-        return (plus(pen.0, line(pen.5)), 0, 0, false, 0, 0, false);
+        return (plus(pen.0, deep(pen.5)), 0, 0, false, 0, (0, 0), false);
     }
     if pen.2 > 0 {
         return (pen.0, plus(pen.1, pen.2), 0, false, 0, pen.5, pen.6);
@@ -668,11 +716,11 @@ fn ready(pen: Pen, w: u32, width: u32) -> Pen
     pen
 }
 
-fn put(p: Frame, pen: Pen, w: u32, size: u32, strut: u32) -> (Pen, Rect)
-    ensures { result ≡ specs.put p pen w size strut }
+fn put(p: Frame, pen: Pen, w: u32, size: u32, own: Rise, strut: Rise) -> (Pen, Rect)
+    ensures { result ≡ specs.put p pen w size own strut }
 {
     let at = ready(based(pen), w, p.3);
-    let tall = most(most(at.5, strut), size);
+    let tall = both(both(at.5, strut), own);
     ((at.0, plus(at.1, wide(size)), 0, true, 0, tall, true), (0, plus(p.2, at.1 / 1000), at.0, advance(size), line(size)))
 }
 
@@ -694,8 +742,8 @@ fn word(p: Frame, pen: Pen, size: u32, rest: &[Event], boxes: &[Box], fonts: &[u
     plus(wide(size), reach(rest, boxes, fonts, inl(p)))
 }
 
-fn write(p: Frame, pen: Pen, c: u32, rest: &[Event], boxes: &[Box], fonts: &[u32], size: u32, strut: u32) -> (((Pen, Rect), bool), Tell)
-    ensures { result ≡ specs.write p pen c rest.now boxes.now fonts.now size strut }
+fn write(p: Frame, pen: Pen, c: u32, rest: &[Event], boxes: &[Box], fonts: &[u32], size: u32, own: Rise, strut: Rise) -> (((Pen, Rect), bool), Tell)
+    ensures { result ≡ specs.write p pen c rest.now boxes.now fonts.now size own strut }
 {
     if p.0 == 3 {
         return (((pen, (0, 0, 0, 0, 0)), false), (0, 0));
@@ -705,7 +753,7 @@ fn write(p: Frame, pen: Pen, c: u32, rest: &[Event], boxes: &[Box], fonts: &[u32
         return ((((pen.0, pen.1, gap, false, pen.4, pen.5, pen.6), (0, 0, 0, 0, 0)), false), (0, 0));
     }
     let w = word(p, pen, size, rest, boxes, fonts);
-    ((put(p, pen, w, size, strut), true), turned(p, pen, w))
+    ((put(p, pen, w, size, own, strut), true), turned(p, pen, w))
 }
 
 fn before(p: Frame, b: Box, pen: Pen) -> Pen
@@ -762,15 +810,15 @@ fn char(e: Event) -> u32
     }
 }
 
-fn step(view: View, id: usize, e: Event, b: Box, rest: &[Event], boxes: &[Box], fonts: &[u32], size: u32, all: &[u32], stack: &mut Vec<Frame>, pen: Pen) -> (Pen, Rect, Tell)
-    ensures pen { result.0 ≡ (specs.step view id e b rest.now boxes.now fonts.now size all.now stack.old pen).0.1 }
-    ensures rect { result.1 ≡ (specs.step view id e b rest.now boxes.now fonts.now size all.now stack.old pen).1.0 }
-    ensures told { result.2 ≡ (specs.step view id e b rest.now boxes.now fonts.now size all.now stack.old pen).1.1 }
-    ensures stack { stack.new ≡ (specs.step view id e b rest.now boxes.now fonts.now size all.now stack.old pen).0.0 }
+fn step(view: View, id: usize, e: Event, b: Box, rest: &[Event], boxes: &[Box], fonts: &[u32], size: u32, lead: u32, all: &[u32], tall: &[u32], stack: &mut Vec<Frame>, pen: Pen) -> (Pen, Rect, Tell)
+    ensures pen { result.0 ≡ (specs.step view id e b rest.now boxes.now fonts.now size lead all.now tall.now stack.old pen).0.1 }
+    ensures rect { result.1 ≡ (specs.step view id e b rest.now boxes.now fonts.now size lead all.now tall.now stack.old pen).1.0 }
+    ensures told { result.2 ≡ (specs.step view id e b rest.now boxes.now fonts.now size lead all.now tall.now stack.old pen).1.1 }
+    ensures stack { stack.new ≡ (specs.step view id e b rest.now boxes.now fonts.now size lead all.now tall.now stack.old pen).0.0 }
 {
     let p = parent(stack.as_slice(), view);
     if is_start(e) {
-        let o = opened(id, b, p, before(p, b, pen), most(chain(all, p), size));
+        let o = opened(id, b, p, before(p, b, pen), both(chain(all, tall, p), rise(size, lead)));
         stack.push(o.0);
         return (o.1, (0, 0, 0, 0, 0), ends(p, b, pen));
     }
@@ -782,32 +830,34 @@ fn step(view: View, id: usize, e: Event, b: Box, rest: &[Event], boxes: &[Box], 
         return (c.0.1, c.0.0, ended(p, pen));
     }
     if is_text(e) {
-        let w = write(p, pen, char(e), rest, boxes, fonts, size, chain(all, p));
+        let w = write(p, pen, char(e), rest, boxes, fonts, size, rise(size, lead), chain(all, tall, p));
         relay(stack, view, w.0.1, plus(pen.0, pen.4));
         return (w.0.0.0, w.0.0.1, w.1);
     }
     (pen, (0, 0, 0, 0, 0), (0, 0))
 }
 
-fn flow(width: u32, height: u32, tree: &[Event], boxes: &[Box], fonts: &[u32]) -> Vec<(Rect, Tell)>
-    ensures { result ≡ specs.flow width height tree.now boxes.now fonts.now }
+fn flow(width: u32, height: u32, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &[u32]) -> Vec<(Rect, Tell)>
+    ensures { result ≡ specs.flow width height tree.now boxes.now fonts.now leads.now }
 {
     let mut out: Vec<(Rect, Tell)> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
-    let mut pen: Pen = (0, 0, 0, false, 0, 0, false);
+    let mut pen: Pen = (0, 0, 0, false, 0, (0, 0), false);
     let mut id: usize = 0;
     let mut left = tree;
     let mut styles = boxes;
     let mut sizes = fonts;
+    let mut heights = leads;
     while let Some((&e, rest)) = left.split_first() {
         id += 1;
         let next = later(styles);
         let smaller = sizes_from(sizes, 1);
-        let moved = step((width, height), id, e, first_box(styles), rest, next, smaller, first_size(sizes), fonts, &mut stack, pen);
+        let moved = step((width, height), id, e, first_box(styles), rest, next, smaller, first_size(sizes), first_size(heights), fonts, leads, &mut stack, pen);
         pen = moved.0;
         out.push((moved.1, moved.2));
         styles = next;
         sizes = smaller;
+        heights = sizes_from(heights, 1);
         left = rest;
     }
     out.push(((0, 0, 0, 0, 0), shut(parent(stack.as_slice(), (width, height)), pen)));
@@ -831,7 +881,7 @@ fn raised(r: Rect, told: Tell, size: u32) -> Rect
     ensures { result ≡ specs.raised r told size }
 {
     if r.0 == 0 && r.3 > 0 {
-        return (r.0, plus(r.1, told.1), plus(r.2, minus(told.0, size) / 1000), r.3, r.4);
+        return (r.0, plus(r.1, told.1), minus(plus(r.2, told.0), ascent(size)), r.3, r.4);
     }
     r
 }
@@ -853,12 +903,12 @@ fn align(all: &[(Rect, Tell)], fonts: &[u32]) -> Vec<Rect>
 /// For each event of a tree, the rectangle of the block that ends there, the cell of the
 /// character that is set there, or zeros.
 ///
-/// `view` is the viewport's width and height in 64ths of a pixel, `boxes` are the tree's, from `style::boxes`, and `fonts`
-/// its font sizes, from `style::fonts`.
-pub fn layout(view: View, tree: &[Event], boxes: &[Box], fonts: &[u32]) -> Vec<Rect>
-    ensures { result ≡ specs.layout view tree.now boxes.now fonts.now }
+/// `view` is the viewport's width and height in 64ths of a pixel, `boxes` are the tree's, from `style::boxes`, `fonts`
+/// its font sizes, from `style::fonts`, and `leads` its line heights, from `style::leads`.
+pub fn layout(view: View, tree: &[Event], boxes: &[Box], fonts: &[u32], leads: &[u32]) -> Vec<Rect>
+    ensures { result ≡ specs.layout view tree.now boxes.now fonts.now leads.now }
 {
-    let flowed = flow(view.0, view.1, tree, boxes, fonts);
+    let flowed = flow(view.0, view.1, tree, boxes, fonts, leads);
     let mut out = align(flowed.as_slice(), fonts);
     out.truncate(tree.len());
     out
@@ -880,7 +930,8 @@ fn centers_a_block() {
     let author = sheet::parse(css::tokenize(&AUTHOR).as_slice());
     let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
     let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
-    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice());
     // The div starts at event 0 and ends at 9, and the p starts at 5 and ends at 8.
     assert!(rects.len() == 10);
     assert!(rects[9].0 == 1 && rects[9].1 == 1600 && rects[9].2 == 0 && rects[9].3 == 3200 && rects[9].4 == 192);
@@ -897,7 +948,8 @@ fn breaks_a_line_at_a_space() {
     let author = sheet::parse(css::tokenize(&[]).as_slice());
     let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
     let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
-    let rects = layout((1536, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let rects = layout((1536, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice());
     // The text is events 5 to 9 and the div ends at 10.
     assert!(rects.len() == 11);
     assert!(rects[5].0 == 0 && rects[5].1 == 0 && rects[5].2 == 0 && rects[5].3 == 768 && rects[5].4 == 1280);
@@ -917,10 +969,30 @@ fn moves_a_line_right() {
     let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 116, 101, 120, 116, 45, 97, 108, 105, 103, 110, 58, 114, 105, 103, 104, 116, 125]).as_slice());
     let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
     let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
-    let rects = layout((3072, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let rects = layout((3072, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice());
     // The text is events 5 to 9 and the div ends at 10.
     assert!(rects.len() == 11);
     assert!(rects[5].1 == 1536 && rects[5].2 == 0 && rects[6].1 == 2304 && rects[6].2 == 0);
     assert!(rects[8].1 == 1536 && rects[8].2 == 1280 && rects[9].1 == 2304 && rects[9].2 == 1280);
     assert!(rects[10].0 == 1 && rects[10].1 == 0 && rects[10].3 == 3072 && rects[10].4 == 2560);
+}
+
+#[test]
+#[partial]
+fn makes_a_line_higher() {
+    // `<div>ab</div>` with `div{line-height:40px}`: the line is 40px high, and the text, which is 20px high, is in its middle.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 97, 98, 60, 47, 100, 105, 118, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&UA).as_slice());
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 108, 105, 110, 101, 45, 104, 101, 105, 103, 104, 116, 58, 52, 48, 112, 120, 125]).as_slice());
+    let boxes = style::boxes(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let fonts = style::fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    let leads = style::leads(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice(), fonts.as_slice());
+    let rects = layout((6400, 6400), tree.as_slice(), boxes.as_slice(), fonts.as_slice(), leads.as_slice());
+    // The text is events 5 and 6 and the div ends at 7.
+    assert!(rects.len() == 8);
+    assert!(leads[5] == 2560 && leads[0] == 2560);
+    assert!(rects[5].1 == 0 && rects[5].2 == 640 && rects[5].4 == 1280 && rects[6].1 == 768 && rects[6].2 == 640);
+    assert!(rects[7].0 == 1 && rects[7].2 == 0 && rects[7].4 == 2560);
 }

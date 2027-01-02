@@ -18,8 +18,8 @@ reach = record {
 abbrev pub flow {𝓁} : flow-given {𝓁, _}
 flow = record {
   loop-left = λ now.
-    (now.out ++ run (now.args.width, now.args.height) now.id now.stack now.pen now.left.now now.styles.now now.sizes.now now.args.fonts.now
-      ≡ flowed now.args.width now.args.height now.args.tree.now now.args.boxes.now now.args.fonts.now)
+    (now.out ++ run (now.args.width, now.args.height) now.id now.stack now.pen now.left.now now.styles.now now.sizes.now now.heights.now now.args.fonts.now now.args.leads.now
+      ≡ flowed now.args.width now.args.height now.args.tree.now now.args.boxes.now now.args.fonts.now now.args.leads.now)
     × (now.id + length now.left.now ≡ length now.args.tree.now);
   loop-left-measure = λ now. length now.left;
 }
