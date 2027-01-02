@@ -478,28 +478,28 @@ fn font_word(rest: &[Node]) -> Pitch
     ensures { result ≡ specs.font_word rest.now }
 {
     if spelled(b"xx-small", rest) {
-        return (1, 576000);
+        return (6, 1);
     }
     if spelled(b"x-small", rest) {
-        return (1, 640000);
+        return (6, 2);
     }
     if spelled(b"small", rest) {
-        return (1, 832000);
+        return (6, 3);
     }
     if spelled(b"medium", rest) {
-        return (1, 1024000);
+        return (6, 4);
     }
     if spelled(b"large", rest) {
-        return (1, 1152000);
+        return (6, 5);
     }
     if spelled(b"x-large", rest) {
-        return (1, 1536000);
+        return (6, 6);
     }
     if spelled(b"xx-large", rest) {
-        return (1, 2048000);
+        return (6, 7);
     }
     if spelled(b"xxx-large", rest) {
-        return (1, 3072000);
+        return (6, 8);
     }
     if spelled(b"smaller", rest) {
         return (18, 0);
@@ -673,6 +673,189 @@ fn pace(value: &[Node]) -> Length
     (0, false, 0)
 }
 
+fn pfkind(p: Piece) -> u8
+    ensures { result ≡ specs.pfkind p }
+{
+    match p {
+        Piece::Space => 1,
+        Piece::Name => 2,
+        Piece::Char(_) => 3,
+        Piece::IdentEnd => 4,
+        Piece::Str => 5,
+        Piece::StrEnd => 6,
+        Piece::Comma => 7,
+        _ => 0,
+    }
+}
+
+fn fkind(n: Node) -> u8
+    ensures { result ≡ specs.fkind n }
+{
+    match n {
+        Node::Tok(p) => pfkind(p),
+        Node::Letter(_) => 9,
+        Node::Important => 10,
+        Node::DeclEnd => 11,
+        Node::Decl => 13,
+        _ => 12,
+    }
+}
+
+fn stops(rest: &[Node]) -> bool
+    ensures { result ≡ specs.stops rest.now }
+{
+    for &n in rest {
+        if fkind(n) != 1 {
+            return fkind(n) == 7 || fkind(n) == 10 || fkind(n) == 11;
+        }
+    }
+    true
+}
+
+fn halted(rest: &[Node]) -> bool
+    ensures { result ≡ specs.halted rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 4 {
+                return stops(others);
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+fn alone(word: &[u8], rest: &[Node]) -> bool
+    ensures { result ≡ specs.alone word.now rest.now }
+{
+    let mut word = word;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&w, letters)) = word.split_first() else { return halted(left) };
+        let Some((&n, others)) = left.split_first() else { return false };
+        if kind(n) != 3 {
+            return false;
+        }
+        if lower(char(n)) != w as u32 {
+            return false;
+        }
+        word = letters;
+        left = others;
+    }
+}
+
+fn reserved(rest: &[Node]) -> bool
+    ensures { result ≡ specs.reserved rest.now }
+{
+    if alone(b"inherit", rest) {
+        return true;
+    }
+    if alone(b"initial", rest) {
+        return true;
+    }
+    if alone(b"unset", rest) {
+        return true;
+    }
+    if alone(b"revert", rest) {
+        return true;
+    }
+    if alone(b"revert-layer", rest) {
+        return true;
+    }
+    alone(b"default", rest)
+}
+
+fn turn(s: u8, k: u8, bad: bool) -> u8
+    ensures { result ≡ specs.turn s k bad }
+{
+    if s == 0 {
+        if k == 1 {
+            return 0;
+        }
+        if k == 2 {
+            return if bad { 9 } else { 1 };
+        }
+        return if k == 5 { 3 } else { 9 };
+    }
+    if s == 1 {
+        if k == 3 {
+            return 1;
+        }
+        return if k == 4 { 2 } else { 9 };
+    }
+    if s == 2 {
+        if k == 1 {
+            return 2;
+        }
+        if k == 2 {
+            return 1;
+        }
+        return if k == 7 { 0 } else { 9 };
+    }
+    if s == 3 {
+        return if k == 6 { 4 } else { 3 };
+    }
+    if k == 1 {
+        return 4;
+    }
+    if k == 7 { 0 } else { 9 }
+}
+
+fn done(s: u8) -> bool
+    ensures { result ≡ specs.done s }
+{
+    s == 2 || s == 4
+}
+
+fn listed(rest: &[Node]) -> bool
+    ensures { result ≡ specs.listed 0 rest.now }
+{
+    let mut s: u8 = 0;
+    let mut left = rest;
+    'scan: loop {
+        let Some((&n, others)) = left.split_first() else { return done(s) };
+        let k = fkind(n);
+        if k == 10 || k == 11 {
+            return done(s);
+        }
+        let next = turn(s, k, reserved(others));
+        if next == 9 {
+            return false;
+        }
+        s = next;
+        left = others;
+    }
+}
+
+fn monod(rest: &[Node]) -> bool
+    ensures { result ≡ specs.monod rest.now }
+{
+    match rest.split_first() {
+        Some((&n, others)) => {
+            if kind(n) == 2 {
+                return spelled(b"monospace", others);
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+fn family(value: &[Node]) -> u8
+    ensures { result ≡ specs.family value.now }
+{
+    let v = unspace(value);
+    let wide = named(v);
+    if wide >= 30 {
+        return wide;
+    }
+    if listed(v) {
+        return if monod(v) { 2 } else { 1 };
+    }
+    0
+}
+
 fn fine(rest: &[Node]) -> bool
     ensures { result ≡ specs.fine rest.now }
 {
@@ -699,6 +882,9 @@ fn fine(rest: &[Node]) -> bool
     }
     if names(b"white-space", rest) {
         return folding(rest) != 0;
+    }
+    if names(b"font-family", rest) {
+        return family(past(rest)) != 0;
     }
     let g = group(rest);
     if g == 0 {
@@ -1061,31 +1247,100 @@ fn percent(a: u32, n: u32) -> u32
     most(a as u64 * n as u64 / 6400)
 }
 
-fn font(c: Pitch, parent: u32, root: u32) -> u32
-    ensures { result ≡ specs.font c parent root }
+fn worded(k: u32, m: u8) -> u32
+    ensures { result ≡ specs.worded k m }
+{
+    if m == 2 {
+        return match k {
+            1 => 576000,
+            2 => 640000,
+            3 => 768000,
+            4 => 832000,
+            5 => 1024000,
+            6 => 1280000,
+            7 => 1664000,
+            _ => 2496000,
+        };
+    }
+    match k {
+        1 => 576000,
+        2 => 640000,
+        3 => 832000,
+        4 => 1024000,
+        5 => 1152000,
+        6 => 1536000,
+        7 => 2048000,
+        _ => 3072000,
+    }
+}
+
+/// (size, tag), as `specs.Face` says.
+pub type Face = (u32, u32);
+
+fn stuck(t: u32) -> u32
+    ensures { result ≡ specs.stuck t }
+{
+    if t >= 16 { 16 } else { 0 }
+}
+
+fn raw(c: Pitch, p: Face, root: u32, m: u8) -> Face
+    ensures { result ≡ specs.raw c p root m }
 {
     if c.0 == 1 {
-        return c.1;
+        return (c.1, 16);
     }
     if c.0 == 2 {
-        return thousandths(parent, c.1);
+        return (thousandths(p.0, c.1), stuck(p.1));
     }
     if c.0 == 3 {
-        return percent(parent, c.1);
+        return (percent(p.0, c.1), stuck(p.1));
     }
     if c.0 == 5 {
-        return thousandths(root, c.1);
+        return (thousandths(root, c.1), 16);
+    }
+    if c.0 == 6 {
+        return (worded(c.1, m), c.1);
     }
     if c.0 == 18 {
-        return most(parent as u64 * 5 / 6);
+        return (most(p.0 as u64 * 5 / 6), stuck(p.1));
     }
     if c.0 == 19 {
-        return most(parent as u64 * 6 / 5);
+        return (most(p.0 as u64 * 6 / 5), stuck(p.1));
     }
     if c.0 == 31 {
-        return 1024000;
+        return (worded(4, m), 4);
     }
-    parent
+    p
+}
+
+fn turned(s: u32, m: u8) -> u32
+    ensures { result ≡ specs.turned s m }
+{
+    if m == 2 {
+        return (s as u64 * 13 / 16) as u32;
+    }
+    most(s as u64 * 16 / 13)
+}
+
+fn suited(f: Face, m: u8, pm: u8) -> Face
+    ensures { result ≡ specs.suited f m pm }
+{
+    if m == pm {
+        return f;
+    }
+    if f.1 >= 16 {
+        return f;
+    }
+    if f.1 == 0 {
+        return (turned(f.0, m), 0);
+    }
+    (worded(f.1, m), f.1)
+}
+
+fn font(c: Pitch, p: Face, root: u32, m: u8, pm: u8) -> Face
+    ensures { result ≡ specs.font c p root m pm }
+{
+    suited(raw(c, p, root, m), m, pm)
 }
 
 fn chosen(a: Pitch, u: Pitch) -> Pitch
@@ -1101,15 +1356,6 @@ fn pitched(sheet: &[Node], place: usize) -> Pitch
         return (0, 0);
     }
     pitch(past(beyond(sheet, place)))
-}
-
-fn over(out: &[u32], id: usize) -> u32
-    ensures { result ≡ specs.over out.now id }
-{
-    if id == 0 {
-        return 1024000;
-    }
-    first_number(numbers_from(out, id - 1))
 }
 
 fn base(tree: &[Event], out: &[u32]) -> u32
@@ -1128,33 +1374,97 @@ fn base(tree: &[Event], out: &[u32]) -> u32
     }
 }
 
-fn face(ua: &[Node], author: &[Node], tree: &[Event], out: &[u32], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u32
-    ensures { result ≡ specs.face ua.now author.now tree.now out.now e links.now ours.now us.now }
+fn first_face(out: &[Face]) -> Face
+    ensures { result ≡ specs.first_face out.now }
 {
-    let parent = over(out, first_link(links).0);
+    match out.split_first() {
+        Some((&x, _)) => x,
+        None => (0, 0),
+    }
+}
+
+fn faces_from(out: &[Face], keep: usize) -> &[Face]
+    ensures { result.now ≡ drop keep out.now }
+{
+    match out.get(keep..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn elder(out: &[Face], id: usize) -> Face
+    ensures { result ≡ specs.elder out.now id }
+{
+    if id == 0 {
+        return (1024000, 4);
+    }
+    first_face(faces_from(out, id - 1))
+}
+
+fn rooted(tree: &[Event], out: &[Face]) -> u32
+    ensures { result ≡ specs.rooted tree.now out.now }
+{
+    let mut left = tree;
+    let mut sizes = out;
+    'scan: loop {
+        let Some((&e, rest)) = left.split_first() else { return 1024000 };
+        let Some((&f, others)) = sizes.split_first() else { return 1024000 };
+        if is_start(e) {
+            return f.0;
+        }
+        left = rest;
+        sizes = others;
+    }
+}
+
+fn face(ua: &[Node], author: &[Node], tree: &[Event], out: &[Face], e: Event, links: &[Link], ours: &[Best], us: &[Best], all: &[u8], monos: &[u8]) -> Face
+    ensures { result ≡ specs.face ua.now author.now tree.now out.now e links.now ours.now us.now all.now monos.now }
+{
+    let parent = elder(out, first_link(links).0);
     if is_start(e) {
-        return font(chosen(pitched(author, first_best(ours).2), pitched(ua, first_best(us).2)), parent, base(tree, out));
+        return font(chosen(pitched(author, first_best(ours).2), pitched(ua, first_best(us).2)), parent, rooted(tree, out),
+            head(monos), wider(all, first_link(links).0));
     }
     parent
 }
 
-fn faces(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u32>
-    ensures { result ≡ specs.faces ua.now author.now tree.now [] tree.now links.now authors.now agents.now }
+fn faces(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best], monos: &[u8]) -> Vec<Face>
+    ensures { result ≡ specs.faces ua.now author.now tree.now [] tree.now links.now authors.now agents.now monos.now monos.now }
 {
-    let mut out: Vec<u32> = Vec::new();
+    let mut out: Vec<Face> = Vec::new();
     let mut left = tree;
     let mut joins = links;
     let mut ours = authors;
     let mut theirs = agents;
+    let mut flags = monos;
     while let Some((&e, rest)) = left.split_first() {
-        let f = face(ua, author, tree, out.as_slice(), e, joins, ours, theirs);
+        let f = face(ua, author, tree, out.as_slice(), e, joins, ours, theirs, monos, flags);
         out.push(f);
         joins = later_links(joins);
         ours = later_best(ours);
         theirs = later_best(theirs);
+        flags = since(flags, 1);
         left = rest;
     }
     out
+}
+
+fn sizes_only(all: &[Face]) -> Vec<u32>
+    ensures { result ≡ specs.sizes_only all.now }
+{
+    let mut out: Vec<u32> = Vec::new();
+    for &f in all {
+        out.push(f.0);
+    }
+    out
+}
+
+fn monos(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
+    ensures { result ≡ specs.monos tree.now links.now ua.now author.now }
+{
+    let authors = cascade::winners(tree, links, author, b"font-family");
+    let agents = cascade::winners(tree, links, ua, b"font-family");
+    tucks(1, ua, author, tree, links, authors.as_slice(), agents.as_slice())
 }
 
 /// For each event of a tree, the font size, in 64000ths of a pixel, of the element that starts there or that the
@@ -1166,7 +1476,9 @@ pub fn fonts(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Ve
     let theirs = ready(ua);
     let authors = cascade::winners(tree, links, ours.as_slice(), b"font-size");
     let agents = cascade::winners(tree, links, theirs.as_slice(), b"font-size");
-    faces(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+    let flags = monos(tree, links, theirs.as_slice(), ours.as_slice());
+    let all = faces(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice(), flags.as_slice());
+    sizes_only(all.as_slice())
 }
 
 fn ems(size: u32, n: u32) -> u32
@@ -1600,11 +1912,14 @@ pub fn aligns(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> V
     tips(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
 }
 
-fn crease(sheet: &[Node], place: usize) -> u8
-    ensures { result ≡ specs.crease sheet.now place }
+fn crease(which: u8, sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.crease which sheet.now place }
 {
     if place == 0 {
         return 0;
+    }
+    if which == 1 {
+        return family(past(beyond(sheet, place)));
     }
     folding(beyond(sheet, place))
 }
@@ -1639,18 +1954,18 @@ fn pleat(a: u8, u: u8, parent: u8) -> u8
     parent
 }
 
-fn tuck(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
-    ensures { result ≡ specs.tuck ua.now author.now out.now e links.now ours.now us.now }
+fn tuck(which: u8, ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
+    ensures { result ≡ specs.tuck which ua.now author.now out.now e links.now ours.now us.now }
 {
     let parent = wider(out, first_link(links).0);
     if is_start(e) {
-        return pleat(crease(author, first_best(ours).2), crease(ua, first_best(us).2), parent);
+        return pleat(crease(which, author, first_best(ours).2), crease(which, ua, first_best(us).2), parent);
     }
     parent
 }
 
-fn tucks(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
-    ensures { result ≡ specs.tucks ua.now author.now [] tree.now links.now authors.now agents.now }
+fn tucks(which: u8, ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.tucks which ua.now author.now [] tree.now links.now authors.now agents.now }
 {
     let mut out: Vec<u8> = Vec::new();
     let mut left = tree;
@@ -1658,7 +1973,7 @@ fn tucks(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: 
     let mut ours = authors;
     let mut theirs = agents;
     while let Some((&e, rest)) = left.split_first() {
-        let k = tuck(ua, author, out.as_slice(), e, joins, ours, theirs);
+        let k = tuck(which, ua, author, out.as_slice(), e, joins, ours, theirs);
         out.push(k);
         joins = later_links(joins);
         ours = later_best(ours);
@@ -1677,7 +1992,7 @@ pub fn whites(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> V
     let theirs = ready(ua);
     let authors = cascade::winners(tree, links, ours.as_slice(), b"white-space");
     let agents = cascade::winners(tree, links, theirs.as_slice(), b"white-space");
-    tucks(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+    tucks(0, theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
 }
 
 fn near_percent(a: u32, n: u32) -> u32
@@ -2163,4 +2478,26 @@ fn a_background_is_not_inherited() {
     // The elements start at events 0 and 5, and red is 255 * 2^24 + 255.
     assert!(a[0] == 4278190335 && a[5] == 4278190335);
     assert!(b[0] == 4278190335 && b[5] == 0);
+}
+
+#[test]
+#[partial]
+fn monospace_has_smaller_text() {
+    // `<div><b><i>`: the elements start at events 0, 5 and 8.
+    let tree = tree::build(tokenizer::tokenize(&[60, 100, 105, 118, 62, 60, 98, 62, 60, 105, 62]).as_slice());
+    let links = dom::links(tree.as_slice());
+    let ua = sheet::parse(css::tokenize(&[]).as_slice());
+    // `div{font-family:monospace}b{font-size:2em}i{font-family:serif}`: 13px, twice that, and back to twice 16px.
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 109, 111, 110, 111, 115, 112, 97, 99, 101, 125, 98, 123, 102, 111, 110, 116, 45, 115, 105, 122, 101, 58, 50, 101, 109, 125, 105, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 115, 101, 114, 105, 102, 125]).as_slice());
+    let sizes = fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    assert!(sizes[0] == 832000 && sizes[5] == 1664000 && sizes[8] == 2048000);
+    // `div{font-family:monospace;font-size:20px}i{font-family:serif}`: a length fixes the size.
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 109, 111, 110, 111, 115, 112, 97, 99, 101, 59, 102, 111, 110, 116, 45, 115, 105, 122, 101, 58, 50, 48, 112, 120, 125, 105, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 115, 101, 114, 105, 102, 125]).as_slice());
+    let sizes = fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    assert!(sizes[0] == 1280000 && sizes[8] == 1280000);
+    // `div{font-family:monospace,serif}b{font-family:monospace;font-family:a 'b'}`: only `monospace` alone counts, and
+    // a family that isn't valid leaves the one before it.
+    let author = sheet::parse(css::tokenize(&[100, 105, 118, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 109, 111, 110, 111, 115, 112, 97, 99, 101, 44, 115, 101, 114, 105, 102, 125, 98, 123, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 109, 111, 110, 111, 115, 112, 97, 99, 101, 59, 102, 111, 110, 116, 45, 102, 97, 109, 105, 108, 121, 58, 97, 32, 39, 98, 39, 125]).as_slice());
+    let sizes = fonts(tree.as_slice(), links.as_slice(), ua.as_slice(), author.as_slice());
+    assert!(sizes[0] == 1024000 && sizes[5] == 832000 && sizes[8] == 832000);
 }

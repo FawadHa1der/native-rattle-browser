@@ -15,6 +15,9 @@ keeps a font size as a floating-point number and the spec in 64000ths of a pixel
 the spec reads, and lengths in em and rem go by them. The spec is given each page inside an `html` element, whose
 font size rem goes by; that element's own box isn't compared, because the spec lays it out as any block.
 
+Every third page is all about fonts: elements one inside the other, each with a `font-family` and a `font-size`.
+A family that is `monospace` alone has smaller text, and the families are written in ways that are and aren't valid.
+
 Borders have widths and styles, and a border with no style has no width. The sheets also set `box-sizing`,
 `min-width`, `max-width`, `min-height` and `max-height`. Heights are in percent too, which count where the parent's
 height is given, and for the `html` element, whose parent is the window, 600px high.
@@ -41,17 +44,58 @@ real = len(sys.argv) > 4 and sys.argv[4] == "html"
 random.seed(1892 if real else 1891)
 VIEW = 800
 INSIDE = ["div", "div", "p", "p", "blockquote", "figure", "ul", "ul", "ol", "dl", "dd", "menu", "dir", "section", "h1", "h2", "h3", "h4",
-          "h5", "h6"]
+          "h5", "h6", "pre", "pre", "listing"]
+# Elements whose family the default style sheet makes `monospace`, which has smaller text.
+MONO = ["code", "tt", "kbd", "samp"]
+FAMILIES = ["monospace", "monospace", "monospace", "MonoSpace", "serif", "serif", "monospace, serif", "monospace, monospace", "'monospace'",
+            "a b", "inherit", "initial", "unset", "revert", "12px", "a, inherit", "default", "a default", "foo, monospace", "monospace,",
+            '"x y", monospace', "a(b)", "a 1", "'a' b", "a  b , c", "inherit a", " monospace ", "bogus", "a, 'b' c", "a 'b'", "a(b), c",
+            ",x", "serif, default", "default, serif", "initial x", "x, unset", "'inherit'", '"default"', "x, 'y z' ,w", "default",
+            "a, inherit", "monospace,", "revert-layer x", "UNSET", "Initial"]
+# Names that mix words and strings, which aren't valid, and the like.
+ODD = ["a 'b'", "a 'b'", "'a' b", "x, a 'b'", "a 'b', x", "'a' 'b'", "a, , b", "a,, b", "a b 'c'", "x 'y z'", "a ,'b' , c d", "'a', b c"]
+SIZES = ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large"]
+
+
+def font_page():
+    """A page that is all about fonts: elements one inside the other, each with its own family and font size."""
+    count = random.randint(2, 5)
+    node = None
+    for index in range(count, 0, -1):
+        name = random.choice(["div", "div", "pre", "listing", "blockquote", "code", "kbd", "h1"]) if real else "div"
+        if name == "h1" and node and node[0] == "h1":
+            # An HTML parser closes a heading when another starts right inside it.
+            name = "div"
+        node = (name, {"data-n": str(index + (1 if real else 0)), "class": f"f{index}"}, [node] if node else [])
+    if real:
+        node = ("body", {"data-n": "1", "class": "f0"}, [node])
+    out = ""
+    for index in ["html"] + [f".f{index}" for index in range(0 if real else 1, count + 1)]:
+        declarations = []
+        if random.random() < (0.3 if index == "html" else 0.7):
+            declarations.append(f"font-family: {random.choice(['monospace', 'monospace', 'monospace', 'serif', 'serif', 'inherit', 'initial'])}")
+            if random.random() < 0.5:
+                # One that may not be valid, after one that is: a declaration that isn't valid leaves the earlier one.
+                declarations.append(f"font-family: {random.choice(FAMILIES + ODD)}")
+        if random.random() < (0.3 if index == "html" else 0.7):
+            declarations.append("font-size: " + random.choice(SIZES + SIZES + ["larger", "smaller", "2em", "0.5em", "150%", "12px", "20px", "1.5rem",
+                                                                               "inherit", "initial", "initial", "unset", "revert", "1em"]))
+        random.shuffle(declarations) if random.random() < 0.2 else None
+        if declarations:
+            out += f"{index} {{ {'; '.join(declarations)} }}\n"
+    return node, out
 
 
 def tree(counter, depth=0, parent=""):
     counter[0] += 1
     name = "span" if depth and random.random() < 0.15 else "div"
+    if real and name == "span" and random.random() < 0.5:
+        name = random.choice(MONO)
     if real and name == "div":
         # An HTML parser closes a heading when another starts right inside it.
         name = random.choice([name for name in INSIDE if not (name[0] == "h" and parent[:1] == "h")]) if depth else "body"
     attributes = {"data-n": str(counter[0])}
-    if name != "span" and (depth or not real):
+    if name != "span" and name not in MONO and (depth or not real):
         if random.random() < 0.5:
             attributes["class"] = random.choice(["x", "y", "z", "x y", "hid"])
         if random.random() < 0.3:
@@ -84,6 +128,15 @@ def sheet():
     out = ".hid { display: none }\n" if random.random() < 0.7 else ""
     if random.random() < 0.3:
         out += f"html {{ font-size: {random.choice(['10px', '20px', '150%', 'larger', '2rem', 'x-small', '1.5em'])} }}\n"
+    if real and random.random() < 0.3:
+        # Only the font of these: a margin or a padding would make a line.
+        sizes = ["12px", "2em", "150%", "larger", "smaller", "x-large", "small", "medium", "xx-small", "xxx-large", "large", "x-small",
+                 "xx-large", "inherit", "initial", "unset", "revert", "1.5rem"]
+        for _ in range(random.randint(1, 2)):
+            out += (f"{random.choice(['code, tt', 'kbd, samp', 'code', 'pre code', 'kbd', 'pre', 'listing', 'body'])} "
+                    f"{{ {random.choice([f'font-size: {random.choice(sizes)}', f'font-family: {random.choice(FAMILIES)}'])} }}\n")
+    if random.random() < 0.15:
+        out += f"{random.choice(['html', 'html', 'body', 'div', '.x', 'span'])} {{ font-family: {random.choice(FAMILIES)} }}\n"
     if random.random() < 0.3:
         out += f"html {{ {random.choice(['height', 'height', 'min-height', 'max-height'])}: {random.choice(['100%', '100%', '50%', '300px', '10%'])} }}\n"
     if random.random() < 0.2:
@@ -101,10 +154,10 @@ def sheet():
     for _ in range(random.randint(0, 6)):
         selector = random.choice(["div", "div div", "div > div", ".x", ".y", ".z", "#a", "#b", "#c", "div.x", ".x .y", "div:first-child",
                                   "div + div", ".x, .z", "div div div", "[class]"]
-                                 + (["p", "ul", "body", "blockquote", "dd", "ul ul", "body > [class]", "p + p", "ol, dl", "h1", "h2, h3", "h5"] if real else []))
+                                 + (["p", "ul", "body", "blockquote", "dd", "ul ul", "body > [class]", "p + p", "ol, dl", "h1", "h2, h3", "h5", "pre", "pre", "pre > [class]", "listing, xmp"] if real else []))
         declarations = []
         for _ in range(random.randint(1, 3)):
-            name = random.choice(["font-size", "font-size", "font-size", "border-top-width", "border-left-width", "border-bottom-width",
+            name = random.choice(["font-size", "font-size", "font-size", "font-family", "font-family", "border-top-width", "border-left-width", "border-bottom-width",
                                   "border-right-width", "border-top-style", "border-top-style", "border-bottom-style", "border-bottom-style",
                                   "border-left-style", "border-right-style", "width", "width", "height", "margin-left", "margin-right", "margin-top", "margin-top", "margin-bottom",
                                   "margin-bottom", "padding-top", "padding-right",
@@ -125,6 +178,8 @@ def sheet():
             elif name.startswith("border"):
                 value = random.choice(["thin", "medium", "thick", "1px", "4px", "10px", "0.5em", "2.5px", "0", "inherit", "10%", "auto", "-1px",
                                        "1rem", "initial"])
+            elif name == "font-family":
+                value = random.choice(FAMILIES)
             elif name == "font-size":
                 value = random.choice(["12px", "20px", "2em", "0.5em", "1.2em", "150%", "80%", "larger", "smaller", "x-large", "small", "medium",
                                        "xx-small", "xxx-large", "inherit", "initial", "unset", "revert", "1.5rem", "2rem", "24pt", "bogus",
@@ -183,7 +238,7 @@ def expected(cases):
             for found in json.loads(done.stdout)]
 
 
-inputs = [(tree([0]), sheet()) for _ in range(count)]
+inputs = [font_page() if index % 3 == 2 else (tree([0]), sheet()) for index in range(count)]
 output = ""
 with tempfile.TemporaryDirectory() as folder:
     source = pathlib.Path(folder, "src")

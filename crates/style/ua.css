@@ -31,3 +31,5 @@ h6 { font-size: .67em; margin-top: 2.33em; margin-bottom: 2.33em }
 pre, listing, plaintext, xmp { white-space: pre }
 textarea { white-space: pre-wrap }
 nobr { white-space: nowrap }
+pre, listing, plaintext, xmp, tt, code, kbd, samp { font-family: monospace }
+pre, listing, plaintext, xmp { margin-top: 1em; margin-bottom: 1em }

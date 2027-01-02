@@ -21,6 +21,8 @@
 -- the keywords from `xx-small` to `xxx-large`, with the sizes browsers give them, and
 -- `smaller` and `larger`, which go by 1.2. The property is inherited, and it is 16px at the
 -- top. The author's declaration says which, then the user agent's.
+-- Where the `font-family` is `monospace` alone, text is smaller, as browsers have it: `medium`
+-- is 13px there, and a size changes where the family does unless a length fixed it.
 --
 -- `sizes` takes a tree with its links, the two style sheets, the tree's font sizes and a property's number:
 -- 1 `width`, 2 `height`, 3 `margin-top`, 4 `margin-right`, 5 `margin-bottom`,
@@ -64,7 +66,7 @@ from native.List use drop
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 pub from Rattle.ascii.specs use lower
-from Rattle.css.types use Name, Char, IdentEnd, Space, Piece
+from Rattle.css.types use Name, Char, IdentEnd, Space, Str, StrEnd, Comma, Piece
 from Rattle.tokenizer.types use StartTag, Event
 from Rattle.selector.specs use Link
 from Rattle.cascade.specs use winners, Best
@@ -482,22 +484,23 @@ font_size_word = (102 ∷ 111 ∷ 110 ∷ 116 ∷ 45 ∷ 115 ∷ 105 ∷ 122 ∷
 
 -- A `font-size`: (kind, size). The kinds are 0 not one, 1 a size in 64000ths of a pixel, 2 a
 -- number of em, in thousandths, 3 a percentage, in 64ths of a percent, 5 a number of rem, in
--- thousandths, 18 `smaller`, 19 `larger`, and 30 to 34 as for a length.
+-- thousandths, 6 an absolute keyword, with its number, 18 `smaller`, 19 `larger`, and 30 to 34
+-- as for a length.
 abbrev pub Pitch : Type 0
 Pitch = ℕ × ℕ
 
--- The keyword that the characters spell, with the sizes that browsers give the absolute ones
--- when `medium` is 16px.
+-- The keyword that the characters spell: the absolute ones are kind 6, numbered 1 `xx-small` to
+-- 8 `xxx-large`.
 abbrev pub font_word : List Node → Pitch
 font_word rest =
-    (cond (spelled xx_small_word rest) (1, 576000)
-    (cond (spelled x_small_word rest) (1, 640000)
-    (cond (spelled small_word rest) (1, 832000)
-    (cond (spelled medium_word rest) (1, 1024000)
-    (cond (spelled large_word rest) (1, 1152000)
-    (cond (spelled x_large_word rest) (1, 1536000)
-    (cond (spelled xx_large_word rest) (1, 2048000)
-    (cond (spelled xxx_large_word rest) (1, 3072000)
+    (cond (spelled xx_small_word rest) (6, 1)
+    (cond (spelled x_small_word rest) (6, 2)
+    (cond (spelled small_word rest) (6, 3)
+    (cond (spelled medium_word rest) (6, 4)
+    (cond (spelled large_word rest) (6, 5)
+    (cond (spelled x_large_word rest) (6, 6)
+    (cond (spelled xx_large_word rest) (6, 7)
+    (cond (spelled xxx_large_word rest) (6, 8)
     (cond (spelled smaller_word rest) (18, 0)
     (cond (spelled larger_word rest) (19, 0) (0, 0)))))))))))
 
@@ -652,6 +655,96 @@ folded (n ∷ rest) = cond (eqb (kind n) 2) (fold_word rest) 0
 abbrev pub folding : List Node → ℕ
 folding rest = folded (unspace (past rest))
 
+abbrev pub font_family_word : List ℕ
+font_family_word = (102 ∷ 111 ∷ 110 ∷ 116 ∷ 45 ∷ 102 ∷ 97 ∷ 109 ∷ 105 ∷ 108 ∷ 121 ∷ [])
+
+abbrev pub monospace_word : List ℕ
+monospace_word = (109 ∷ 111 ∷ 110 ∷ 111 ∷ 115 ∷ 112 ∷ 97 ∷ 99 ∷ 101 ∷ [])
+
+abbrev pub default_word : List ℕ
+default_word = (100 ∷ 101 ∷ 102 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ [])
+
+-- What a node is to a `font-family`: as `kind` has it, and 5 the start of a string, 6 its end
+-- and 7 a comma.
+abbrev pub pfkind : Piece → ℕ
+pfkind Space = 1
+pfkind Name = 2
+pfkind (Char _) = 3
+pfkind IdentEnd = 4
+pfkind Str = 5
+pfkind StrEnd = 6
+pfkind Comma = 7
+pfkind _ = 0
+
+abbrev pub fkind : Node → ℕ
+fkind (Tok p) = pfkind p
+fkind (Letter _) = 9
+fkind Important = 10
+fkind DeclEnd = 11
+fkind Decl = 13
+fkind _ = 12
+
+-- Whether a family's name stops here: after whitespace, if any, a comma or the value's end.
+abbrev pub stops : List Node → Bool
+stops [] = true
+stops (n ∷ rest) =
+  cond (eqb (fkind n) 1) (stops rest) (cond (eqb (fkind n) 7) true (cond (eqb (fkind n) 10) true (eqb (fkind n) 11)))
+
+abbrev pub halted : List Node → Bool
+halted [] = false
+halted (n ∷ rest) = cond (eqb (kind n) 4) (stops rest) false
+
+-- Whether the characters spell the word, whatever their case, and the family's name is that
+-- word alone.
+abbrev pub alone : List ℕ → List Node → Bool
+alone [] rest = halted rest
+alone (w ∷ word) [] = false
+alone (w ∷ word) (n ∷ rest) =
+  cond (eqb (kind n) 3) (cond (eqb (lower (char n)) w) (alone word rest) false) false
+
+-- A family's name can't be one of these words alone, without quotes.
+abbrev pub reserved : List Node → Bool
+reserved rest =
+  cond (alone inherit_word rest) true
+    (cond (alone initial_word rest) true
+    (cond (alone unset_word rest) true
+    (cond (alone revert_word rest) true
+    (cond (alone revert_layer_word rest) true (alone default_word rest)))))
+
+-- Reading a list of families, a state is 0 before a name, 1 in a word of a name, 2 after a
+-- word, 3 in a string and 4 after a string. `turn` gives the state after a node of kind `k`,
+-- or 9 for a node that can't come there; `bad` says that a word starts here that is reserved.
+-- A name is a string, or words with whitespace between.
+abbrev pub turn : ℕ → ℕ → Bool → ℕ
+turn s k bad =
+  cond (eqb s 0) (cond (eqb k 1) 0 (cond (eqb k 2) (cond bad 9 1) (cond (eqb k 5) 3 9)))
+  (cond (eqb s 1) (cond (eqb k 3) 1 (cond (eqb k 4) 2 9))
+  (cond (eqb s 2) (cond (eqb k 1) 2 (cond (eqb k 2) 1 (cond (eqb k 7) 0 9)))
+  (cond (eqb s 3) (cond (eqb k 6) 4 3)
+    (cond (eqb k 1) 4 (cond (eqb k 7) 0 9)))))
+
+abbrev pub done : ℕ → Bool
+done s = cond (eqb s 2) true (eqb s 4)
+
+-- Whether the nodes, read from a state, are a list of families: names with commas between.
+abbrev pub listed : ℕ → List Node → Bool
+listed s [] = done s
+listed s (n ∷ rest) =
+  cond (cond (eqb (fkind n) 10) true (eqb (fkind n) 11)) (done s)
+    (cond (eqb (turn s (fkind n) (reserved rest)) 9) false (listed (turn s (fkind n) (reserved rest)) rest))
+
+abbrev pub monod : List Node → Bool
+monod [] = false
+monod (n ∷ rest) = cond (eqb (kind n) 2) (spelled monospace_word rest) false
+
+-- A declaration's value as a `font-family`: 0 not one, 2 the word `monospace` alone, 1 any
+-- other list of families, and 30 to 34 the keywords that every property takes. What the
+-- families are isn't kept: the engine has one font, and `monospace` alone changes font sizes.
+abbrev pub family : List Node → ℕ
+family value =
+  cond (leb 30 (named (unspace value))) (named (unspace value))
+    (cond (listed 0 (unspace value)) (cond (monod (unspace value)) 2 1) 0)
+
 -- Whether a keyword is one that `border-style` takes.
 abbrev pub sound : ℕ → Bool
 sound k = cond (eqb k 0) false (cond (eqb k 11) false (cond (eqb k 12) false true))
@@ -668,9 +761,10 @@ fine rest =
     (cond (names text_align_word rest) (cond (eqb (leaning rest) 0) false true)
     (cond (names line_height_word rest) (cond (eqb (pace (past rest)).0 0) false true)
     (cond (names white_space_word rest) (cond (eqb (folding rest) 0) false true)
+    (cond (names font_family_word rest) (cond (eqb (family (past rest)) 0) false true)
       (cond (eqb (group rest) 0) true
         (cond (eqb (group rest) 5) (cond (eqb (value rest) 1) true (allowed 3 (measure (past rest))))
-          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest)))))))))))))
+          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest))))))))))))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
 dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
@@ -804,18 +898,94 @@ thousandths a n = most (a * n / 1000)
 abbrev pub percent : ℕ → ℕ → ℕ
 percent a n = most (a * n / 6400)
 
--- A font size in 64000ths of a pixel, which is fine enough for a size such as 19.2px, from a `font-size`, the parent's size and the root
--- element's. `smaller` and `larger` go by 1.2, as browsers do. Whatever isn't a size takes
--- the parent's: the property is inherited.
-abbrev pub font : Pitch → ℕ → ℕ → ℕ
-font c parent root =
-  cond (eqb c.0 1) c.1
-    (cond (eqb c.0 2) (thousandths parent c.1)
-      (cond (eqb c.0 3) (percent parent c.1)
-        (cond (eqb c.0 5) (thousandths root c.1)
-          (cond (eqb c.0 18) (most (parent * 5 / 6))
-            (cond (eqb c.0 19) (most (parent * 6 / 5))
-              (cond (eqb c.0 31) 1024000 parent))))))
+-- The keyword of the declaration at a place: of `font-family` for 1, as `family` numbers
+-- them, and of `white-space` for 0.
+abbrev pub crease : ℕ → List Node → ℕ → ℕ
+crease which sheet place =
+  cond (eqb place 0) 0 (cond (eqb which 1) (family (past (drop place sheet))) (folding (drop place sheet)))
+
+-- The `white-space` of the element with an id, or `normal` for none.
+abbrev pub wider : List ℕ → ℕ → ℕ
+wider out id = cond (eqb id 0) 1 (head (drop (id - 1) out))
+
+-- An element's `white-space`, from the author's keyword `a`, the user agent's `u` and the
+-- parent's. The property is inherited, so with no declaration, and for `inherit` and
+-- `unset`, the parent's stands; `initial` is `normal`. A `font-family` goes the same way, with
+-- its two numbers.
+abbrev pub pleat : ℕ → ℕ → ℕ → ℕ
+pleat a u parent =
+  cond (cond (leb 1 a) (leb a 5) false) a
+    (cond (eqb a 31) 1
+      (cond (cond (eqb a 30) true (eqb a 32)) parent
+        (cond (cond (leb 1 u) (leb u 5) false) u (cond (eqb u 31) 1 parent))))
+
+-- An event's `white-space`: its element's, or that of the element it is inside.
+abbrev pub tuck : ℕ → List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
+tuck which ua author out e links ours us =
+  cond (is_start e)
+    (pleat (crease which author (first_best ours).2) (crease which ua (first_best us).2) (wider out (first_link links).0))
+    (wider out (first_link links).0)
+
+abbrev pub tucks : ℕ → List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+tucks which ua author out [] links ours us = []
+tucks which ua author out (e ∷ rest) links ours us =
+  tuck which ua author out e links ours us
+    ∷ tucks which ua author (out ++ (tuck which ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, whether the `font-family` of the element that starts there, or that
+-- the event is inside, is `monospace` alone: 2 when it is and 1 when not. The style sheets are
+-- as `ready` leaves them.
+abbrev pub monos : List Event → List Link → List Node → List Node → List ℕ
+monos tree links ua author =
+  tucks 1 ua author [] tree links (winners tree links author font_family_word) (winners tree links ua font_family_word)
+
+-- The size of an absolute keyword, in 64000ths of a pixel, which is fine enough for a size
+-- such as 19.2px: as browsers have them when `medium` is 16px, and, for a family that is
+-- `monospace` alone, when it is 13px.
+abbrev pub worded : ℕ → ℕ → ℕ
+worded k m =
+  cond (eqb m 2)
+    (cond (eqb k 1) 576000 (cond (eqb k 2) 640000 (cond (eqb k 3) 768000 (cond (eqb k 4) 832000
+      (cond (eqb k 5) 1024000 (cond (eqb k 6) 1280000 (cond (eqb k 7) 1664000 2496000)))))))
+    (cond (eqb k 1) 576000 (cond (eqb k 2) 640000 (cond (eqb k 3) 832000 (cond (eqb k 4) 1024000
+      (cond (eqb k 5) 1152000 (cond (eqb k 6) 1536000 (cond (eqb k 7) 2048000 3072000)))))))
+
+-- An element's font size with how it came about, which its descendants inherit: (size, tag).
+-- The tag is the number of the absolute keyword that gave the size, or 0, and 16 for a size
+-- that is fixed: one that a length such as 20px gave, or that was worked out from such a one.
+abbrev pub Face : Type 0
+Face = ℕ × ℕ
+
+abbrev pub stuck : ℕ → ℕ
+stuck t = cond (leb 16 t) 16 0
+
+-- A font size from a `font-size`, the parent's and the root element's size, before the family
+-- is looked at: `m` is 2 for a family that is `monospace` alone. `smaller` and `larger` go by
+-- 1.2, as browsers do. Whatever isn't a size takes the parent's: the property is inherited.
+abbrev pub raw : Pitch → Face → ℕ → ℕ → Face
+raw c p root m =
+  cond (eqb c.0 1) (c.1, 16)
+    (cond (eqb c.0 2) (thousandths p.0 c.1, stuck p.1)
+      (cond (eqb c.0 3) (percent p.0 c.1, stuck p.1)
+        (cond (eqb c.0 5) (thousandths root c.1, 16)
+          (cond (eqb c.0 6) (worded c.1 m, c.1)
+            (cond (eqb c.0 18) (most (p.0 * 5 / 6), stuck p.1)
+              (cond (eqb c.0 19) (most (p.0 * 6 / 5), stuck p.1)
+                (cond (eqb c.0 31) (worded 4 m, 4) p)))))))
+
+-- A size as the other kind of family has it: 13 sixteenths for `monospace`, and back.
+abbrev pub turned : ℕ → ℕ → ℕ
+turned s m = cond (eqb m 2) (s * 13 / 16) (most (s * 16 / 13))
+
+-- Browsers make text in a family that is `monospace` alone smaller: where an element's family
+-- is of the other kind than its parent's, `pm`, a size that isn't fixed is the keyword's for
+-- the new kind, or, with no keyword, is turned.
+abbrev pub suited : Face → ℕ → ℕ → Face
+suited f m pm =
+  cond (eqb m pm) f (cond (leb 16 f.1) f (cond (eqb f.1 0) (turned f.0 m, 0) (worded f.1 m, f.1)))
+
+abbrev pub font : Pitch → Face → ℕ → ℕ → ℕ → Face
+font c p root m pm = suited (raw c p root m) m pm
 
 -- The author's `font-size`, or the user agent's when the author has none or says `revert`.
 abbrev pub chosen : Pitch → Pitch → Pitch
@@ -825,10 +995,6 @@ chosen a u = cond (cond (eqb a.0 0) true (leb 33 a.0)) u a
 abbrev pub pitched : List Node → ℕ → Pitch
 pitched sheet place = cond (eqb place 0) (0, 0) (pitch (past (drop place sheet)))
 
--- The font size of the element with an id, or 16px for none.
-abbrev pub over : List ℕ → ℕ → ℕ
-over out id = cond (eqb id 0) 1024000 (first_number (drop (id - 1) out))
-
 -- The font size of the first element of a tree, among the sizes found so far, or 16px when
 -- it isn't there yet: what rem goes by.
 abbrev pub base : List Event → List ℕ → ℕ
@@ -836,24 +1002,47 @@ base [] out = 1024000
 base (e ∷ tree) [] = 1024000
 base (e ∷ tree) (f ∷ out) = cond (is_start e) f (base tree out)
 
-abbrev pub face : List Node → List Node → List Event → List ℕ → Event → List Link → List Best → List Best → ℕ
-face ua author tree out e links ours us =
-  cond (is_start e)
-    (font (chosen (pitched author (first_best ours).2) (pitched ua (first_best us).2)) (over out (first_link links).0) (base tree out))
-    (over out (first_link links).0)
+abbrev pub first_face : List Face → Face
+first_face [] = (0, 0)
+first_face (f ∷ _) = f
 
-abbrev pub faces : List Node → List Node → List Event → List ℕ → List Event → List Link → List Best → List Best → List ℕ
-faces ua author tree out [] links ours us = []
-faces ua author tree out (e ∷ rest) links ours us =
-  face ua author tree out e links ours us
-    ∷ faces ua author tree (out ++ (face ua author tree out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+-- The font size of the element with an id, or `medium` for none.
+abbrev pub elder : List Face → ℕ → Face
+elder out id = cond (eqb id 0) (1024000, 4) (first_face (drop (id - 1) out))
+
+-- The font size of the first element of a tree, among the sizes found so far, or 16px when
+-- it isn't there yet: what rem goes by.
+abbrev pub rooted : List Event → List Face → ℕ
+rooted [] out = 1024000
+rooted (e ∷ tree) [] = 1024000
+rooted (e ∷ tree) (f ∷ out) = cond (is_start e) f.0 (rooted tree out)
+
+-- `all` are the tree's families as `monos` gives them, and `monos` those from this event on.
+abbrev pub face : List Node → List Node → List Event → List Face → Event → List Link → List Best → List Best → List ℕ → List ℕ → Face
+face ua author tree out e links ours us all monos =
+  cond (is_start e)
+    (font (chosen (pitched author (first_best ours).2) (pitched ua (first_best us).2)) (elder out (first_link links).0) (rooted tree out)
+      (head monos) (wider all (first_link links).0))
+    (elder out (first_link links).0)
+
+abbrev pub faces : List Node → List Node → List Event → List Face → List Event → List Link → List Best → List Best → List ℕ → List ℕ → List Face
+faces ua author tree out [] links ours us all monos = []
+faces ua author tree out (e ∷ rest) links ours us all monos =
+  face ua author tree out e links ours us all monos
+    ∷ faces ua author tree (out ++ (face ua author tree out e links ours us all monos ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+        all (drop 1 monos)
+
+abbrev pub sizes_only : List Face → List ℕ
+sizes_only [] = []
+sizes_only (f ∷ rest) = f.0 ∷ sizes_only rest
 
 -- For each event of a tree, the font size, in 64000ths of a pixel, of the element that starts
 -- there or that the event is inside.
 abbrev pub fonts : List Event → List Link → List Node → List Node → List ℕ
 fonts tree links ua author =
-  faces (ready ua) (ready author) tree [] tree links
+  sizes_only (faces (ready ua) (ready author) tree [] tree links
     (winners tree links (ready author) font_size_word) (winners tree links (ready ua) font_size_word)
+    (monos tree links (ready ua) (ready author)) (monos tree links (ready ua) (ready author)))
 
 -- Thousandths of a font size, as 64ths of a pixel.
 abbrev pub ems : ℕ → ℕ → ℕ
@@ -903,42 +1092,11 @@ sizes tree links ua author fonts which =
   sized which (ready ua) (ready author) [] tree links
     (winners tree links (ready author) (name_of which)) (winners tree links (ready ua) (name_of which)) fonts (base tree fonts)
 
--- The `white-space` keyword of the declaration at a place.
-abbrev pub crease : List Node → ℕ → ℕ
-crease sheet place = cond (eqb place 0) 0 (folding (drop place sheet))
-
--- The `white-space` of the element with an id, or `normal` for none.
-abbrev pub wider : List ℕ → ℕ → ℕ
-wider out id = cond (eqb id 0) 1 (head (drop (id - 1) out))
-
--- An element's `white-space`, from the author's keyword `a`, the user agent's `u` and the
--- parent's. The property is inherited, so with no declaration, and for `inherit` and
--- `unset`, the parent's stands; `initial` is `normal`.
-abbrev pub pleat : ℕ → ℕ → ℕ → ℕ
-pleat a u parent =
-  cond (cond (leb 1 a) (leb a 5) false) a
-    (cond (eqb a 31) 1
-      (cond (cond (eqb a 30) true (eqb a 32)) parent
-        (cond (cond (leb 1 u) (leb u 5) false) u (cond (eqb u 31) 1 parent))))
-
--- An event's `white-space`: its element's, or that of the element it is inside.
-abbrev pub tuck : List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
-tuck ua author out e links ours us =
-  cond (is_start e)
-    (pleat (crease author (first_best ours).2) (crease ua (first_best us).2) (wider out (first_link links).0))
-    (wider out (first_link links).0)
-
-abbrev pub tucks : List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
-tucks ua author out [] links ours us = []
-tucks ua author out (e ∷ rest) links ours us =
-  tuck ua author out e links ours us
-    ∷ tucks ua author (out ++ (tuck ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
-
 -- For each event of a tree, the `white-space` of the element that starts there or that the
 -- event is inside: 1 `normal`, 2 `nowrap`, 3 `pre`, 4 `pre-wrap`, 5 `pre-line`.
 abbrev pub whites : List Event → List Link → List Node → List Node → List ℕ
 whites tree links ua author =
-  tucks (ready ua) (ready author) [] tree links
+  tucks 0 (ready ua) (ready author) [] tree links
     (winners tree links (ready author) white_space_word) (winners tree links (ready ua) white_space_word)
 
 -- `a` times `n` of `unit` parts, to the nearest whole, a half upward.

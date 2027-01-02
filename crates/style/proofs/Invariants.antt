@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.style.crate.given use
-    closes-given, bounds-given, edges-given, tones-given, dyes-given, quads-given, frames-given, faces-given, hems-given, tips-given, tucks-given, treads-given, led-given, used-given, base-given, tints-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
+    closes-given, bounds-given, edges-given, tones-given, dyes-given, quads-given, frames-given, faces-given, rooted-given, alone-given, listed-given, stops-given, sizes_only-given, hems-given, tips-given, tucks-given, treads-given, led-given, used-given, base-given, tints-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
 from Rattle.style.specs use
-    closes as closed, bounds as bounded, edges as edged, tones as toned, dyes as dyeing, quads as quadded, frames as framed, faces as faced, hems as hemmed, tips as tipped, tucks as tucked, treads as treading, led as leading_all, used as using, base as based, tints as tinting, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
+    closes as closed, bounds as bounded, edges as edged, tones as toned, dyes as dyeing, quads as quadded, frames as framed, faces as faced, rooted as rooting, alone as lonely, listed as listing, stops as stopped, sizes_only as only_sizes, hems as hemmed, tips as tipped, tucks as tucked, treads as treading, led as leading_all, used as using, base as based, tints as tinting, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
     unspace as unspaced
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
@@ -92,8 +92,8 @@ tones = record {
 abbrev pub faces {𝓁} : faces-given {𝓁, _}
 faces = record {
   loop-left = λ now.
-    now.out ++ faced now.args.ua.now now.args.author.now now.args.tree.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
-      ≡ faced now.args.ua.now now.args.author.now now.args.tree.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+    now.out ++ faced now.args.ua.now now.args.author.now now.args.tree.now now.out now.left.now now.joins.now now.ours.now now.theirs.now now.args.monos.now now.flags.now
+      ≡ faced now.args.ua.now now.args.author.now now.args.tree.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now now.args.monos.now now.args.monos.now;
   loop-left-measure = λ now. length now.left;
 }
 
@@ -122,8 +122,8 @@ tips = record {
 abbrev pub tucks {𝓁} : tucks-given {𝓁, _}
 tucks = record {
   loop-left = λ now.
-    now.out ++ tucked now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
-      ≡ tucked now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+    now.out ++ tucked now.args.which now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ tucked now.args.which now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
   loop-left-measure = λ now. length now.left;
 }
 
@@ -168,4 +168,32 @@ frames = record {
 abbrev pub tints {𝓁} : tints-given {𝓁, _}
 tints = record {
   loop-d = λ now. now.out ++ tinting now.d-iterator ≡ tinting now.args.all.now;
+}
+
+abbrev pub rooted {𝓁} : rooted-given {𝓁, _}
+rooted = record {
+  scan = λ now. rooting now.left.now now.sizes.now ≡ rooting now.args.tree.now now.args.out.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub alone {𝓁} : alone-given {𝓁, _}
+alone = record {
+  scan = λ now. lonely now.word.now now.left.now ≡ lonely now.args.word.now now.args.rest.now;
+  scan-measure = λ now. length now.word;
+}
+
+abbrev pub listed {𝓁} : listed-given {𝓁, _}
+listed = record {
+  scan = λ now. listing now.s now.left.now ≡ listing 0 now.args.rest.now;
+  scan-measure = λ now. length now.left;
+}
+
+abbrev pub stops {𝓁} : stops-given {𝓁, _}
+stops = record {
+  loop-n = λ now. stopped now.n-iterator ≡ stopped now.args.rest.now;
+}
+
+abbrev pub sizes_only {𝓁} : sizes_only-given {𝓁, _}
+sizes_only = record {
+  loop-f = λ now. now.out ++ only_sizes now.f-iterator ≡ only_sizes now.args.all.now;
 }
