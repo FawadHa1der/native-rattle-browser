@@ -117,7 +117,7 @@ def length():
     return random.choice(["30px", "60px", "100px", "150px", "200px", "333px", "500px", "10%", "25%", "50%", "80%", "7em", "auto"])
 
 
-def sheet(aligned, spaced):
+def sheet(aligned, spaced, edged=False):
     out = ".hid { display: none }\n"
     if random.random() < 0.08:
         out += "br { display: none }\n"
@@ -138,6 +138,18 @@ def sheet(aligned, spaced):
         sizes = (["8px", "12px", "20px", "24px", "32px", "16px", "x-large", "xx-large", "medium", "28px", "40px"]
                  if chromium else ["8px", "12px", "20px", "24px", "32px", "150%", "75%", "0.5em", "2em", "1.2em", "13px", "16px"])
         out += f"{selector} {{ font-size: {random.choice(sizes)} }}\n"
+    for _ in range(random.randint(1, 3) if edged else 0):
+        # Margins, borders and paddings at the left and right of elements with no box, which take room on their
+        # lines. Not a negative margin, which the spec takes as none.
+        selector = random.choice(["span", "span", "b", "b", "span span", "span b", "div > span", "b span", "div > b", "b b"])
+        size = random.choice(["2px", "5px", "10px", "24px", "40px", "70px", "5%", "20%", "1em", "0.5em", "0"])
+        name = random.choice(["padding-left", "padding-right", "margin-left", "margin-right", "padding", "margin", "border-left", "border-right",
+                              "border", "border-left-width"])
+        line = random.choice(["4px solid", "1px dotted", "thick double", "none", "6px none", "solid", "10px solid red"])
+        value = {"padding": random.choice([size, f"3px {size}", f"0 {size} 2px 0", f"1px 0 0 {size}"]),
+                 "margin": random.choice([size, f"0 {size}", "0 auto", f"auto {size}"]),
+                 "border-left": line, "border-right": line, "border": line, "border-left-width": "8px"}.get(name, size)
+        out += f"{selector} {{ {name}: {value} }}\n"
     for _ in range(random.randint(0, 3) if aligned else 0):
         # Not `justify`, which the spec sets as `left`. WeasyPrint drops a declaration with `unset`, so only Chromium
         # is given that.
@@ -345,7 +357,8 @@ for _ in range(count):
     # Half of Chromium's pages set `white-space`, and have tabs, which go to tab stops where they are kept.
     spaced = chromium and random.random() < 0.5
     node = calm(unsplit(untabbed(node)), [False]) if spaced else node
-    css = sheet(chromium or "<br>" not in html(node), spaced)
+    # Half of Chromium's pages give the elements with no box margins, borders and paddings at their sides.
+    css = sheet(chromium or "<br>" not in html(node), spaced, chromium and random.random() < 0.5)
     if re.search("pre-wrap", css, re.I) and mixed(node):
         css = "".join(line + "\n" for line in css.splitlines() if "text-align" not in line)
     if re.search(r"white-space: (nowrap|pre)\b(?!-)", css, re.I):
@@ -415,11 +428,48 @@ def reach_page(pick):
                   ".w { white-space: normal }\n.k { white-space: pre-wrap }\n.l { white-space: pre-line }\n")
 
 
+def edge_page(pick):
+    """A small page for the edges of elements with no box: words, spaces and line breaks in a block that holds ten
+    characters, with elements that have a margin, a border or a padding at a side, some with nothing in them."""
+    number = [1]
+    texts = ["a", "aa", "aaaa", "aaaaaaaa", "aaaaaaaaa", "aaaaaaaaaa", "aaaaaaaaaaaa", " ", " ", "  ", "aa ", " aa", " a", "a ", "aaaa aaaaa",
+             "aaaaaaaaa ", " aaaaaaaaaa"]
+
+    def inside(depth):
+        children = []
+        for _ in range(pick.choice([0, 1, 1, 2, 2, 3]) if depth else pick.randint(2, 5)):
+            kind = pick.random()
+            if kind < 0.5:
+                children.append(pick.choice(texts))
+            elif kind < 0.88 and depth < 3:
+                number[0] += 1
+                classes = pick.sample(["pl", "pr", "ml", "mr", "bl", "br", "pp", "pl2", "pr2"], pick.choice([0, 1, 1, 1, 2]))
+                classes += pick.choice([[], [], [], [], ["lh"], ["big"]])
+                children.append(("span", {"data-n": str(number[0]), "class": " ".join(classes)}, inside(depth + 1)))
+            elif kind < 0.95:
+                children.append(("br", {"data-n": "0"}, []))
+            else:
+                children.append(("span", {"class": "hid", "data-n": "0"}, pick.choice([[], ["x"]])))
+        return children
+
+    root = ("div", {"data-n": "1", "class": pick.choice(["w", "w", "w", "w", "l", "k", "n", "p"]) + pick.choice(["", "", " r", " c"])},
+            inside(0))
+    return (root, "div { width: 120px; line-height: 20px }\n.hid { display: none }\n.big { font-size: 32px }\n.lh { line-height: 40px }\n"
+                  ".w { white-space: normal }\n.n { white-space: nowrap }\n.p { white-space: pre }\n.l { white-space: pre-line }\n"
+                  ".k { white-space: pre-wrap }\n.r { text-align: right }\n.c { text-align: center }\n"
+                  ".pl { padding-left: 10px }\n.pr { padding-right: 10px }\n.ml { margin-left: 10px }\n.mr { margin-right: 10px }\n"
+                  ".bl { border-left: 4px solid }\n.br { border-right: 4px solid }\n.pp { padding-left: 10% }\n"
+                  ".pl2 { padding-left: 20px }\n.pr2 { padding-right: 20px }\n")
+
+
 if chromium:
     # Every fourth page of Chromium's is a small one of the first kind, and every eighth one of the second.
     pick = random.Random(1897)
     inputs = [path_page(pick) if index % 4 == 3 else page for index, page in enumerate(inputs)]
     inputs = [reach_page(pick) if index % 8 == 1 else page for index, page in enumerate(inputs)]
+    # Every fourth is one for the edges of elements with no box.
+    pick = random.Random(1901)
+    inputs = [edge_page(pick) if index % 4 == 2 else page for index, page in enumerate(inputs)]
 def fixed_pages():
     """Pages that once showed a fault in the spec, or that a wrong spec got past the generated ones."""
     css = ("div { width: 60px; line-height: 20px }\n.hid { display: none }\n.big { font-size: 32px }\n"
@@ -477,8 +527,17 @@ def fixed_pages():
     return [(("div", {"data-n": "1", "class": kind}, children), css) for kind, children in pages]
 
 
+def measured_pages():
+    """The pages of tests/text_edges.txt, which were measured in Chromium for the edges of inline elements."""
+    lines = [line for line in pathlib.Path(__file__).with_name("text_edges.txt").read_text().splitlines() if not line.startswith("#")]
+    sheets = ast.literal_eval(lines[0])
+    return [(node, sheets[which]) for node, which in ast.literal_eval("\n".join(lines[1:]))]
+
+
 if chromium:
     inputs[:len(fixed_pages())] = fixed_pages()
+    inputs += measured_pages()
+    count = len(inputs)
 if os.environ.get("TEXT_CASES"):
     # To look into one page: a file with a Python list of (element, sheet) pairs, which are compared in place of
     # the generated ones, and all of which are printed.
