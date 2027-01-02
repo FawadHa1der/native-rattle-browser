@@ -94,6 +94,7 @@ fn decimal(n: u32, out: &mut Vec<u8>) {
 fn picture(bytes: &[u8]) -> Vec<u8> {
     let text = input::normalize(utf8::decode(bytes).as_slice());
     let events = tokenizer::tokenize(text.as_slice());
+    let events = tree::unbroken(events.as_slice());
     let whole = implied::fill(events.as_slice());
     let tree = tree::build(whole.as_slice());
     let links = dom::links(tree.as_slice());

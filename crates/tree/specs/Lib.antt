@@ -195,6 +195,18 @@ void name =
   cond (spells (119 ∷ 98 ∷ 114 ∷ []) name) true (  -- wbr
   false))))))))))))))))))
 
+-- Whether an element drops a line break that comes right after its start tag: pre, listing
+-- and textarea, as the standard has it, so that the tag can stand on a line of its own.
+abbrev pub lined : List Event → Bool
+lined name =
+  cond (spells (112 ∷ 114 ∷ 101 ∷ []) name) true (  -- pre
+  cond (spells (108 ∷ 105 ∷ 115 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ []) name) true (  -- listing
+  spells (116 ∷ 101 ∷ 120 ∷ 116 ∷ 97 ∷ 114 ∷ 101 ∷ 97 ∷ []) name))  -- textarea
+
+abbrev pub is_break : Event → Bool
+is_break (Text c) = eqb c 10
+is_break _ = false
+
 -- Whether a tag is whole. The tokenizer leaves the last tag unfinished when the input ends in it.
 abbrev pub finished : List Event → Bool
 finished [] = false
@@ -310,3 +322,22 @@ run input at stack mode (e ∷ rest) =
 
 abbrev pub build : List Event → List Event
 build input = run input 0 [] 0 input
+
+-- The line break that is the very next thing after the start tag of a pre, listing or textarea
+-- is dropped, and `unbroken` does so on the tokenizer's events, before anything else reads
+-- them: a stray tag or a comment in between keeps the line break. The states: 0 anywhere, 1 in
+-- such a start tag, and 2 right after it.
+abbrev pub plain : Event → List Event → ℕ × List Event
+plain e rest = (cond (is_start e) (cond (lined rest) 1 0) 0, e ∷ [])
+
+abbrev pub lead : ℕ → Event → List Event → ℕ × List Event
+lead s e rest =
+  cond (eqb s 1) (cond (is_done e) 2 1, e ∷ [])
+    (cond (eqb s 2) (cond (is_break e) (0, []) (plain e rest)) (plain e rest))
+
+abbrev pub trim : ℕ → List Event → List Event
+trim s [] = []
+trim s (e ∷ rest) = (lead s e rest).1 ++ trim (lead s e rest).0 rest
+
+abbrev pub unbroken : List Event → List Event
+unbroken input = trim 0 input

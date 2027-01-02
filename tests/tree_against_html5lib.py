@@ -18,7 +18,10 @@ pieces = ["<p>", "</p>", "<div>", "</div>", "<li>", "</li>", "<ul>", "</ul>", "<
           "<span>", "</span>", "<my-el>", "</my-el>", "<x-y a=1>", "</x-y>", "<br>", "<img src=a>", "<hr>", "text", " ", "&amp;",
           "<!--c-->", "<section>", "</section>", "<blockquote>", "</blockquote>", "<P CLASS=a>",
           "<br/>", "<span/>", "<address>", "</address>", "<title>a<b></title>", "<style>p{}</style>", "<textarea>", "</textarea>",
-          "<object>", "</object>", "</dd>", "</dt>", "<span", "</div"]
+          "<object>", "</object>", "</dd>", "</dt>", "<span", "</div",
+          # A line break right after these start tags is dropped, and only there.
+          "<pre>", "</pre>", "<listing>", "</listing>", "\n", "\n", "\n\n", "<pre>\n", "<pre>\n\na", "<textarea>\n", "<pre a=b>\n",
+          "<prex>\n", "<listing>\n", "<pre/>\n"]
 
 
 def expected(text):
@@ -76,7 +79,15 @@ def tree_of(events):
     return root
 
 
-inputs = ["".join(random.choice(pieces) for _ in range(random.randint(1, 8))) for _ in range(count)]
+# html5lib drops a line break that comes after a pre's start tag even when an end tag or a comment is in between.
+# The standard drops it only when it is the very next token, as Chromium does and the spec: see
+# document_against_html5lib.py, whose Chromium mode has such inputs.
+LATE = re.compile(r"<(pre|listing)\b[^>]*>(</[^>]*>?|<!--.*?-->)+\n", re.S)
+inputs = []
+while len(inputs) < count:
+    text = "".join(random.choice(pieces) for _ in range(random.randint(1, 8)))
+    if not LATE.search(text):
+        inputs.append(text)
 output = ""
 with tempfile.TemporaryDirectory() as folder:
     source = pathlib.Path(folder, "src")
@@ -110,11 +121,11 @@ with tempfile.TemporaryDirectory() as folder:
     (source / "Lib.antt").write_text("".join(f"pub mod {m}\n" for m in modules))
     for first in range(0, count, 40):
         # The `SelfClose` in front keeps an empty tree from printing as a bare `[]`.
-        terms = ", ".join("(SelfClose ∷ build (tokenize (" + "".join(f"{ord(c)} ∷ " for c in text) + "[])))"
+        terms = ", ".join("(SelfClose ∷ build (unbroken (tokenize (" + "".join(f"{ord(c)} ∷ " for c in text) + "[]))))"
                           for text in inputs[first:first + 40])
         (source / "Cases.antt").write_text(
             "from std.List use List, [], ◌∷◌\nfrom Spec.Types use Event, SelfClose\nfrom Spec.Tokenizer use tokenize\n"
-            f"from Spec.Tree use build\n\npub cases : List (List Event)\ncases = [ {terms} ]\n")
+            f"from Spec.Tree use build, unbroken\n\npub cases : List (List Event)\ncases = [ {terms} ]\n")
         done = subprocess.run([antt, "nf", "--whole", "--step-limit", "4000000000", source / "Cases.antt", "cases"],
                               capture_output=True, text=True)
         if done.returncode:

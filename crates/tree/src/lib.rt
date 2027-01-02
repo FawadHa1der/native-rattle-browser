@@ -474,6 +474,27 @@ fn void(name: &[Event]) -> bool
     false
 }
 
+fn lined(name: &[Event]) -> bool
+    ensures { result ≡ specs.lined name.now }
+{
+    if spells(b"pre", name) {
+        return true;
+    }
+    if spells(b"listing", name) {
+        return true;
+    }
+    spells(b"textarea", name)
+}
+
+fn is_break(e: Event) -> bool
+    ensures { result ≡ specs.is_break e }
+{
+    match e {
+        Event::Text(c) => c == 10,
+        _ => false,
+    }
+}
+
 fn finished(rest: &[Event]) -> bool
     ensures { result ≡ specs.finished rest.now }
 {
@@ -737,6 +758,53 @@ pub fn build(input: &[Event]) -> Vec<Event>
     out
 }
 
+fn plain(e: Event, rest: &[Event], out: &mut Vec<Event>) -> u8
+    ensures result { result ≡ (specs.plain e rest.now).0 }
+    ensures out { out.new ≡ out.old ++ (specs.plain e rest.now).1 }
+{
+    out.push(e);
+    if is_start(e) {
+        if lined(rest) {
+            return 1;
+        }
+    }
+    0
+}
+
+fn lead(s: u8, e: Event, rest: &[Event], out: &mut Vec<Event>) -> u8
+    ensures result { result ≡ (specs.lead s e rest.now).0 }
+    ensures out { out.new ≡ out.old ++ (specs.lead s e rest.now).1 }
+{
+    if s == 1 {
+        out.push(e);
+        if is_done(e) {
+            return 2;
+        }
+        return 1;
+    }
+    if s == 2 {
+        if is_break(e) {
+            return 0;
+        }
+    }
+    plain(e, rest, out)
+}
+
+/// Drops the line break that is the very next thing after the start tag of a pre, listing or textarea, from the
+/// tokenizer's events.
+pub fn unbroken(input: &[Event]) -> Vec<Event>
+    ensures { result ≡ specs.unbroken input.now }
+{
+    let mut out = Vec::new();
+    let mut state: u8 = 0;
+    let mut left = input;
+    while let Some((&e, rest)) = left.split_first() {
+        state = lead(state, e, rest, &mut out);
+        left = rest;
+    }
+    out
+}
+
 #[test]
 #[partial]
 fn closes_a_paragraph() {
@@ -746,4 +814,22 @@ fn closes_a_paragraph() {
     assert!(matches!(tree[3], Event::Text(97)));
     assert!(matches!(tree[4], Event::EndTag));
     assert!(matches!(tree[9], Event::EndTag));
+}
+
+#[test]
+#[partial]
+fn drops_the_line_break_after_pre() {
+    // `<pre>\n\na</pre>`: the first line break is dropped and the second stays.
+    let tree = build(unbroken(tokenizer::tokenize(&[60, 112, 114, 101, 62, 10, 10, 97, 60, 47, 112, 114, 101, 62]).as_slice()).as_slice());
+    assert!(tree.len() == 8);
+    assert!(matches!(tree[5], Event::Text(10)));
+    assert!(matches!(tree[6], Event::Text(97)));
+    // `<p>\na`: a p keeps it.
+    let tree = build(unbroken(tokenizer::tokenize(&[60, 112, 62, 10, 97]).as_slice()).as_slice());
+    assert!(tree.len() == 6);
+    assert!(matches!(tree[3], Event::Text(10)));
+    // `<pre></x>\n`: an end tag in between keeps it.
+    let tree = build(unbroken(tokenizer::tokenize(&[60, 112, 114, 101, 62, 60, 47, 120, 62, 10]).as_slice()).as_slice());
+    assert!(tree.len() == 7);
+    assert!(matches!(tree[5], Event::Text(10)));
 }

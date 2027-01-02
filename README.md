@@ -11,7 +11,7 @@ lays out its blocks and its text, and paints background colors and the text into
 | `crates/utf8` | PAL text codecs | The WHATWG UTF-8 decoder, with U+FFFD for errors |
 | `crates/tokenizer` | WebCore `HTMLTokenizer` | HTML tags, attributes, comments, DOCTYPE, all 2,231 named and the numeric character references, and the text of title, textarea, style, script and the like. Not yet: `<!--` inside a script, and SVG or MathML content |
 | `crates/implied` | WebCore `HTMLTreeBuilder`, its modes before the body | The `<html>`, `<head>`, `</head>` and `<body>` that a page leaves out, written in where the standard puts them; stray and second ones dropped; `</br>` as a br. Not yet: a second tag's attributes, `<noscript>` and `<template>` in the head, head elements after `</head>`, `<frameset>`, quirks mode |
-| `crates/tree` | WebCore `HTMLTreeBuilder` | The document's tree, in document order: void elements, the end tags that p, li, dd, dt and option leave out, and an end tag's search for its element. Not yet: tables, forms, and the adoption agency for `<b><i></b>` |
+| `crates/tree` | WebCore `HTMLTreeBuilder` | The document's tree, in document order: void elements, the end tags that p, li, dd, dt and option leave out, an end tag's search for its element, and `unbroken`, which drops the line break that is the very next thing after `<pre>`, `<listing>` or `<textarea>`. Not yet: tables, forms, and the adoption agency for `<b><i></b>` |
 | `crates/css` | WebCore `CSSTokenizer` | The CSS tokenizer and its input preprocessing: identifiers, functions, URLs, strings, numbers, escapes and comments |
 | `crates/sheet` | WebCore `CSSParser` | A style sheet's rules, at-rules and declarations, with `!important`, and the declarations of a `style` attribute. Not yet: declarations inside `@font-face` and `@page`, at-rules inside a rule, and the newer rule that drops a declaration with a `{}` block beside other things in its value |
 | `crates/dom` | WebCore `ContainerNode` links | Each element's parent and the element before it |
@@ -52,7 +52,7 @@ bazel build //...   # proves every crate
 bazel test //...
 ```
 
-To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 510 bugs, such as accepting surrogates or
+To check that the contracts say enough, `python3 tests/planted_bugs.py` plants 525 bugs, such as accepting surrogates or
 ignoring ports, and fails unless Rattle refuses each.
 
 Specs can be wrong too, so two scripts compare them with code that others wrote. Both need only `antt`:

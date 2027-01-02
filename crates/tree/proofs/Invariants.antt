@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌, ◌≤◌
-from Rattle.tree.crate.given use build-given, ends-given, finished-given, keep-given, same-given, spells-given
+from Rattle.tree.crate.given use build-given, unbroken-given, ends-given, finished-given, keep-given, same-given, spells-given
 from Rattle.tree.specs use
-    build as built, cut, ends as ended, finished as is_finished, run, same as is_same, spells as spelled
+    build as built, trim, unbroken as unbroke, cut, ends as ended, finished as is_finished, run, same as is_same, spells as spelled
 from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
 
 abbrev pub same {𝓁} : same-given {𝓁, _}
@@ -46,5 +46,11 @@ build = record {
   loop-left = λ now.
     (now.out ++ run now.args.input.now now.at now.stack now.mode now.left.now ≡ built now.args.input.now)
     × (now.at + length now.left.now ≡ length now.args.input.now);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub unbroken {𝓁} : unbroken-given {𝓁, _}
+unbroken = record {
+  loop-left = λ now. now.out ++ trim now.state now.left.now ≡ unbroke now.args.input.now;
   loop-left-measure = λ now. length now.left;
 }

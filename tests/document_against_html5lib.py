@@ -22,7 +22,8 @@ crates = pathlib.Path(__file__).resolve().parent.parent / "crates"
 random.seed(1837)
 body = ["<p>", "</p>", "<div>", "</div>", "<li>", "</li>", "<ul>", "</ul>", "<span>", "</span>", "<x-y a=1>", "</x-y>", "<br>",
         "<img src=a>", "text", " ", "\n", "&amp;", "<!--c-->", "<section>", "</section>", "<P CLASS=a>", "<address>",
-        "<title>a<b></title>", "<style>p{}</style>", "<link rel=a>", "<meta charset=utf-8>", "<textarea>", "</textarea>"]
+        "<title>a<b></title>", "<style>p{}</style>", "<link rel=a>", "<meta charset=utf-8>", "<textarea>", "</textarea>",
+        "<pre>", "</pre>", "<pre>\n", "<pre>\n\na", "<textarea>\n", "<listing>\n", "</listing>", "<pre a=b>\n", "\n", "<pre><!--c-->\n", "<pre></span>\n"]
 head = ["<title>a<b></title>", "<style>p{}</style>", "<link rel=a>", "<meta charset=utf-8>", "<base href=a>", " ", "\n",
         "<!--h-->", "<script>1<2</script>", "<noframes><p></noframes>", "<LINK>", "<title></title>", "</title>", "</style>"]
 stray = ["<html>", "</html>", "<head>", "</head>", "<body>", "</body>", "<!DOCTYPE html>", "</div>", "</p>", "</span>", " ",
@@ -32,8 +33,9 @@ RAW = r"<(title|style|script|noframes|textarea)\b[^>]*>.*?</\1>"
 
 def uncovered(text):
     """Whether a document has what the specs say they don't cover."""
-    if re.search(r"<textarea>\n", text):
-        # `tree` keeps the line feed that a textarea starts with, which the standard drops.
+    if other == "html5lib" and re.search(r"<(pre|listing)\b[^>]*>(</[^>]*>?|<!--.*?-->)+\n", text, re.S):
+        # html5lib drops a line break after a pre's start tag even when an end tag or a comment is in between. The
+        # standard drops it only when it is the very next token, as Chromium does.
         return True
     in_body = after_head = after_body = first = False
     for token in re.finditer(RAW + r"|<!--.*?-->|<![^>]*>|<[^>]*>|<[^>]*$|[^<]+", text, re.S | re.I):
@@ -194,11 +196,11 @@ with tempfile.TemporaryDirectory() as folder:
     (source / "Lib.antt").write_text("".join(f"pub mod {m}\n" for m in modules))
     for first in range(0, count, 40):
         # The `SelfClose` in front keeps an empty tree from printing as a bare `[]`.
-        terms = ", ".join("(SelfClose ∷ build (fill (tokenize (" + "".join(f"{ord(c)} ∷ " for c in text) + "[]))))"
+        terms = ", ".join("(SelfClose ∷ build (fill (unbroken (tokenize (" + "".join(f"{ord(c)} ∷ " for c in text) + "[])))))"
                           for text in inputs[first:first + 40])
         (source / "Cases.antt").write_text(
             "from std.List use List, [], ◌∷◌\nfrom Spec.Types use Event, SelfClose\nfrom Spec.Tokenizer use tokenize\n"
-            f"from Spec.Implied use fill\nfrom Spec.Tree use build\n\npub cases : List (List Event)\ncases = [ {terms} ]\n")
+            f"from Spec.Implied use fill\nfrom Spec.Tree use build, unbroken\n\npub cases : List (List Event)\ncases = [ {terms} ]\n")
         done = subprocess.run([antt, "nf", "--whole", "--step-limit", "4000000000", source / "Cases.antt", "cases"],
                               capture_output=True, text=True)
         if done.returncode:

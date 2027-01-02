@@ -142,6 +142,7 @@ fn render(tree: &[Event]) -> Vec<u8> {
 fn outline(bytes: &[u8]) -> Vec<u8> {
     let text = input::normalize(utf8::decode(bytes).as_slice());
     let events = tokenizer::tokenize(text.as_slice());
+    let events = tree::unbroken(events.as_slice());
     render(tree::build(events.as_slice()).as_slice())
 }
 
