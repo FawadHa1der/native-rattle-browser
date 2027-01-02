@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.style.crate.given use
-    closes-given, bounds-given, edges-given, tones-given, dyes-given, quads-given, frames-given, faces-given, hems-given, used-given, base-given, tints-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
+    closes-given, bounds-given, edges-given, tones-given, dyes-given, quads-given, frames-given, faces-given, hems-given, tips-given, used-given, base-given, tints-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
 from Rattle.style.specs use
-    closes as closed, bounds as bounded, edges as edged, tones as toned, dyes as dyeing, quads as quadded, frames as framed, faces as faced, hems as hemmed, used as using, base as based, tints as tinting, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
+    closes as closed, bounds as bounded, edges as edged, tones as toned, dyes as dyeing, quads as quadded, frames as framed, faces as faced, hems as hemmed, tips as tipped, used as using, base as based, tints as tinting, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
     unspace as unspaced
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
@@ -77,8 +77,8 @@ pack = record {
 abbrev pub bounds {𝓁} : bounds-given {𝓁, _}
 bounds = record {
   loop-k = λ now.
-    now.out ++ bounded now.k-iterator now.leasts.now now.mosts.now now.lows.now now.highs.now
-      ≡ bounded now.args.kinds.now now.args.least.now now.args.most.now now.args.low.now now.args.high.now;
+    now.out ++ bounded now.k-iterator now.leasts.now now.mosts.now now.lows.now now.highs.now now.leans.now
+      ≡ bounded now.args.kinds.now now.args.least.now now.args.most.now now.args.low.now now.args.high.now now.args.lean.now;
 }
 
 abbrev pub tones {𝓁} : tones-given {𝓁, _}
@@ -108,6 +108,14 @@ hems = record {
   loop-left = λ now.
     now.out ++ hemmed now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
       ≡ hemmed now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub tips {𝓁} : tips-given {𝓁, _}
+tips = record {
+  loop-left = λ now.
+    now.out ++ tipped now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ tipped now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
   loop-left-measure = λ now. length now.left;
 }
 

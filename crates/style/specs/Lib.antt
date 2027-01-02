@@ -547,6 +547,51 @@ tinted rest =
     (cond (names border_right_color_word rest) true
       (cond (names border_bottom_color_word rest) true (names border_left_color_word rest)))
 
+abbrev pub left_word : List ℕ
+left_word = (108 ∷ 101 ∷ 102 ∷ 116 ∷ [])
+
+abbrev pub right_word : List ℕ
+right_word = (114 ∷ 105 ∷ 103 ∷ 104 ∷ 116 ∷ [])
+
+abbrev pub center_word : List ℕ
+center_word = (99 ∷ 101 ∷ 110 ∷ 116 ∷ 101 ∷ 114 ∷ [])
+
+abbrev pub justify_word : List ℕ
+justify_word = (106 ∷ 117 ∷ 115 ∷ 116 ∷ 105 ∷ 102 ∷ 121 ∷ [])
+
+abbrev pub start_word : List ℕ
+start_word = (115 ∷ 116 ∷ 97 ∷ 114 ∷ 116 ∷ [])
+
+abbrev pub end_word : List ℕ
+end_word = (101 ∷ 110 ∷ 100 ∷ [])
+
+abbrev pub text_align_word : List ℕ
+text_align_word = (116 ∷ 101 ∷ 120 ∷ 116 ∷ 45 ∷ 97 ∷ 108 ∷ 105 ∷ 103 ∷ 110 ∷ [])
+
+-- A `text-align` keyword: 1 `left`, 2 `right`, 3 `center`, 4 `justify`, 5 `start`, 6 `end`,
+-- 30 to 34 the ones that every property takes, and 0 for any other.
+abbrev pub lean_word : List Node → ℕ
+lean_word rest =
+    (cond (spelled left_word rest) 1
+    (cond (spelled right_word rest) 2
+    (cond (spelled center_word rest) 3
+    (cond (spelled justify_word rest) 4
+    (cond (spelled start_word rest) 5
+    (cond (spelled end_word rest) 6
+    (cond (spelled inherit_word rest) 30
+    (cond (spelled initial_word rest) 31
+    (cond (spelled unset_word rest) 32
+    (cond (spelled revert_word rest) 33
+    (cond (spelled revert_layer_word rest) 34 0)))))))))))
+
+abbrev pub leaned : List Node → ℕ
+leaned [] = 0
+leaned (n ∷ rest) = cond (eqb (kind n) 2) (lean_word rest) 0
+
+-- The `text-align` keyword of the declaration whose name's letters start the nodes, or 0.
+abbrev pub leaning : List Node → ℕ
+leaning rest = leaned (unspace (past rest))
+
 -- Whether a keyword is one that `border-style` takes.
 abbrev pub sound : ℕ → Bool
 sound k = cond (eqb k 0) false (cond (eqb k 11) false (cond (eqb k 12) false true))
@@ -560,9 +605,10 @@ fine rest =
     (cond (cond (names background_word rest) true (cond (names color_word rest) true (tinted rest))) (cond (eqb (tint (past rest)).0 0) false true)
     (cond (styles rest) (sound (lined rest))
     (cond (names box_sizing_word rest) (leb 11 (lined rest))
+    (cond (names text_align_word rest) (cond (eqb (leaning rest) 0) false true)
       (cond (eqb (group rest) 0) true
         (cond (eqb (group rest) 5) (cond (eqb (value rest) 1) true (allowed 3 (measure (past rest))))
-          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest))))))))))
+          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest)))))))))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
 dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
@@ -837,6 +883,48 @@ lines tree links ua author side =
   hems (ready ua) (ready author) [] tree links
     (winners tree links (ready author) (style_of side)) (winners tree links (ready ua) (style_of side))
 
+-- The `text-align` keyword of the declaration at a place.
+abbrev pub tilt : List Node → ℕ → ℕ
+tilt sheet place = cond (eqb place 0) 0 (leaning (drop place sheet))
+
+-- A `text-align` as it is used: text runs from the left here, so `start` is `left` and
+-- `end` is `right`.
+abbrev pub sided : ℕ → ℕ
+sided k = cond (eqb k 5) 1 (cond (eqb k 6) 2 k)
+
+-- The `text-align` of the element with an id, or `left` for none.
+abbrev pub upper : List ℕ → ℕ → ℕ
+upper out id = cond (eqb id 0) 1 (head (drop (id - 1) out))
+
+-- An element's `text-align`, from the author's keyword `a`, the user agent's `u` and the
+-- parent's. The property is inherited, so with no declaration, and for `inherit` and
+-- `unset`, the parent's stands; `initial` is `left`.
+abbrev pub lean : ℕ → ℕ → ℕ → ℕ
+lean a u parent =
+  cond (cond (leb 1 a) (leb a 6) false) (sided a)
+    (cond (eqb a 31) 1
+      (cond (cond (eqb a 30) true (eqb a 32)) parent
+        (cond (cond (leb 1 u) (leb u 6) false) (sided u) (cond (eqb u 31) 1 parent))))
+
+abbrev pub tip : List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
+tip ua author out e links ours us =
+  cond (is_start e)
+    (lean (tilt author (first_best ours).2) (tilt ua (first_best us).2) (upper out (first_link links).0))
+    0
+
+abbrev pub tips : List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+tips ua author out [] links ours us = []
+tips ua author out (e ∷ rest) links ours us =
+  tip ua author out e links ours us
+    ∷ tips ua author (out ++ (tip ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, the `text-align` of the element that starts there, as 1 `left`,
+-- 2 `right`, 3 `center` or 4 `justify`, and 0 otherwise.
+abbrev pub aligns : List Event → List Link → List Node → List Node → List ℕ
+aligns tree links ua author =
+  tips (ready ua) (ready author) [] tree links
+    (winners tree links (ready author) text_align_word) (winners tree links (ready ua) text_align_word)
+
 -- A length snapped as a border's width, after CSS Values Level 4, section 6.2.1: down to
 -- whole pixels, but to one pixel when it is less and isn't zero.
 abbrev pub snap : Length → Length
@@ -864,19 +952,19 @@ edges (t ∷ top) right bottom left =
   (t, first_length right, first_length bottom, first_length left)
     ∷ edges top (drop 1 right) (drop 1 bottom) (drop 1 left)
 
--- How an element's sizes are bounded: (`box-sizing`, `min-width`, `max-width`, `min-height`,
--- `max-height`). The first is 12 for `border-box`.
+-- How an element's sizes are bounded, and how its lines are set: (`box-sizing`, `min-width`,
+-- `max-width`, `min-height`, `max-height`, `text-align`). The first is 12 for `border-box`.
 abbrev pub Limits : Type 0
-Limits = ℕ × Length × Length × Length × Length
+Limits = ℕ × Length × Length × Length × Length × ℕ
 
-abbrev pub bounds : List ℕ → List Length → List Length → List Length → List Length → List Limits
-bounds [] least most low high = []
-bounds (k ∷ kinds) least most low high =
-  (k, first_length least, first_length most, first_length low, first_length high)
-    ∷ bounds kinds (drop 1 least) (drop 1 most) (drop 1 low) (drop 1 high)
+abbrev pub bounds : List ℕ → List Length → List Length → List Length → List Length → List ℕ → List Limits
+bounds [] least most low high leans = []
+bounds (k ∷ kinds) least most low high leans =
+  (k, first_length least, first_length most, first_length low, first_length high, head leans)
+    ∷ bounds kinds (drop 1 least) (drop 1 most) (drop 1 low) (drop 1 high) (drop 1 leans)
 
 abbrev pub first_limits : List Limits → Limits
-first_limits [] = (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0))
+first_limits [] = (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0), 0)
 first_limits (l ∷ _) = l
 
 -- What layout needs of an element: (display, width, height, margin, padding, border, limits).
@@ -905,7 +993,8 @@ boxes tree links ua author =
     (edges (rims tree links ua author (fonts tree links ua author) 1) (rims tree links ua author (fonts tree links ua author) 2)
       (rims tree links ua author (fonts tree links ua author) 3) (rims tree links ua author (fonts tree links ua author) 4))
     (bounds (lines tree links ua author 5) (sizes tree links ua author (fonts tree links ua author) 15) (sizes tree links ua author (fonts tree links ua author) 16)
-      (sizes tree links ua author (fonts tree links ua author) 17) (sizes tree links ua author (fonts tree links ua author) 18))
+      (sizes tree links ua author (fonts tree links ua author) 17) (sizes tree links ua author (fonts tree links ua author) 18)
+      (aligns tree links ua author))
 
 -- The color of the declaration at a place, as `values.color` gives it, or not one for no place.
 abbrev pub stated : List Node → ℕ → ℕ × ℕ

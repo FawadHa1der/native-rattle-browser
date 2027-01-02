@@ -603,6 +603,9 @@ fn fine(rest: &[Node]) -> bool
     if names(b"box-sizing", rest) {
         return lined(rest) >= 11;
     }
+    if names(b"text-align", rest) {
+        return leaning(rest) != 0;
+    }
     let g = group(rest);
     if g == 0 {
         return true;
@@ -1349,26 +1352,179 @@ pub fn rims(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node], fonts:
 /// The four lengths of a margin, a padding or a border: top, right, bottom, left.
 pub type Edges = (Length, Length, Length, Length);
 
-/// How an element's sizes are bounded: (`box-sizing`, `min-width`, `max-width`, `min-height`, `max-height`).
-pub type Limits = (u8, Length, Length, Length, Length);
+/// How an element's sizes are bounded, and how its lines are set: (`box-sizing`, `min-width`, `max-width`,
+/// `min-height`, `max-height`, `text-align`).
+pub type Limits = (u8, Length, Length, Length, Length, u8);
+
+fn lean_word(rest: &[Node]) -> u8
+    ensures { result ≡ specs.lean_word rest.now }
+{
+    if spelled(b"left", rest) {
+        return 1;
+    }
+    if spelled(b"right", rest) {
+        return 2;
+    }
+    if spelled(b"center", rest) {
+        return 3;
+    }
+    if spelled(b"justify", rest) {
+        return 4;
+    }
+    if spelled(b"start", rest) {
+        return 5;
+    }
+    if spelled(b"end", rest) {
+        return 6;
+    }
+    if spelled(b"inherit", rest) {
+        return 30;
+    }
+    if spelled(b"initial", rest) {
+        return 31;
+    }
+    if spelled(b"unset", rest) {
+        return 32;
+    }
+    if spelled(b"revert", rest) {
+        return 33;
+    }
+    if spelled(b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn leaned(rest: &[Node]) -> u8
+    ensures { result ≡ specs.leaned rest.now }
+{
+    match rest.split_first() {
+        Some((&n, after)) => {
+            if kind(n) == 2 {
+                return lean_word(after);
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+fn leaning(rest: &[Node]) -> u8
+    ensures { result ≡ specs.leaning rest.now }
+{
+    leaned(unspace(past(rest)))
+}
+
+fn tilt(sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.tilt sheet.now place }
+{
+    if place == 0 {
+        return 0;
+    }
+    leaning(beyond(sheet, place))
+}
+
+fn sided(k: u8) -> u8
+    ensures { result ≡ specs.sided k }
+{
+    if k == 5 {
+        return 1;
+    }
+    if k == 6 {
+        return 2;
+    }
+    k
+}
+
+fn upper(out: &[u8], id: usize) -> u8
+    ensures { result ≡ specs.upper out.now id }
+{
+    if id == 0 {
+        return 1;
+    }
+    head(since(out, id - 1))
+}
+
+fn lean(a: u8, u: u8, parent: u8) -> u8
+    ensures { result ≡ specs.lean a u parent }
+{
+    if a >= 1 && a <= 6 {
+        return sided(a);
+    }
+    if a == 31 {
+        return 1;
+    }
+    if a == 30 || a == 32 {
+        return parent;
+    }
+    if u >= 1 && u <= 6 {
+        return sided(u);
+    }
+    if u == 31 {
+        return 1;
+    }
+    parent
+}
+
+fn tip(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
+    ensures { result ≡ specs.tip ua.now author.now out.now e links.now ours.now us.now }
+{
+    if is_start(e) {
+        return lean(tilt(author, first_best(ours).2), tilt(ua, first_best(us).2), upper(out, first_link(links).0));
+    }
+    0
+}
+
+fn tips(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.tips ua.now author.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let k = tip(ua, author, out.as_slice(), e, joins, ours, theirs);
+        out.push(k);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the `text-align` of the element that starts there, as `specs.aligns`
+/// says: 1 `left`, 2 `right`, 3 `center`, 4 `justify`, and 0 where no element starts.
+pub fn aligns(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
+    ensures { result ≡ specs.aligns tree.now links.now ua.now author.now }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"text-align");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"text-align");
+    tips(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
 
 /// What layout needs of an element: (display, width, height, margin, padding, border, limits).
 pub type Box = (u8, Length, Length, Edges, Edges, Edges, Limits);
 
-fn bounds(kinds: &[u8], least: &[Length], most: &[Length], low: &[Length], high: &[Length]) -> Vec<Limits>
-    ensures { result ≡ specs.bounds kinds.now least.now most.now low.now high.now }
+fn bounds(kinds: &[u8], least: &[Length], most: &[Length], low: &[Length], high: &[Length], lean: &[u8]) -> Vec<Limits>
+    ensures { result ≡ specs.bounds kinds.now least.now most.now low.now high.now lean.now }
 {
     let mut out: Vec<Limits> = Vec::new();
     let mut leasts = least;
     let mut mosts = most;
     let mut lows = low;
     let mut highs = high;
+    let mut leans = lean;
     for &k in kinds {
-        out.push((k, first_length(leasts), first_length(mosts), first_length(lows), first_length(highs)));
+        out.push((k, first_length(leasts), first_length(mosts), first_length(lows), first_length(highs), head(leans)));
         leasts = lengths_from(leasts, 1);
         mosts = lengths_from(mosts, 1);
         lows = lengths_from(lows, 1);
         highs = lengths_from(highs, 1);
+        leans = since(leans, 1);
     }
     out
 }
@@ -1378,7 +1534,7 @@ fn first_limits(all: &[Limits]) -> Limits
 {
     match all.split_first() {
         Some((&l, _)) => l,
-        None => (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0)),
+        None => (0, (0, false, 0), (0, false, 0), (0, false, 0), (0, false, 0), 0),
     }
 }
 
@@ -1476,7 +1632,8 @@ pub fn boxes(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Ve
     let n = sizes(tree, links, ua, author, fonts, 16);
     let o = sizes(tree, links, ua, author, fonts, 17);
     let q = sizes(tree, links, ua, author, fonts, 18);
-    let limits = bounds(sizing.as_slice(), m.as_slice(), n.as_slice(), o.as_slice(), q.as_slice());
+    let r = aligns(tree, links, ua, author);
+    let limits = bounds(sizing.as_slice(), m.as_slice(), n.as_slice(), o.as_slice(), q.as_slice(), r.as_slice());
     pack(shown.as_slice(), widths.as_slice(), heights.as_slice(), margins.as_slice(), paddings.as_slice(), borders.as_slice(), limits.as_slice())
 }
 

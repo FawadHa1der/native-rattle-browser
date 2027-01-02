@@ -17,6 +17,9 @@ lines after a hyphen and the like, no element with `display: none` in the middle
 no styles but `font-size` on `span` and `b`, and no `span` or `b` without a word in it: WeasyPrint gives an empty one a line of
 its own, which CSS 2.1, section 9.4.2, says has no height.
 
+The sheets also set `text-align` to `left`, `right`, `center`, `start` and `end`, to the keywords that every
+property takes and to values that it doesn't take, on blocks and on their ancestors, from which it is inherited.
+
 Run as text_against_chromium.py, the other side is Chromium with the same font: see that file.
 """
 import base64, json, pathlib, random, re, subprocess, sys, tempfile
@@ -114,6 +117,18 @@ def sheet():
         sizes = (["8px", "12px", "20px", "24px", "32px", "16px", "x-large", "xx-large", "medium", "28px", "40px"]
                  if chromium else ["8px", "12px", "20px", "24px", "32px", "150%", "75%", "0.5em", "2em", "1.2em", "13px", "16px"])
         out += f"{selector} {{ font-size: {random.choice(sizes)} }}\n"
+    for _ in range(random.randint(0, 3)):
+        # Not `justify`, which the spec sets as `left`. WeasyPrint drops a declaration with `unset`, so only Chromium
+        # is given that.
+        selector = random.choice(["div", "div", ".x", ".y", ".z", "div div", "div > div", "span", "div + div", "div.x", "div:first-child"])
+        value = random.choice(["right", "right", "center", "center", "left", "start", "end", "inherit", "initial", "unset", "bogus", "RIGHT",
+                               "center !important"])
+        out += f"{selector} {{ text-align: {value if chromium else value.replace('unset', 'inherit')} }}\n"
+    if random.random() < 0.3:
+        # An alignment for every block, and inner blocks that take their parent's or go back to the start.
+        out += f"div {{ text-align: {random.choice(['right', 'center', 'end'])} }}\n"
+        out += (f"{random.choice(['div div', 'div > div', 'div div div', '.x', '.y'])} "
+                f"{{ text-align: {random.choice(['inherit', 'initial', 'unset' if chromium else 'inherit', 'initial', 'left'])} }}\n")
     return out
 
 

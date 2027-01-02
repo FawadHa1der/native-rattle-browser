@@ -157,14 +157,14 @@ bound lo hi v = most lo (less v hi)
 -- place of an id, its block's, in place of a height, the largest font size of its chain, and
 -- in place of the least height, the height that its block gives percentages.
 abbrev pub Frame : Type 0
-Frame = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × (ℕ × ℕ × ℕ) × ℕ × ℕ × ℕ × ℕ × ℕ
+Frame = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × (ℕ × ℕ × ℕ × ℕ) × ℕ × ℕ × ℕ × ℕ × ℕ
 
 -- The viewport: its width and its height.
 abbrev pub View : Type 0
 View = ℕ × ℕ
 
 abbrev pub root : View → Frame
-root view = (1, 0, 0, view.0, 0, 0, (1, 0, 4000000000), view.1, 0, 0, 0, view.0)
+root view = (1, 0, 0, view.0, 0, 0, (1, 0, 4000000000, 1), view.1, 0, 0, 0, view.0)
 
 abbrev pub head : View → List Frame → Frame
 head view [] = root view
@@ -238,7 +238,7 @@ block id b p top sort =
     content_width b p.3,
     top,
     plus top (top_in b p.3),
-    (cond (tall b.2 p) 1 0, low b p, high b p),
+    (cond (tall b.2 p) 1 0, low b p, high b p, b.6.5),
     bound (low b p) (high b p) (inner b (part b.2 (extent p)) (along b p.3)),
     bottom_in b p.3,
     part b.3.2 p.3,
@@ -280,13 +280,13 @@ joins pen lift =
 -- chain.
 abbrev pub opened : ℕ → Box → Frame → Pen → ℕ → Frame × Pen
 opened id b p pen lift =
-  cond (cond (eqb p.0 3) true (eqb b.0 1)) ((3, id, 0, 0, 0, 0, (0, 0, 4000000000), 0, 0, 0, 0, 0), pen)
+  cond (cond (eqb p.0 3) true (eqb b.0 1)) ((3, id, 0, 0, 0, 0, (0, 0, 4000000000, 0), 0, 0, 0, 0, 0), pen)
     (cond (blockish b.0)
       (cond (cond (eqb b.0 20) true (ltb 0 (top_in b p.3)))
         (block id b p (plus pen.0 (joined b p pen)) (cond (eqb b.0 20) 6 1),
          (plus (plus pen.0 (joined b p pen)) (top_in b p.3), pen.1, pen.2, pen.3, 0, pen.5, pen.6))
         (block id b p pen.0 4, (pen.0, pen.1, pen.2, pen.3, joined b p pen, pen.5, pen.6)))
-      ((cond (waiting p) 5 2, p.1, p.2, p.3, plus (inl p) 1, 0, (cond (definite p) 1 0, extent p, 4000000000), lift, 0, 0, 0, 0), joins pen lift))
+      ((cond (waiting p) 5 2, p.1, p.2, p.3, plus (inl p) 1, 0, (cond (definite p) 1 0, extent p, 4000000000, p.6.3), lift, 0, 0, 0, 0), joins pen lift))
 
 -- An open element once its top is known, if it wasn't.
 abbrev pub settle : Frame → ℕ → Frame
@@ -400,7 +400,7 @@ no_length = (0, false, 0)
 abbrev pub first_box : List Box → Box
 first_box [] =
   (0, no_length, no_length, (no_length, no_length, no_length, no_length), (no_length, no_length, no_length, no_length),
-   (no_length, no_length, no_length, no_length), (0, no_length, no_length, no_length, no_length))
+   (no_length, no_length, no_length, no_length), (0, no_length, no_length, no_length, no_length, 0))
 first_box (b ∷ _) = b
 
 -- How wide the rest of the word is, in 64000ths of a pixel, from the events after one of its characters, their
@@ -420,8 +420,18 @@ reach (e ∷ rest) boxes fonts depth n =
 
 -- What the end of a line tells: one more than the largest font size on it, or 0 when no
 -- line is open.
-abbrev pub shut : Pen → ℕ
-shut pen = cond pen.6 (bump pen.5) 0
+-- and how far its characters go right, in 64ths of a pixel: by the room that is left in the
+-- block for `text-align: right`, and by half of it for `center`. A line that is too long
+-- stays where it is.
+abbrev pub Tell : Type 0
+Tell = ℕ × ℕ
+
+abbrev pub shift : Frame → Pen → ℕ
+shift p pen =
+  cond (eqb p.6.3 2) (minus p.3 (pen.1 / 1000)) (cond (eqb p.6.3 3) ((minus p.3 (pen.1 / 1000)) / 2) 0)
+
+abbrev pub shut : Frame → Pen → Tell
+shut p pen = cond pen.6 (bump pen.5, shift p pen) (0, 0)
 
 -- The pen after the line ends, if one is open: a line is as high as its largest font asks.
 abbrev pub flush : Pen → Pen
@@ -445,17 +455,18 @@ ready pen w width =
       (cond (ltb 0 pen.2) (pen.0, plus pen.1 pen.2, 0, false, 0, pen.5, pen.6) pen))
 
 -- A character of a word: the pen after it, and its cell at the top of its line. `size` is
--- its font size and `strut` the largest of its chain, which a line is never smaller than.
+-- its font size and `strut` the largest of its chain, which its line is never smaller than,
+-- whether the character starts the line or comes after others.
 abbrev pub put : Frame → Pen → ℕ → ℕ → ℕ → Pen × Rect
 put p pen w size strut =
   (((ready (based pen) w p.3).0, plus (ready (based pen) w p.3).1 (wide size), 0, true, 0,
-    most (cond (ready (based pen) w p.3).6 (ready (based pen) w p.3).5 strut) size, true),
+    most (most (ready (based pen) w p.3).5 strut) size, true),
    (0, plus p.2 ((ready (based pen) w p.3).1 / 1000), (ready (based pen) w p.3).0, advance size, line size))
 
 -- What a character tells of the line before it: its end, when the character starts a word
 -- that goes to the next line.
-abbrev pub turned : Frame → Pen → ℕ → ℕ
-turned p pen w = cond pen.3 0 (cond (wraps pen w p.3) (shut pen) 0)
+abbrev pub turned : Frame → Pen → ℕ → Tell
+turned p pen w = cond pen.3 (0, 0) (cond (wraps pen w p.3) (shut p pen) (0, 0))
 
 -- How wide the word is that a character starts, or 0 inside a word.
 abbrev pub word : Frame → Pen → ℕ → List Event → List Box → List ℕ → ℕ
@@ -464,13 +475,13 @@ word p pen size rest boxes fonts = cond pen.3 0 (plus (wide size) (reach rest bo
 -- A character of text, with the events after it, their boxes and font sizes: the pen, its
 -- cell, whether it was set, and what it tells of the line before.
 abbrev pub Written : Type 0
-Written = ((Pen × Rect) × Bool) × ℕ
+Written = ((Pen × Rect) × Bool) × Tell
 
 abbrev pub write : Frame → Pen → ℕ → List Event → List Box → List ℕ → ℕ → ℕ → Written
 write p pen c rest boxes fonts size strut =
-  cond (eqb p.0 3) (((pen, nothing), false), 0)
+  cond (eqb p.0 3) (((pen, nothing), false), (0, 0))
     (cond (space c)
-      ((((pen.0, pen.1, cond pen.6 (cond (ltb 0 pen.2) pen.2 (wide size)) 0, false, pen.4, pen.5, pen.6), nothing), false), 0)
+      ((((pen.0, pen.1, cond pen.6 (cond (ltb 0 pen.2) pen.2 (wide size)) 0, false, pen.4, pen.5, pen.6), nothing), false), (0, 0))
       ((put p pen (word p pen size rest boxes fonts) size strut, true), turned p pen (word p pen size rest boxes fonts)))
 
 -- The pen before a start tag: a block ends the line, and an element that gives nothing ends the word.
@@ -480,15 +491,15 @@ before p b pen =
     (cond (blockish b.0) (flush pen) pen)
 
 -- What a start tag tells of the line before it.
-abbrev pub ends : Frame → Box → Pen → ℕ
-ends p b pen = cond (cond (eqb p.0 3) true (eqb b.0 1)) 0 (cond (blockish b.0) (shut pen) 0)
+abbrev pub ends : Frame → Box → Pen → Tell
+ends p b pen = cond (cond (eqb p.0 3) true (eqb b.0 1)) (0, 0) (cond (blockish b.0) (shut p pen) (0, 0))
 
 -- The pen before an end tag: a block's end ends the line.
 abbrev pub after : Frame → Pen → Pen
 after p pen = cond (blocky p) (flush pen) pen
 
-abbrev pub ended : Frame → Pen → ℕ
-ended p pen = cond (blocky p) (shut pen) 0
+abbrev pub ended : Frame → Pen → Tell
+ended p pen = cond (blocky p) (shut p pen) (0, 0)
 
 abbrev pub is_text : Event → Bool
 is_text (Text _) = true
@@ -503,7 +514,7 @@ char _ = 0
 -- and so does a character that is set. `size` is the event's font size and `all` are the
 -- tree's, where a block's is looked up.
 abbrev pub Moved : Type 0
-Moved = (List Frame × Pen) × (Rect × ℕ)
+Moved = (List Frame × Pen) × (Rect × Tell)
 
 abbrev pub step : View → ℕ → Event → Box → List Event → List Box → List ℕ → ℕ → List ℕ → List Frame → Pen → Moved
 step view id e b rest boxes fonts size all stack pen =
@@ -522,11 +533,11 @@ step view id e b rest boxes fonts size all stack pen =
           (write (parent stack view) pen (char e) rest boxes fonts size (chain all (parent stack view))).0.0.0),
          ((write (parent stack view) pen (char e) rest boxes fonts size (chain all (parent stack view))).0.0.1,
           (write (parent stack view) pen (char e) rest boxes fonts size (chain all (parent stack view))).1))
-        ((stack, pen), (nothing, 0))))
+        ((stack, pen), (nothing, (0, 0)))))
 
 -- After the last event comes one more entry, which ends the line that may still be open.
-abbrev pub run : View → ℕ → List Frame → Pen → List Event → List Box → List ℕ → List ℕ → List (Rect × ℕ)
-run view id stack pen [] boxes fonts all = (nothing, shut pen) ∷ []
+abbrev pub run : View → ℕ → List Frame → Pen → List Event → List Box → List ℕ → List ℕ → List (Rect × Tell)
+run view id stack pen [] boxes fonts all = (nothing, shut (parent stack view) pen) ∷ []
 run view id stack pen (e ∷ rest) boxes fonts all =
   (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (first_size fonts) all stack pen).1
     ∷ run view (id + 1) (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (first_size fonts) all stack pen).0.0
@@ -534,21 +545,23 @@ run view id stack pen (e ∷ rest) boxes fonts all =
         rest (drop 1 boxes) (drop 1 fonts) all
 
 -- The blocks, and the characters at the tops of their lines.
-abbrev pub flow : ℕ → ℕ → List Event → List Box → List ℕ → List (Rect × ℕ)
+abbrev pub flow : ℕ → ℕ → List Event → List Box → List ℕ → List (Rect × Tell)
 flow width height tree boxes fonts = run (width, height) 0 [] (0, 0, 0, false, 0, 0, false) tree boxes fonts fonts
 
--- The largest font size of the line that is open after an entry: the next line's end tells it.
-abbrev pub ahead : List (Rect × ℕ) → ℕ
-ahead [] = 0
-ahead (x ∷ rest) = cond (ltb 0 x.1) (x.1 - 1) (ahead rest)
+-- The largest font size of the line that is open after an entry, and how far the line goes
+-- right: the next line's end tells them.
+abbrev pub ahead : List (Rect × Tell) → Tell
+ahead [] = (0, 0)
+ahead (x ∷ rest) = cond (ltb 0 x.1.0) (x.1.0 - 1, x.1.1) (ahead rest)
 
 -- A character's cell on its line's baseline, which is the largest font size below the
--- line's top: a smaller character goes down by the difference.
-abbrev pub raised : Rect → ℕ → ℕ → Rect
-raised r tall size =
-  cond (cond (eqb r.0 0) (ltb 0 r.3) false) (r.0, r.1, plus r.2 ((minus tall size) / 1000), r.3, r.4) r
+-- line's top: a smaller character goes down by the difference. The cell also goes right as
+-- its line does.
+abbrev pub raised : Rect → Tell → ℕ → Rect
+raised r told size =
+  cond (cond (eqb r.0 0) (ltb 0 r.3) false) (r.0, plus r.1 told.1, plus r.2 ((minus told.0 size) / 1000), r.3, r.4) r
 
-abbrev pub align : List (Rect × ℕ) → List ℕ → List Rect
+abbrev pub align : List (Rect × Tell) → List ℕ → List Rect
 align [] fonts = []
 align (x ∷ rest) fonts = raised x.0 (ahead rest) (first_size fonts) ∷ align rest (drop 1 fonts)
 
