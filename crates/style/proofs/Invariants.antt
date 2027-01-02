@@ -2,9 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.style.crate.given use
-    closes-given, bounds-given, edges-given, tones-given, dyes-given, quads-given, frames-given, faces-given, hems-given, tips-given, treads-given, led-given, used-given, base-given, tints-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
+    closes-given, bounds-given, edges-given, tones-given, dyes-given, quads-given, frames-given, faces-given, hems-given, tips-given, tucks-given, treads-given, led-given, used-given, base-given, tints-given, keep-given, pack-given, names-given, past-given, shown-given, sized-given, spelled-given, unspace-given
 from Rattle.style.specs use
-    closes as closed, bounds as bounded, edges as edged, tones as toned, dyes as dyeing, quads as quadded, frames as framed, faces as faced, hems as hemmed, tips as tipped, treads as treading, led as leading_all, used as using, base as based, tints as tinting, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
+    closes as closed, bounds as bounded, edges as edged, tones as toned, dyes as dyeing, quads as quadded, frames as framed, faces as faced, hems as hemmed, tips as tipped, tucks as tucked, treads as treading, led as leading_all, used as using, base as based, tints as tinting, keep as keeps, pack as packed, kept, names as named_as, past as passed, shown as shows, sized as sizing, spelled as spelt,
     unspace as unspaced
 from RattleGenerated.Prelude use length, [], ◌++◌, ◌≡◌
 
@@ -116,6 +116,14 @@ tips = record {
   loop-left = λ now.
     now.out ++ tipped now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
       ≡ tipped now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub tucks {𝓁} : tucks-given {𝓁, _}
+tucks = record {
+  loop-left = λ now.
+    now.out ++ tucked now.args.ua.now now.args.author.now now.out now.left.now now.joins.now now.ours.now now.theirs.now
+      ≡ tucked now.args.ua.now now.args.author.now [] now.args.tree.now now.args.links.now now.args.authors.now now.args.agents.now;
   loop-left-measure = λ now. length now.left;
 }
 

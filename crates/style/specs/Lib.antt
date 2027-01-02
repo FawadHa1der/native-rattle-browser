@@ -592,6 +592,21 @@ leaned (n ∷ rest) = cond (eqb (kind n) 2) (lean_word rest) 0
 abbrev pub leaning : List Node → ℕ
 leaning rest = leaned (unspace (past rest))
 
+abbrev pub nowrap_word : List ℕ
+nowrap_word = (110 ∷ 111 ∷ 119 ∷ 114 ∷ 97 ∷ 112 ∷ [])
+
+abbrev pub pre_word : List ℕ
+pre_word = (112 ∷ 114 ∷ 101 ∷ [])
+
+abbrev pub pre_wrap_word : List ℕ
+pre_wrap_word = (112 ∷ 114 ∷ 101 ∷ 45 ∷ 119 ∷ 114 ∷ 97 ∷ 112 ∷ [])
+
+abbrev pub pre_line_word : List ℕ
+pre_line_word = (112 ∷ 114 ∷ 101 ∷ 45 ∷ 108 ∷ 105 ∷ 110 ∷ 101 ∷ [])
+
+abbrev pub white_space_word : List ℕ
+white_space_word = (119 ∷ 104 ∷ 105 ∷ 116 ∷ 101 ∷ 45 ∷ 115 ∷ 112 ∷ 97 ∷ 99 ∷ 101 ∷ [])
+
 abbrev pub normal_word : List ℕ
 normal_word = (110 ∷ 111 ∷ 114 ∷ 109 ∷ 97 ∷ 108 ∷ [])
 
@@ -614,6 +629,29 @@ pace value =
       (cond (eqb (factor value).0 1) (7, false, (factor value).1)
         (cond (normal (unspace value)) (8, false, 0) (0, false, 0))))
 
+-- A `white-space` keyword: 1 `normal`, 2 `nowrap`, 3 `pre`, 4 `pre-wrap`, 5 `pre-line`, 30 to 34
+-- the ones that every property takes, and 0 for any other.
+abbrev pub fold_word : List Node → ℕ
+fold_word rest =
+    (cond (spelled normal_word rest) 1
+    (cond (spelled nowrap_word rest) 2
+    (cond (spelled pre_word rest) 3
+    (cond (spelled pre_wrap_word rest) 4
+    (cond (spelled pre_line_word rest) 5
+    (cond (spelled inherit_word rest) 30
+    (cond (spelled initial_word rest) 31
+    (cond (spelled unset_word rest) 32
+    (cond (spelled revert_word rest) 33
+    (cond (spelled revert_layer_word rest) 34 0))))))))))
+
+abbrev pub folded : List Node → ℕ
+folded [] = 0
+folded (n ∷ rest) = cond (eqb (kind n) 2) (fold_word rest) 0
+
+-- The `white-space` keyword of the declaration whose name's letters start the nodes, or 0.
+abbrev pub folding : List Node → ℕ
+folding rest = folded (unspace (past rest))
+
 -- Whether a keyword is one that `border-style` takes.
 abbrev pub sound : ℕ → Bool
 sound k = cond (eqb k 0) false (cond (eqb k 11) false (cond (eqb k 12) false true))
@@ -629,9 +667,10 @@ fine rest =
     (cond (names box_sizing_word rest) (leb 11 (lined rest))
     (cond (names text_align_word rest) (cond (eqb (leaning rest) 0) false true)
     (cond (names line_height_word rest) (cond (eqb (pace (past rest)).0 0) false true)
+    (cond (names white_space_word rest) (cond (eqb (folding rest) 0) false true)
       (cond (eqb (group rest) 0) true
         (cond (eqb (group rest) 5) (cond (eqb (value rest) 1) true (allowed 3 (measure (past rest))))
-          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest))))))))))))
+          (allowed (group rest) (cond (eqb (group rest) 4) (edge (past rest)) (measure (past rest)))))))))))))
 
 abbrev pub dropped : Bool → Node → List Node → Bool
 dropped dropping n rest = cond (eqb (kind n) 13) (cond (fine rest) false true) dropping
@@ -863,6 +902,44 @@ abbrev pub sizes : List Event → List Link → List Node → List Node → List
 sizes tree links ua author fonts which =
   sized which (ready ua) (ready author) [] tree links
     (winners tree links (ready author) (name_of which)) (winners tree links (ready ua) (name_of which)) fonts (base tree fonts)
+
+-- The `white-space` keyword of the declaration at a place.
+abbrev pub crease : List Node → ℕ → ℕ
+crease sheet place = cond (eqb place 0) 0 (folding (drop place sheet))
+
+-- The `white-space` of the element with an id, or `normal` for none.
+abbrev pub wider : List ℕ → ℕ → ℕ
+wider out id = cond (eqb id 0) 1 (head (drop (id - 1) out))
+
+-- An element's `white-space`, from the author's keyword `a`, the user agent's `u` and the
+-- parent's. The property is inherited, so with no declaration, and for `inherit` and
+-- `unset`, the parent's stands; `initial` is `normal`.
+abbrev pub pleat : ℕ → ℕ → ℕ → ℕ
+pleat a u parent =
+  cond (cond (leb 1 a) (leb a 5) false) a
+    (cond (eqb a 31) 1
+      (cond (cond (eqb a 30) true (eqb a 32)) parent
+        (cond (cond (leb 1 u) (leb u 5) false) u (cond (eqb u 31) 1 parent))))
+
+-- An event's `white-space`: its element's, or that of the element it is inside.
+abbrev pub tuck : List Node → List Node → List ℕ → Event → List Link → List Best → List Best → ℕ
+tuck ua author out e links ours us =
+  cond (is_start e)
+    (pleat (crease author (first_best ours).2) (crease ua (first_best us).2) (wider out (first_link links).0))
+    (wider out (first_link links).0)
+
+abbrev pub tucks : List Node → List Node → List ℕ → List Event → List Link → List Best → List Best → List ℕ
+tucks ua author out [] links ours us = []
+tucks ua author out (e ∷ rest) links ours us =
+  tuck ua author out e links ours us
+    ∷ tucks ua author (out ++ (tuck ua author out e links ours us ∷ [])) rest (drop 1 links) (drop 1 ours) (drop 1 us)
+
+-- For each event of a tree, the `white-space` of the element that starts there or that the
+-- event is inside: 1 `normal`, 2 `nowrap`, 3 `pre`, 4 `pre-wrap`, 5 `pre-line`.
+abbrev pub whites : List Event → List Link → List Node → List Node → List ℕ
+whites tree links ua author =
+  tucks (ready ua) (ready author) [] tree links
+    (winners tree links (ready author) white_space_word) (winners tree links (ready ua) white_space_word)
 
 -- `a` times `n` of `unit` parts, to the nearest whole, a half upward.
 abbrev pub near : ℕ → ℕ → ℕ → ℕ

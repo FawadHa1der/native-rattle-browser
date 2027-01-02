@@ -223,12 +223,12 @@ abbrev pub deep : Rise → ℕ
 deep r = minus (plus r.0 r.1) 2000000000
 
 -- Where the page goes on: (the top of the line, or the bottom of what came last; how much
--- of the line's width is taken, in 64000ths of a pixel; the width of the space that waits to
--- be set, in 64000ths, or 0; whether
--- a word is going on; the margin that waits, which is the largest of those that collapse
+-- of the line's width is taken, in 64000ths of a pixel; the widths of the spaces that wait to
+-- be set, in 64000ths: of one that collapses, and of those that are kept and hang where a line
+-- breaks; whether a line may not break here; the margin that waits, which is the largest of those that collapse
 -- here; the reach of the line above and below its baseline; whether a line is open).
 abbrev pub Pen : Type 0
-Pen = ℕ × ℕ × ℕ × Bool × ℕ × Rise × Bool
+Pen = ℕ × ℕ × (ℕ × ℕ × Rise × ℕ) × Bool × ℕ × Rise × Bool
 
 -- Whether an open element is a block, is one with no box, and has a top that isn't known yet.
 abbrev pub blocky : Frame → Bool
@@ -302,12 +302,48 @@ lead_of all id = cond (eqb id 0) 1280 (first_size (drop (id - 1) all))
 abbrev pub chain : List ℕ → List ℕ → Frame → Rise
 chain all tall p = cond (boxless p) (p.7, p.8) (rise (size_of all p.1) (lead_of tall p.1))
 
+-- Whether an element with no box starts on the line that is open: with no space waiting, and
+-- not after a place where the line may still break (see `loosed`).
+abbrev pub lands : Pen → Bool
+lands pen = cond pen.6 (cond (eqb (plus pen.2.0 pen.2.1) 0) (cond (eqb pen.2.3 2) false true) false) false
+
+-- Whether an element with no box is the first whose reach waits: it doesn't start on the line
+-- that is open, and no other reach waits.
+abbrev pub leads_wait : Pen → Bool
+leads_wait pen = cond (lands pen) false (cond (eqb pen.2.2.0 0) (eqb pen.2.2.1 0) false)
+
 -- The pen where an element with no box starts. On a line that is open, with no space
 -- waiting, the element starts on that line, which then reaches as far as its chain asks, even
--- if all its text goes to the next.
+-- if all its text goes to the next. Otherwise its reach waits: for the line of what comes
+-- next in it, or for the end of the first element that waits, if nothing came.
+-- A start tag right after the end of an element that wraps takes away the break that the
+-- end allowed, as browsers have it; after anything else in between, the break stays.
 abbrev pub joins : Pen → Rise → Pen
 joins pen lift =
-  cond (cond pen.6 (eqb pen.2 0) false) (pen.0, pen.1, pen.2, pen.3, pen.4, both pen.5 lift, pen.6) pen
+  cond (lands pen) (pen.0, pen.1, (pen.2.0, pen.2.1, pen.2.2, cond (eqb pen.2.3 1) 0 pen.2.3), pen.3, pen.4, both pen.5 lift, pen.6)
+    (pen.0, pen.1, (pen.2.0, pen.2.1, both pen.2.2 lift, cond (eqb pen.2.3 1) 0 pen.2.3), pen.3, pen.4, pen.5, pen.6)
+
+-- The pen after the end of the first element whose reach waited: on a line that is open, that
+-- line takes every reach that still waits, since the elements had nothing in them.
+abbrev pub settled : Pen → Pen
+settled pen =
+  cond pen.6 (pen.0, pen.1, (pen.2.0, pen.2.1, (0, 0), pen.2.3), pen.3, pen.4, both pen.5 pen.2.2, pen.6) pen
+
+-- Whether text with this `white-space` wraps: `normal`, `pre-wrap` and `pre-line`.
+abbrev pub wrapping : ℕ → Bool
+wrapping m = cond (eqb m 1) true (cond (eqb m 4) true (eqb m 5))
+
+-- The pen after the end of an element with no box and this `white-space`. Browsers let a line
+-- break right after the end of an element that wraps, before a space that comes next, even a
+-- space that doesn't wrap, unless a start tag comes first. The pen keeps 1 when the last event was
+-- such an end, and 2 once another end came after it; a character sets it to 0.
+abbrev pub loosed : Pen → ℕ → Pen
+loosed pen m =
+  (pen.0, pen.1, (pen.2.0, pen.2.1, pen.2.2, cond (ltb 0 pen.2.3) 2 (cond (wrapping m) 1 0)), pen.3, pen.4, pen.5, pen.6)
+
+-- The pen for a space that doesn't wrap: a line may break before it after such an end.
+abbrev pub eased : Pen → Pen
+eased pen = cond (ltb 0 pen.2.3) (pen.0, pen.1, pen.2, false, pen.4, pen.5, pen.6) pen
 
 -- What a start tag opens, and the pen inside. A block with a top padding or border, or
 -- with `display: flow-root`, has its top at once, below the margin. Another block's top waits,
@@ -320,7 +356,8 @@ opened id b p pen lift =
         (block id b p (plus pen.0 (joined b p pen)) (cond (eqb b.0 20) 6 1),
          (plus (plus pen.0 (joined b p pen)) (top_in b p.3), pen.1, pen.2, pen.3, 0, pen.5, pen.6))
         (block id b p pen.0 4, (pen.0, pen.1, pen.2, pen.3, joined b p pen, pen.5, pen.6)))
-      ((cond (waiting p) 5 2, p.1, p.2, p.3, plus (inl p) 1, 0, (cond (definite p) 1 0, extent p, 4000000000, p.6.3), lift.0, lift.1, 0, 0, 0), joins pen lift))
+      ((cond (waiting p) 5 2, p.1, p.2, p.3, plus (inl p) 1, 0, (cond (definite p) 1 0, extent p, 4000000000, p.6.3), lift.0, lift.1,
+        cond (leads_wait pen) 1 0, 0, 0), joins pen lift))
 
 -- An open element once its top is known, if it wasn't.
 abbrev pub settle : Frame → ℕ → Frame
@@ -451,20 +488,59 @@ abbrev pub breaks : List Event → Bool
 breaks rest =
   cond (eqb (letter rest) 98) (cond (eqb (letter (drop 1 rest)) 114) (eqb (letter (drop 2 rest)) 0) false) false
 
--- How wide the rest of the word is, in 64000ths of a pixel, from the events after one of its characters, their
--- boxes and their font sizes: up to a space, a block's start or end, a `br`, or an element
--- that gives nothing. `depth` is how many elements with no box of their own are open inside the
--- block.
-abbrev pub reach : List Event → List Box → List ℕ → ℕ → ℕ → ℕ
-reach [] boxes fonts depth n = n
-reach (e ∷ rest) boxes fonts depth n =
-  cond (eqb (kind e) 4) n
-    (cond (eqb (kind e) 3) (reach rest (drop 1 boxes) (drop 1 fonts) depth (plus n (wide (first_size fonts))))
+abbrev pub is_text : Event → Bool
+is_text (Text _) = true
+is_text _ = false
+
+abbrev pub char : Event → ℕ
+char (Text c) = c
+char _ = 0
+
+-- What a character of text is, in an element with a `white-space`, which is 2 `nowrap`,
+-- 3 `pre`, 4 `pre-wrap`, 5 `pre-line`, and `normal` otherwise: 0 a character of a word, 1 a
+-- line break that is kept, 2 a space that collapses and where a line may break, 3 one that
+-- collapses and where it may not, 4 a space that is kept and where a line may not break,
+-- 5 one that is kept and where it may. A tab that is kept counts as one space.
+abbrev pub sort : ℕ → ℕ → ℕ
+sort c m =
+  cond (space c)
+    (cond (cond (eqb c 10) (cond (leb 3 m) (leb m 5) false) false) 1
+      (cond (eqb m 2) 3 (cond (eqb m 3) 4 (cond (eqb m 4) 5 2))))
+    0
+
+-- How wide the rest of what can't be broken is, in 64000ths of a pixel, from the events after
+-- one of its characters, their boxes, font sizes and `white-space`: up to a place where a
+-- line may break or does, a block's start or end, a `br`, or an element that gives nothing.
+-- `depth` is how many elements with no box of their own are open inside the block, and
+-- `gap` the width of a space that collapses and waits, which counts only when a character follows.
+abbrev pub reach : List Event → List Box → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+reach [] boxes fonts modes depth skip loose gap n = n
+reach (e ∷ rest) boxes fonts modes depth skip loose gap n =
+  cond (ltb 0 skip)
+    (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth
+      (cond (eqb (kind e) 1) (bump skip) (cond (eqb (kind e) 2) (skip - 1) skip)) loose gap n)
+    (cond (is_text e)
+      (cond (eqb (sort (char e) (first_size modes)) 0)
+        (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 0 0 (plus (plus n gap) (wide (first_size fonts))))
+        (cond (eqb (sort (char e) (first_size modes)) 4)
+          (cond (ltb 0 loose) n
+            (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 0 0 (plus (plus n gap) (wide (first_size fonts)))))
+          (cond (eqb (sort (char e) (first_size modes)) 3)
+            (cond (ltb 0 gap) (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 loose gap n)
+              (cond (ltb 0 loose) n
+                (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 0 (wide (first_size fonts)) n)))
+            n)))
       (cond (eqb (kind e) 1)
-        (cond (pass (first_box boxes).0) (cond (breaks rest) n (reach rest (drop 1 boxes) (drop 1 fonts) (bump depth) n)) n)
+        (cond (eqb (first_box boxes).0 1) (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 1 loose gap n)
+          (cond (pass (first_box boxes).0)
+            (cond (breaks rest) n
+              (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (bump depth) 0 (cond (eqb loose 1) 0 loose) gap n))
+            n))
         (cond (eqb (kind e) 2)
-          (cond (eqb depth 0) n (reach rest (drop 1 boxes) (drop 1 fonts) (depth - 1) n))
-          (reach rest (drop 1 boxes) (drop 1 fonts) depth n))))
+          (cond (eqb depth 0) n
+            (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (depth - 1) 0
+              (cond (ltb 0 loose) 2 (cond (wrapping (first_size modes)) 1 0)) gap n))
+          (reach rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) depth 0 loose gap n))))
 
 -- What the end of a line tells: one more than its reach above the baseline, or 0 when no
 -- line is open,
@@ -474,77 +550,112 @@ reach (e ∷ rest) boxes fonts depth n =
 abbrev pub Tell : Type 0
 Tell = ℕ × ℕ
 
-abbrev pub shift : Frame → Pen → ℕ
-shift p pen =
-  cond (eqb p.6.3 2) (minus p.3 (pen.1 / 1000)) (cond (eqb p.6.3 3) ((minus p.3 (pen.1 / 1000)) / 2) 0)
+abbrev pub shift : Frame → ℕ → ℕ
+shift p used =
+  cond (eqb p.6.3 2) (minus p.3 (used / 1000)) (cond (eqb p.6.3 3) ((minus p.3 (used / 1000)) / 2) 0)
 
-abbrev pub shut : Frame → Pen → Tell
-shut p pen = cond pen.6 (bump pen.5.0, shift p pen) (0, 0)
+-- A line that ends for good counts the spaces that are kept at its end as part of it.
+unfoldable pub shut : Frame → Pen → Tell
+shut p pen = cond pen.6 (bump pen.5.0, shift p (plus pen.1 pen.2.1)) (0, 0)
+
+-- A line that ends because the next word doesn't fit lets them hang.
+abbrev pub soft : Frame → Pen → Tell
+soft p pen = cond pen.6 (bump pen.5.0, shift p pen.1) (0, 0)
 
 -- The pen after the line ends, if one is open: a line is as high as its parts reach.
 abbrev pub flush : Pen → Pen
-flush pen = (cond pen.6 (plus pen.0 (deep pen.5)) pen.0, 0, 0, false, pen.4, (0, 0), false)
+flush pen = (cond pen.6 (plus pen.0 (deep pen.5)) pen.0, 0, (0, 0, (0, 0), 0), false, pen.4, (0, 0), false)
 
 -- Whether a word `w` wide, in 64000ths of a pixel, has to go to the next line of a block
 -- that is `width` wide, in 64ths.
 abbrev pub wraps : Pen → ℕ → ℕ → Bool
-wraps pen w width = cond pen.6 (ltb (width * 1000) (pen.1 + pen.2 + w)) false
+wraps pen w width = cond pen.6 (ltb (width * 1000) (pen.1 + pen.2.0 + pen.2.1 + w)) false
 
 -- The pen below the margin that waits: text ends the collapsing.
 abbrev pub based : Pen → Pen
 based pen = (plus pen.0 pen.4, pen.1, pen.2, pen.3, 0, pen.5, pen.6)
 
--- The pen where a word's character is set: as it is inside a word, and at a word's start on
--- the next line if the word doesn't fit, or after the space that waits.
+-- The pen where a word's character is set: on the next line if a line may break here and
+-- the word doesn't fit, and otherwise after the spaces that wait.
 abbrev pub ready : Pen → ℕ → ℕ → Pen
 ready pen w width =
-  cond pen.3 pen
-    (cond (wraps pen w width) (plus pen.0 (deep pen.5), 0, 0, false, 0, (0, 0), false)
-      (cond (ltb 0 pen.2) (pen.0, plus pen.1 pen.2, 0, false, 0, pen.5, pen.6) pen))
+  cond (cond pen.3 false (wraps pen w width)) (plus pen.0 (deep pen.5), 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false)
+    (cond (ltb 0 (plus pen.2.0 pen.2.1)) (pen.0, plus pen.1 (plus pen.2.0 pen.2.1), (0, 0, (0, 0), 0), false, 0, pen.5, pen.6) pen)
 
 -- A character of a word: the pen after it, and its cell at the top of its line. `size` is
 -- its font size, `own` its element's reach and `strut` that of its chain, which its line
 -- always takes in, whether the character starts the line or comes after others.
 abbrev pub put : Frame → Pen → ℕ → ℕ → Rise → Rise → Pen × Rect
 put p pen w size own strut =
-  (((ready (based pen) w p.3).0, plus (ready (based pen) w p.3).1 (wide size), 0, true, 0,
-    both (both (ready (based pen) w p.3).5 strut) own, true),
+  (((ready (based pen) w p.3).0, plus (ready (based pen) w p.3).1 (wide size), (0, 0, (0, 0), 0), true, 0,
+    both (both (both (ready (based pen) w p.3).5 strut) own) pen.2.2, true),
    (0, plus p.2 ((ready (based pen) w p.3).1 / 1000), (ready (based pen) w p.3).0, advance size, line size))
 
 -- What a character tells of the line before it: its end, when the character starts a word
 -- that goes to the next line.
 abbrev pub turned : Frame → Pen → ℕ → Tell
-turned p pen w = cond pen.3 (0, 0) (cond (wraps pen w p.3) (shut p pen) (0, 0))
+turned p pen w = cond pen.3 (0, 0) (cond (wraps pen w p.3) (soft p pen) (0, 0))
 
--- How wide the word is that a character starts, or 0 inside a word.
-abbrev pub word : Frame → Pen → ℕ → List Event → List Box → List ℕ → ℕ
-word p pen size rest boxes fonts = cond pen.3 0 (plus (wide size) (reach rest boxes fonts (inl p) 0))
+-- How wide what a character starts is, up to where a line may break next, or 0 where no line
+-- may break before the character.
+abbrev pub word : Frame → Pen → ℕ → List Event → List Box → List ℕ → List ℕ → ℕ
+word p pen size rest boxes fonts modes = cond pen.3 0 (plus (wide size) (reach rest boxes fonts modes (inl p) 0 0 0 0))
 
 -- A character of text, with the events after it, their boxes and font sizes: the pen, its
--- cell, whether it was set, and what it tells of the line before.
+-- cell, whether it made or kept a line, and what it tells of the line before.
 abbrev pub Written : Type 0
 Written = ((Pen × Rect) × Bool) × Tell
 
-abbrev pub write : Frame → Pen → ℕ → List Event → List Box → List ℕ → ℕ → Rise → Rise → Written
-write p pen c rest boxes fonts size own strut =
+-- Whether a space that collapses stays: on a line that is open, where no such space waits yet.
+abbrev pub fresh : Pen → Bool
+fresh pen = cond pen.6 (eqb pen.2.0 0) false
+
+-- A space that collapses: it waits, once, on a line that is open. `held` is whether a line may
+-- not break here afterwards.
+abbrev pub blank : Pen → ℕ → Bool → Pen
+blank pen size held =
+  (pen.0, pen.1, (cond pen.6 (cond (ltb 0 pen.2.0) pen.2.0 (wide size)) 0, pen.2.1, pen.2.2, cond (fresh pen) 0 pen.2.3), held, pen.4, pen.5, pen.6)
+
+-- A space that is kept and hangs: it waits with the others, on a line that it opens if none
+-- is, and a line may break after it.
+abbrev pub hung : Pen → ℕ → Rise → Rise → Pen
+hung pen size own strut =
+  ((based pen).0, (based pen).1, (0, plus (plus (based pen).2.0 (based pen).2.1) (wide size), (0, 0), 0), false, 0,
+   both (both (both (based pen).5 strut) own) pen.2.2, true)
+
+-- The line that a `br` or a line break that is kept ends, as an open one: below the margin
+-- that waits, and reaching as far as the chain around asks, even when nothing else is on it.
+abbrev pub lined : Pen → Rise → Pen
+lined pen strut =
+  ((based pen).0, (based pen).1, (pen.2.0, pen.2.1, (0, 0), 0), (based pen).3, 0, both (both (based pen).5 strut) pen.2.2, true)
+
+-- `mode` is the character's `white-space` and `modes` those of the events after it.
+abbrev pub write : Frame → Pen → ℕ → ℕ → List Event → List Box → List ℕ → List ℕ → ℕ → Rise → Rise → Written
+write p pen c mode rest boxes fonts modes size own strut =
   cond (eqb p.0 3) (((pen, nothing), false), (0, 0))
-    (cond (space c)
-      ((((pen.0, pen.1, cond pen.6 (cond (ltb 0 pen.2) pen.2 (wide size)) 0, false, pen.4, pen.5, pen.6), nothing), false), (0, 0))
-      ((put p pen (word p pen size rest boxes fonts) size own strut, true), turned p pen (word p pen size rest boxes fonts)))
+    (cond (eqb (sort c mode) 1) (((flush (lined pen strut), nothing), true), shut p (lined pen strut))
+      (cond (eqb (sort c mode) 2) (((blank pen size false, nothing), false), (0, 0))
+        (cond (eqb (sort c mode) 3) (((blank pen size (cond (fresh pen) (eased pen).3 pen.3), nothing), false), (0, 0))
+          (cond (eqb (sort c mode) 5) (((hung pen size own strut, nothing), true), (0, 0))
+            (cond (eqb (sort c mode) 4)
+              ((((put p (eased pen) (word p (eased pen) size rest boxes fonts modes) size own strut).0, nothing), true),
+               turned p (eased pen) (word p (eased pen) size rest boxes fonts modes))
+              ((put p pen (word p pen size rest boxes fonts modes) size own strut, true),
+               turned p pen (word p pen size rest boxes fonts modes)))))))
 
 -- The pen before a start tag: a block ends the line, and an element that gives nothing ends the word.
 abbrev pub before : Frame → Box → Pen → Pen
 before p b pen =
-  cond (cond (eqb p.0 3) true (eqb b.0 1)) (pen.0, pen.1, pen.2, false, pen.4, pen.5, pen.6)
-    (cond (blockish b.0) (flush pen) pen)
+  cond (cond (eqb p.0 3) true (eqb b.0 1)) pen (cond (blockish b.0) (flush pen) pen)
 
 -- What a start tag tells of the line before it.
 abbrev pub ends : Frame → Box → Pen → Tell
 ends p b pen = cond (cond (eqb p.0 3) true (eqb b.0 1)) (0, 0) (cond (blockish b.0) (shut p pen) (0, 0))
 
 -- The pen before an end tag: a block's end ends the line.
-abbrev pub after : Frame → Pen → Pen
-after p pen = cond (blocky p) (flush pen) pen
+abbrev pub after : Frame → ℕ → Pen → Pen
+after p m pen =
+  cond (blocky p) (flush pen) (cond (boxless p) (loosed (cond (eqb p.9 1) (settled pen) pen) m) pen)
 
 abbrev pub ended : Frame → Pen → Tell
 ended p pen = cond (blocky p) (shut p pen) (0, 0)
@@ -554,20 +665,6 @@ ended p pen = cond (blocky p) (shut p pen) (0, 0)
 abbrev pub snaps : Frame → Box → List Event → Bool
 snaps p b rest = cond (eqb p.0 3) false (cond (eqb b.0 1) false (breaks rest))
 
--- The line that a `br` ends, as an open one: below the margin that waits, and reaching as
--- far as the chain around the `br` asks, even when nothing else is on it.
-abbrev pub lined : Pen → Rise → Pen
-lined pen strut =
-  ((based pen).0, (based pen).1, (based pen).2, (based pen).3, 0, both (based pen).5 strut, true)
-
-abbrev pub is_text : Event → Bool
-is_text (Text _) = true
-is_text _ = false
-
-abbrev pub char : Event → ℕ
-char (Text c) = c
-char _ = 0
-
 -- A step: (the open elements, the pen), and the event's rectangle with what the event tells
 -- of the line before it. A `br` ends its line, or makes an empty one, and gives nothing else. An element that ends with its top known makes its parent's known,
 -- and so does a character that is set. `size` is the event's font size and `lead` its line
@@ -575,8 +672,8 @@ char _ = 0
 abbrev pub Moved : Type 0
 Moved = (List Frame × Pen) × (Rect × Tell)
 
-abbrev pub step : View → ℕ → Event → Box → List Event → List Box → List ℕ → ℕ → ℕ → List ℕ → List ℕ → List Frame → Pen → Moved
-step view id e b rest boxes fonts size lead all tall stack pen =
+abbrev pub step : View → ℕ → Event → Box → List Event → List Box → List ℕ → List ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ → List Frame → Pen → Moved
+step view id e b rest boxes fonts modes size lead mode all tall stack pen =
   cond (cond (is_start e) (snaps (parent stack view) b rest) false)
     ((relay stack view true (plus pen.0 pen.4) ++ ((3, id, 0, 0, 0, 0, (0, 0, 4000000000, 0), 0, 0, 0, 0, 0) ∷ []),
       flush (lined pen (chain all tall (parent stack view)))),
@@ -586,33 +683,33 @@ step view id e b rest boxes fonts size lead all tall stack pen =
       (opened id b (parent stack view) (before (parent stack view) b pen) (both (chain all tall (parent stack view)) (rise size lead))).1),
      (nothing, ends (parent stack view) b pen))
     (cond (cond (is_end e) (ltb 0 (length stack)) false)
-      ((relay (pop stack) view (closed (parent stack view) (after (parent stack view) pen)).1.0
-          (closed (parent stack view) (after (parent stack view) pen)).1.1,
-        (closed (parent stack view) (after (parent stack view) pen)).0.1),
-       ((closed (parent stack view) (after (parent stack view) pen)).0.0, ended (parent stack view) pen))
+      ((relay (pop stack) view (closed (parent stack view) (after (parent stack view) mode pen)).1.0
+          (closed (parent stack view) (after (parent stack view) mode pen)).1.1,
+        (closed (parent stack view) (after (parent stack view) mode pen)).0.1),
+       ((closed (parent stack view) (after (parent stack view) mode pen)).0.0, ended (parent stack view) pen))
       (cond (is_text e)
-        ((relay stack view (write (parent stack view) pen (char e) rest boxes fonts size (rise size lead) (chain all tall (parent stack view))).0.1
+        ((relay stack view (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view))).0.1
             (plus pen.0 pen.4),
-          (write (parent stack view) pen (char e) rest boxes fonts size (rise size lead) (chain all tall (parent stack view))).0.0.0),
-         ((write (parent stack view) pen (char e) rest boxes fonts size (rise size lead) (chain all tall (parent stack view))).0.0.1,
-          (write (parent stack view) pen (char e) rest boxes fonts size (rise size lead) (chain all tall (parent stack view))).1))
+          (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view))).0.0.0),
+         ((write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view))).0.0.1,
+          (write (parent stack view) pen (char e) mode rest boxes fonts modes size (rise size lead) (chain all tall (parent stack view))).1))
         ((stack, pen), (nothing, (0, 0))))))
 
 -- After the last event comes one more entry, which ends the line that may still be open.
--- `fonts` and `leads` are the font sizes and line heights from the event on, and `all` and
--- `tall` those of the whole tree.
-abbrev pub run : View → ℕ → List Frame → Pen → List Event → List Box → List ℕ → List ℕ → List ℕ → List ℕ → List (Rect × Tell)
-run view id stack pen [] boxes fonts leads all tall = (nothing, shut (parent stack view) pen) ∷ []
-run view id stack pen (e ∷ rest) boxes fonts leads all tall =
-  (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (first_size fonts) (first_size leads) all tall stack pen).1
-    ∷ run view (id + 1) (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (first_size fonts) (first_size leads) all tall stack pen).0.0
-        (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (first_size fonts) (first_size leads) all tall stack pen).0.1
-        rest (drop 1 boxes) (drop 1 fonts) (drop 1 leads) all tall
+-- `fonts`, `leads` and `modes` are the font sizes, line heights and `white-space` from the
+-- event on, and `all` and `tall` the font sizes and line heights of the whole tree.
+abbrev pub run : View → ℕ → List Frame → Pen → List Event → List Box → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List (Rect × Tell)
+run view id stack pen [] boxes fonts leads modes all tall = (nothing, shut (parent stack view) pen) ∷ []
+run view id stack pen (e ∷ rest) boxes fonts leads modes all tall =
+  (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (first_size fonts) (first_size leads) (first_size modes) all tall stack pen).1
+    ∷ run view (id + 1) (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (first_size fonts) (first_size leads) (first_size modes) all tall stack pen).0.0
+        (step view (id + 1) e (first_box boxes) rest (drop 1 boxes) (drop 1 fonts) (drop 1 modes) (first_size fonts) (first_size leads) (first_size modes) all tall stack pen).0.1
+        rest (drop 1 boxes) (drop 1 fonts) (drop 1 leads) (drop 1 modes) all tall
 
 -- The blocks, and the characters at the tops of their lines.
-abbrev pub flow : ℕ → ℕ → List Event → List Box → List ℕ → List ℕ → List (Rect × Tell)
-flow width height tree boxes fonts leads =
-  run (width, height) 0 [] (0, 0, 0, false, 0, (0, 0), false) tree boxes fonts leads fonts leads
+abbrev pub flow : ℕ → ℕ → List Event → List Box → List ℕ → List ℕ → List ℕ → List (Rect × Tell)
+flow width height tree boxes fonts leads modes =
+  run (width, height) 0 [] (0, 0, (0, 0, (0, 0), 0), false, 0, (0, 0), false) tree boxes fonts leads modes fonts leads
 
 -- How far the line that is open after an entry reaches above its baseline, and how far the
 -- line goes right: the next line's end tells them.
@@ -634,6 +731,8 @@ align (x ∷ rest) fonts = raised x.0 (ahead rest) (first_size fonts) ∷ align 
 
 -- For each event of a tree, the rectangle of the block that ends there, the cell of the
 -- character that is set there, or zeros. `fonts` are the tree's font sizes, from `style.fonts`,
--- and `leads` its line heights, from `style.leads`.
-abbrev pub layout : View → List Event → List Box → List ℕ → List ℕ → List Rect
-layout view tree boxes fonts leads = take (length tree) (align (flow view.0 view.1 tree boxes fonts leads) fonts)
+-- `leads` its line heights, from `style.leads`, and `modes` its `white-space`, from
+-- `style.whites`.
+abbrev pub layout : View → List Event → List Box → List ℕ → List ℕ → List ℕ → List Rect
+layout view tree boxes fonts leads modes =
+  take (length tree) (align (flow view.0 view.1 tree boxes fonts leads modes) fonts)

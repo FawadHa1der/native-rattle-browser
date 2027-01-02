@@ -26,7 +26,7 @@ Run against Chromium, the sheets set `line-height` too: see text_against_chromiu
 
 Run as text_against_chromium.py, the other side is Chromium with the same font: see that file.
 """
-import base64, json, pathlib, random, re, subprocess, sys, tempfile
+import ast, base64, json, os, pathlib, random, re, subprocess, sys, tempfile
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
@@ -96,10 +96,17 @@ def tree(counter, depth=0, inline=False):
                 children[-1][2].insert(0, " ")
         elif kind < 0.93 and depth < 3 and not inline:
             children.append(tree(counter, depth + 1))
+        elif chromium and random.random() < 0.5:
+            # Something that gives nothing, inside a word or next to one, which it doesn't split.
+            children.append((random.choice(["div", "span"]), {"class": "hid", "data-n": "0"},
+                             random.choice([[], ["hidden words"], [("span", {"data-n": "0"}, ["more"]), " hidden"]])))
         elif not inline:
             # Something that gives nothing, with spaces around it so that it isn't inside a word.
             children += [" ", ("div", {"class": "hid", "data-n": "0"}, ["hidden words"]), "\n"]
-    if inline or (not chromium and not children):
+    if chromium and inline and random.random() < 0.15:
+        # An element with no text of its own, or with none at all: its line still reaches as far as it asks.
+        pass
+    elif inline or (not chromium and not children):
         # WeasyPrint doesn't let the margins of an empty block collapse with each other before text, so with it no
         # block is empty.
         children.insert(random.randint(0, len(children)), words())
@@ -110,7 +117,7 @@ def length():
     return random.choice(["30px", "60px", "100px", "150px", "200px", "333px", "500px", "10%", "25%", "50%", "80%", "7em", "auto"])
 
 
-def sheet(aligned):
+def sheet(aligned, spaced):
     out = ".hid { display: none }\n"
     if random.random() < 0.08:
         out += "br { display: none }\n"
@@ -149,6 +156,23 @@ def sheet(aligned):
                                "12pt", "inherit", "initial", "unset", "bogus", "-1", "-5px", "auto", "none", "0", "1.5 !important", "NORMAL",
                                "40px !important"])
         out += f"{selector} {{ line-height: {value} }}\n"
+    for _ in range(random.randint(1, 3) if spaced else 0):
+        selector = random.choice(["div", "div", "span", "span", "b", "b", ".x", ".y", "div div", "span b", "div > span", "div + div", "span span"])
+        value = random.choice(["nowrap", "nowrap", "pre", "pre", "pre-wrap", "pre-wrap", "pre-line", "pre-line", "normal", "normal", "inherit",
+                               "inherit", "initial", "unset", "unset", "bogus", "pre !important", "PRE-WRAP", "nowrap !important"])
+        out += f"{selector} {{ white-space: {value} }}\n"
+    if spaced and random.random() < 0.4:
+        # One value for blocks and another inside them, so that a line has text of both, in a block narrow enough
+        # for its lines to wrap.
+        kinds = ["normal", "nowrap", "pre", "pre-wrap", "pre-line"]
+        out += f"div {{ white-space: {random.choice(kinds)} }}\n"
+        out += f"span {{ white-space: {random.choice(kinds)} }}\n"
+        out += f"b {{ white-space: {random.choice(kinds + ['inherit', 'inherit', 'unset'])} }}\n"
+        if random.random() < 0.7:
+            out += f"div {{ width: {random.choice([40, 60, 80, 100, 130, 160])}px }}\n"
+        if random.random() < 0.3:
+            # A value that isn't one, which leaves the rule before it standing.
+            out += f"{random.choice(['div', 'span', 'b'])} {{ white-space: {random.choice(['bogus', 'pre wrap', '1', 'no-wrap'])} }}\n"
     if chromium and random.random() < 0.4:
         # A line height, and another that takes its place, goes back to it or is no line height at all.
         selector = random.choice(["div", "span", "div div", ".x", "b"])
@@ -231,10 +255,192 @@ def expected(node, css, face):
 
 # WeasyPrint counts a space before a `br` in its line's width, which browsers don't, so with it a page with a `br`
 # has no `text-align`.
+def untabbed(node):
+    if isinstance(node, str):
+        if random.random() < 0.12:
+            # Nothing but spaces, which some values keep.
+            return random.choice([" ", " ", "  ", "\n", " \n", "\n ", "   "])
+        return node.replace("\t", " ")
+    return (node[0], node[1], [untabbed(child) for child in node[2]])
+
+
+def calm(node, ends):
+    """The element with no line break in the spaces that start a text, where the text before ends with a space.
+
+    After a space that is kept, Chromium drops a space that collapses when a line break that collapses follows it,
+    and the spec keeps it: see the README. `ends` holds whether the text so far ends with a space.
+    """
+    children = []
+    for child in node[2]:
+        if isinstance(child, str):
+            lead = len(child) - len(child.lstrip())
+            if ends[0] and "\n" in child[:lead]:
+                child = child[:lead].replace("\n", " ") + child[lead:]
+            if child:
+                ends[0] = child[-1].isspace()
+            children.append(child)
+        else:
+            children.append(calm(child, ends))
+    return (node[0], node[1], children)
+
+
+def unsplit(node):
+    """The element with no space right after an element that gives nothing, where a space comes right before it.
+
+    Where such an element splits kept spaces at the end of a line that is too long, Chromium doesn't count them
+    when it centers the line, and the spec does: see the README.
+    """
+    children = []
+    for child in node[2]:
+        child = child if isinstance(child, str) else unsplit(child)
+        if (isinstance(child, str) and len(children) > 1 and not isinstance(children[-1], str)
+                and "hid" in children[-1][1].get("class", "") and isinstance(children[-2], str) and children[-2][-1:].isspace()):
+            child = child.lstrip()
+        if child != "":
+            children.append(child)
+    return (node[0], node[1], children)
+
+
+def unled(node):
+    """The element with no space at the start of an element that has no box.
+
+    Where text that can't wrap is too long for its line, and an element whose first space lets a line break comes
+    next, Chromium starts the element on the next line, and the spec on this one: see the README.
+    """
+    children = [child if isinstance(child, str) else unled(child) for child in node[2]]
+    if node[0] != "div":
+        while children and isinstance(children[0], str) and not children[0].strip():
+            children.pop(0)
+        if children and isinstance(children[0], str):
+            children[0] = children[0].lstrip()
+    return (node[0], node[1], children)
+
+
 inputs = []
 for _ in range(count):
     node = tree([0])
-    inputs.append((node, sheet(chromium or "<br>" not in html(node))))
+    # Half of Chromium's pages set `white-space`. Those have no tabs: a tab that is kept goes to a tab stop, and the
+    # spec sets it as one space.
+    spaced = chromium and random.random() < 0.5
+    node = calm(unsplit(untabbed(node)), [False]) if spaced else node
+    css = sheet(chromium or "<br>" not in html(node), spaced)
+    if re.search(r"white-space: (nowrap|pre)\b(?!-)", css, re.I):
+        node = unled(node)
+    inputs.append((node, css))
+
+
+def path_page(pick):
+    """A small page for the rules on tags between words: a word, some start and end tags, and a word after a space.
+
+    The block holds five characters, so the second word fits only if a line may break between the two. The elements
+    set `white-space`, some are bigger than the line, and some give nothing. No element has `pre-wrap`: see the README.
+    """
+    kinds = ["w", "n", "p", "l"]
+    number = [1]
+    first = pick.choice(["aaaa", "aaaa", "aa aa", "aaaa ", " aaaa", "aa ", "a "])
+
+    def span():
+        number[0] += 1
+        # After a space, which line a bigger element starts on depends on more than the spec has: see the README.
+        return ("span", {"data-n": str(number[0]), "class": pick.choice(kinds) + pick.choice(["", "", "" if first[-1] == " " else " big"])}, [])
+
+    root = ("div", {"data-n": "1", "class": pick.choice(kinds)}, [])
+    open_ = [root]
+    for _ in range(pick.randint(0, 2)):
+        open_[-1][2].append(span())
+        open_.append(open_[-1][2][-1])
+    open_[-1][2].append(first)
+    for _ in range(pick.randint(0, 4)):
+        step = pick.random()
+        if step < 0.4 and len(open_) > 1:
+            open_.pop()
+        elif step < 0.8:
+            open_[-1][2].append(span())
+            open_.append(open_[-1][2][-1])
+        else:
+            open_[-1][2].append(("span", {"class": "hid", "data-n": "0"}, pick.choice([[], ["x"], [("span", {"data-n": "0"}, ["y"]), "z"]])))
+    # The last three are words with a space inside: where that space doesn't wrap, they are measured as one.
+    open_[-1][2].append(pick.choice([" bbbb", " bbbb", " bbbb", "bbbb", "  bbbb", " bb cc", "\nbbbb", "b c", "b  c", "bb c"]))
+    if pick.random() < 0.3:
+        root[2].append(pick.choice([" cc", "cc", " "]))
+    return (root, "div { width: 60px; line-height: 20px }\n.hid { display: none }\n.big { font-size: 32px }\n"
+                  ".w { white-space: normal }\n.n { white-space: nowrap }\n.p { white-space: pre }\n.l { white-space: pre-line }\n")
+
+
+def reach_page(pick):
+    """A small page for the line that a bigger element counts on: the element has nothing in it, or a space, a line
+    break or a word, after a word and a space or at the start of its block."""
+    number = [1]
+
+    def big(inside):
+        number[0] += 1
+        return ("span", {"data-n": str(number[0]), "class": pick.choice(["big", "big", "huge", "big k"])}, inside)
+
+    def inside(depth):
+        kind = pick.randint(0, 7 if depth < 2 else 5)
+        if kind > 5:
+            return [big(inside(depth + 1))] + (["x"] if kind == 7 else [])
+        return ([[], [" "], ["\n"], ["x"], [" x"], [("br", {"data-n": "0"}, [])]])[kind]
+
+    children = [pick.choice(["aaa ", "aaa ", "aaa", "", " "]), big(inside(0)),
+                pick.choice(["", "bbb", " bbb", " ", "bbbbb"])]
+    if pick.random() < 0.3:
+        children += [("br", {"data-n": "0"}, []), pick.choice(["c", ""])]
+    root = ("div", {"data-n": "1", "class": pick.choice(["w", "w", "k", "l"])}, [child for child in children if child != ""])
+    return (root, "div { width: 60px; line-height: 20px }\n.big { font-size: 32px }\n.huge { font-size: 40px }\n"
+                  ".w { white-space: normal }\n.k { white-space: pre-wrap }\n.l { white-space: pre-line }\n")
+
+
+if chromium:
+    # Every fourth page of Chromium's is a small one of the first kind, and every eighth one of the second.
+    pick = random.Random(1897)
+    inputs = [path_page(pick) if index % 4 == 3 else page for index, page in enumerate(inputs)]
+    inputs = [reach_page(pick) if index % 8 == 1 else page for index, page in enumerate(inputs)]
+def fixed_pages():
+    """Pages that once showed a fault in the spec, or that a wrong spec got past the generated ones."""
+    css = ("div { width: 60px; line-height: 20px }\n.hid { display: none }\n.big { font-size: 32px }\n"
+           ".w { white-space: normal }\n.n { white-space: nowrap }\n.p { white-space: pre }\n.l { white-space: pre-line }\n"
+           ".k { white-space: pre-wrap }\n")
+    number = [1]
+
+    def el(kind, inside):
+        number[0] += 1
+        return ("span", {"data-n": str(number[0]), "class": kind}, inside)
+
+    hidden = ("span", {"class": "hid", "data-n": "0"}, [("span", {"data-n": "0"}, ["y"]), "z"])
+    pages = [
+        # Two spaces that don't wrap, inside what is measured as one word, count once.
+        ("w", ["a ", el("n", ["b  c"])]),
+        ("w", ["aa ", el("n", ["b c"])]),
+        # An element inside one that gives nothing doesn't end it.
+        ("w", ["c aaa", hidden, "bbb cc"]),
+        ("w", ["c a", ("span", {"class": "hid", "data-n": "0"}, [("span", {"data-n": "0"}, ["y"]), "zzzz"]), "b cc"]),
+        # A kept space takes the bigger element that waits onto its line.
+        ("k", ["aaa ", el("big", [" bbbbb"]), " cc"]),
+        ("k", [el("big", []), " xxxxxx"]),
+        ("w", ["aaa ", el("big", []), "bbbbb cc"]),
+        ("w", [el("big", []), "bbb"]),
+        # A space that collapses away lets no line break.
+        ("n", ["aaaa ", el("w", [el("l", [])]), " bbbb "]),
+        # A word is measured only up to where a line may break after an element that wraps.
+        ("w", ["c ", el("n", [el("w", ["aaa"]), " bbbb"])]),
+        ("w", ["c ", el("p", [el("w", ["aaa"]), " bbbb"])]),
+        # An element that starts after such a place goes to the next line with its text.
+        ("w", [el("w", [el("l", ["aa aa"])]), el("w", [el("n big", [" bbbb"])]), " cc"]),
+        ("n", [el("w", ["aaaa"]), " bbbb"]),
+        ("n", [el("w", ["aaaa"]), el("n", [" bbbb"])]),
+        ("w", [el("w", [el("w", ["aaaa"])]), el("n", [" bbbb"])]),
+    ]
+    return [(("div", {"data-n": "1", "class": kind}, children), css) for kind, children in pages]
+
+
+if chromium:
+    inputs[:len(fixed_pages())] = fixed_pages()
+if os.environ.get("TEXT_CASES"):
+    # To look into one page: a file with a Python list of (element, sheet) pairs, which are compared in place of
+    # the generated ones, and all of which are printed.
+    inputs = ast.literal_eval(pathlib.Path(os.environ["TEXT_CASES"]).read_text())
+    count = len(inputs)
 output = ""
 with tempfile.TemporaryDirectory() as folder:
     source = pathlib.Path(folder, "src")
@@ -292,7 +498,7 @@ from Spec.Nodes use Node
 from Spec.Dom use links
 from Spec.Css use tokenize as pieces
 from Spec.Sheet use parse
-from Spec.Style use boxes, fonts, leads
+from Spec.Style use boxes, fonts, leads, whites
 from Spec.Layout use layout, Rect
 
 agent : List Node
@@ -306,7 +512,8 @@ listed (r ∷ rest) = r.0 ∷ r.1 ∷ r.2 ∷ r.3 ∷ r.4 ∷ listed rest
 case : List Event → List ℕ → List ℕ
 case tree css =
   listed (layout ({VIEW * 64}, 38400) tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css)))
-    (leads tree (links tree) agent (parse (pieces css)) (fonts tree (links tree) agent (parse (pieces css)))))
+    (leads tree (links tree) agent (parse (pieces css)) (fonts tree (links tree) agent (parse (pieces css))))
+    (whites tree (links tree) agent (parse (pieces css))))
 
 pub cases : List (List ℕ)
 cases = [ {", ".join(terms)} ]
@@ -344,8 +551,8 @@ for index, ((node, css), (ids, events), printed, (blocks, places)) in enumerate(
              and all(a[0] == b[0] and abs(a[1] - b[1]) <= slack and abs(a[2] - max(b[2], 0)) <= slack for a, b in zip(found_places, places)))
     set_ += len(places)
     lines |= {(index, place[2]) for place in places}
-    if not alike:
-        wrong += 1
+    wrong += not alike
+    if not alike or os.environ.get("TEXT_CASES"):
         print(f"{html(node)!r}\n{css}  spec       {found_places} {dict(sorted(found_blocks.items()))}\n"
               f"  {other:10} {places} {dict(sorted(blocks.items()))}")
 sys.exit(f"{wrong} of {count} cases differ") if wrong else print(

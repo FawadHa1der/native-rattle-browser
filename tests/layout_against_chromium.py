@@ -241,7 +241,7 @@ from Spec.Nodes use Node
 from Spec.Dom use links
 from Spec.Css use tokenize as pieces
 from Spec.Sheet use parse
-from Spec.Style use boxes, fonts, leads, is_start
+from Spec.Style use boxes, fonts, leads, whites, is_start
 from Spec.Layout use layout, Rect
 
 agent : List Node
@@ -255,7 +255,8 @@ listed (r ∷ rest) = cond (eqb r.0 0) (listed rest) (r.0 ∷ r.1 ∷ r.2 ∷ r.
 case : List Event → List ℕ → List ℕ
 case tree css =
   listed (layout ({VIEW * 64}, 38400) tree (boxes tree (links tree) agent (parse (pieces css))) (fonts tree (links tree) agent (parse (pieces css)))
-    (leads tree (links tree) agent (parse (pieces css)) (fonts tree (links tree) agent (parse (pieces css)))))
+    (leads tree (links tree) agent (parse (pieces css)) (fonts tree (links tree) agent (parse (pieces css))))
+    (whites tree (links tree) agent (parse (pieces css))))
 
 -- An id and a font size for each event that starts an element.
 starts : ℕ → List Event → List ℕ → List ℕ

@@ -585,6 +585,62 @@ fn sound(k: u8) -> bool
     k != 12
 }
 
+fn fold_word(rest: &[Node]) -> u8
+    ensures { result ≡ specs.fold_word rest.now }
+{
+    if spelled(b"normal", rest) {
+        return 1;
+    }
+    if spelled(b"nowrap", rest) {
+        return 2;
+    }
+    if spelled(b"pre", rest) {
+        return 3;
+    }
+    if spelled(b"pre-wrap", rest) {
+        return 4;
+    }
+    if spelled(b"pre-line", rest) {
+        return 5;
+    }
+    if spelled(b"inherit", rest) {
+        return 30;
+    }
+    if spelled(b"initial", rest) {
+        return 31;
+    }
+    if spelled(b"unset", rest) {
+        return 32;
+    }
+    if spelled(b"revert", rest) {
+        return 33;
+    }
+    if spelled(b"revert-layer", rest) {
+        return 34;
+    }
+    0
+}
+
+fn folded(rest: &[Node]) -> u8
+    ensures { result ≡ specs.folded rest.now }
+{
+    match rest.split_first() {
+        Some((&n, after)) => {
+            if kind(n) == 2 {
+                return fold_word(after);
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+fn folding(rest: &[Node]) -> u8
+    ensures { result ≡ specs.folding rest.now }
+{
+    folded(unspace(past(rest)))
+}
+
 fn normal(rest: &[Node]) -> bool
     ensures { result ≡ specs.normal rest.now }
 {
@@ -640,6 +696,9 @@ fn fine(rest: &[Node]) -> bool
     }
     if names(b"line-height", rest) {
         return pace(past(rest)).0 != 0;
+    }
+    if names(b"white-space", rest) {
+        return folding(rest) != 0;
     }
     let g = group(rest);
     if g == 0 {
@@ -1539,6 +1598,86 @@ pub fn aligns(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> V
     let authors = cascade::winners(tree, links, ours.as_slice(), b"text-align");
     let agents = cascade::winners(tree, links, theirs.as_slice(), b"text-align");
     tips(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
+}
+
+fn crease(sheet: &[Node], place: usize) -> u8
+    ensures { result ≡ specs.crease sheet.now place }
+{
+    if place == 0 {
+        return 0;
+    }
+    folding(beyond(sheet, place))
+}
+
+fn wider(out: &[u8], id: usize) -> u8
+    ensures { result ≡ specs.wider out.now id }
+{
+    if id == 0 {
+        return 1;
+    }
+    head(since(out, id - 1))
+}
+
+fn pleat(a: u8, u: u8, parent: u8) -> u8
+    ensures { result ≡ specs.pleat a u parent }
+{
+    if a >= 1 && a <= 5 {
+        return a;
+    }
+    if a == 31 {
+        return 1;
+    }
+    if a == 30 || a == 32 {
+        return parent;
+    }
+    if u >= 1 && u <= 5 {
+        return u;
+    }
+    if u == 31 {
+        return 1;
+    }
+    parent
+}
+
+fn tuck(ua: &[Node], author: &[Node], out: &[u8], e: Event, links: &[Link], ours: &[Best], us: &[Best]) -> u8
+    ensures { result ≡ specs.tuck ua.now author.now out.now e links.now ours.now us.now }
+{
+    let parent = wider(out, first_link(links).0);
+    if is_start(e) {
+        return pleat(crease(author, first_best(ours).2), crease(ua, first_best(us).2), parent);
+    }
+    parent
+}
+
+fn tucks(ua: &[Node], author: &[Node], tree: &[Event], links: &[Link], authors: &[Best], agents: &[Best]) -> Vec<u8>
+    ensures { result ≡ specs.tucks ua.now author.now [] tree.now links.now authors.now agents.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut left = tree;
+    let mut joins = links;
+    let mut ours = authors;
+    let mut theirs = agents;
+    while let Some((&e, rest)) = left.split_first() {
+        let k = tuck(ua, author, out.as_slice(), e, joins, ours, theirs);
+        out.push(k);
+        joins = later_links(joins);
+        ours = later_best(ours);
+        theirs = later_best(theirs);
+        left = rest;
+    }
+    out
+}
+
+/// For each event of a tree, the `white-space` of the element that starts there or that the event is inside, as
+/// `specs.whites` says: 1 `normal`, 2 `nowrap`, 3 `pre`, 4 `pre-wrap`, 5 `pre-line`.
+pub fn whites(tree: &[Event], links: &[Link], ua: &[Node], author: &[Node]) -> Vec<u8>
+    ensures { result ≡ specs.whites tree.now links.now ua.now author.now }
+{
+    let ours = ready(author);
+    let theirs = ready(ua);
+    let authors = cascade::winners(tree, links, ours.as_slice(), b"white-space");
+    let agents = cascade::winners(tree, links, theirs.as_slice(), b"white-space");
+    tucks(theirs.as_slice(), ours.as_slice(), tree, links, authors.as_slice(), agents.as_slice())
 }
 
 fn near_percent(a: u32, n: u32) -> u32

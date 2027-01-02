@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.layout.crate.needs use flow-returns-goal
+from Rattle.layout.crate.needs use flow-returns-goal, shut-returns-goal
 from std.List use append-nil, append_assoc
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
@@ -10,3 +10,8 @@ pub ruleset default_tactic = (auto, append-nil, append_assoc)
 -- At the input's end, what is written so far and the last entry are the whole.
 pub flow-returns {𝓁} : flow-returns-goal {𝓁}
 flow-returns known = grind (known.loop-left.invariant, append-nil)
+
+-- `shut` is kept folded, so that the proof above doesn't have to look inside it.
+pub shut-returns {𝓁} : shut-returns-goal {𝓁}
+unfolding Rattle.layout.specs.shut
+shut-returns known = grind (auto)
